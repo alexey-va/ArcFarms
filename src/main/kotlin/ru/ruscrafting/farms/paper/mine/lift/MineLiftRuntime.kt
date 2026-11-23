@@ -278,8 +278,7 @@ internal class MineLiftRuntime(
             return true
         }
         val config = settings
-        dialogs.beginFlow(player)
-        dialogs.open(player, PaperDialogScreen(
+        dialogs.openRoot(player, PaperDialogScreen(
             id = "farms.mine_lift", title = FarmDialogScreens.nativeBody(text("title", player)),
             body = listOf(
                 PaperDialogBody(

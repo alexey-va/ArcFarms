@@ -53,25 +53,8 @@ class ArcFarmsMenuPlatform(
     private val sessions = mutableMapOf<UUID, FarmMenuSession>()
     private val tasks = LifecycleTaskScope(BukkitTaskScheduler(plugin))
     private var generation = 0L
-    private val dialogs: FarmDialogDisplay by lazy {
-        dialogDisplay ?: object : FarmDialogDisplay {
-            private val delegate = PaperDialogRuntime(plugin)
-            override fun show(player: Player, screen: ru.arc.paper.menu.PaperDialogScreen) = delegate.open(player, screen)
-            override fun show(
-                player: Player,
-                screen: ru.arc.paper.menu.PaperDialogScreen,
-                reopen: (() -> Unit)?,
-                onDismiss: () -> Unit,
-                closeOnEscape: Boolean,
-            ) = delegate.open(player, screen, reopen, onDismiss, closeOnEscape)
-            override fun beginFlow(player: Player) = delegate.beginFlow(player)
-            override fun close(player: Player) {
-                delegate.close(player)
-            }
-            override fun close() = delegate.close()
-        }
-    }
-    private var dialogsUsed = false
+    private val dialogAdapter = lazy { dialogDisplay ?: PaperFarmDialogDisplay(PaperDialogRuntime(plugin)) }
+    private val dialogs by dialogAdapter
     private var dialogMode = prepared.dialogMode
     val usesDialogs: Boolean get() = dialogMode
     init { plugin.server.pluginManager.registerEvents(this, plugin) }
@@ -139,7 +122,6 @@ class ArcFarmsMenuPlatform(
         session.revision++
         if (session.delegate != null) session.delegate!!.requestRefresh()
         else {
-            dialogsUsed = true
             val closeOnEscape = escapeCloses(session.player)
             val screen = FarmDialogScreens.screen(session, current(), dialogText, closeOnEscape)
             val reopen = when {
@@ -230,19 +212,42 @@ class ArcFarmsMenuPlatform(
 
     fun replace(candidate: Prepared) {
         val parsed = parse(candidate.config)
-        val nextMode = candidate.dialogMode
-        val active = sessions.values.filter { it.player.isOnline }.map { it.reopen }
+        val refreshDialogs = dialogMode && candidate.dialogMode
+        val active = sessions.values.filterTo(mutableSetOf()) { session ->
+            val player = session.player
+            player.isOnline && if (dialogMode) dialogs.ownsCurrentVisit(player) else {
+                runtime.session(player) === session.delegate && player.openInventory.topInventory === session.inventory &&
+                    !dialogs.hasCurrentVisit(player)
+            }
+        }
         generation++
-        sessions.values.toList().forEach { close(it.player) }
+        sessions.values.toList().forEach { session ->
+            if (!refreshDialogs || session !in active) close(session.player)
+        }
         runtime.replace(parsed)
-        dialogMode = nextMode
-        active.forEach { it() }
+        dialogMode = candidate.dialogMode
+        active.forEach { session ->
+            val player = session.player
+            if (!player.isOnline) return@forEach
+            if (refreshDialogs) {
+                if (sessions[player.uniqueId] !== session) return@forEach
+                // Refresh within the current flow so its Back history remains available.
+                if (dialogs.ownsCurrentVisit(player)) session.reopen()
+                // A view may no longer be available after its runtime is reloaded.
+                if (sessions[player.uniqueId] === session) close(player)
+            } else {
+                if (sessions.containsKey(player.uniqueId) || player.openInventory.type != InventoryType.CRAFTING ||
+                    dialogs.hasCurrentVisit(player)) return@forEach
+                if (dialogMode) dialogs.beginFlow(player)
+                session.reopen()
+            }
+        }
     }
     override fun close() {
         generation++
         sessions.values.toList().forEach { close(it.player) }
         tasks.close()
-        if (dialogsUsed) dialogs.close()
+        if (dialogAdapter.isInitialized()) dialogs.close()
         runtime.close()
         HandlerList.unregisterAll(this)
     }

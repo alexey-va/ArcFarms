@@ -8,6 +8,8 @@ import org.bukkit.inventory.ItemStack
 import ru.arc.menu.MenuElementId
 import ru.arc.menu.MenuId
 import ru.arc.menu.MenuRegionId
+import ru.arc.paper.menu.PaperDialogRuntime
+import ru.arc.paper.menu.PaperDialogScreen
 import ru.arc.paper.menu.PaperMenuSession
 
 /** One set of business actions, shared by the native dialog and inventory presentation. */
@@ -59,15 +61,33 @@ class FarmMenuSession internal constructor(
 
 /** Paper's native dialog display is the only boundary replaced by MockBukkit tests. */
 interface FarmDialogDisplay : AutoCloseable {
-    fun show(player: Player, screen: ru.arc.paper.menu.PaperDialogScreen)
+    fun show(player: Player, screen: PaperDialogScreen)
     fun show(
         player: Player,
-        screen: ru.arc.paper.menu.PaperDialogScreen,
+        screen: PaperDialogScreen,
         reopen: (() -> Unit)?,
         onDismiss: () -> Unit,
         closeOnEscape: Boolean,
     ) = show(player, screen)
     fun beginFlow(player: Player) = Unit
+    fun ownsCurrentVisit(player: Player): Boolean = false
+    fun hasCurrentVisit(player: Player): Boolean = false
     fun close(player: Player)
     override fun close()
+}
+
+internal class PaperFarmDialogDisplay(private val runtime: PaperDialogRuntime) : FarmDialogDisplay {
+    override fun show(player: Player, screen: PaperDialogScreen) = runtime.openInFlow(player, screen)
+    override fun show(
+        player: Player,
+        screen: PaperDialogScreen,
+        reopen: (() -> Unit)?,
+        onDismiss: () -> Unit,
+        closeOnEscape: Boolean,
+    ) = runtime.openInFlow(player, screen, reopen, onDismiss, closeOnEscape)
+    override fun beginFlow(player: Player) = runtime.beginFlow(player)
+    override fun ownsCurrentVisit(player: Player) = runtime.ownsCurrentVisit(player)
+    override fun hasCurrentVisit(player: Player) = runtime.hasCurrentVisit(player)
+    override fun close(player: Player) = runtime.close(player)
+    override fun close() = runtime.close()
 }

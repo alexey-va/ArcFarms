@@ -69,14 +69,7 @@ class FarmMarketMenuTest : FunSpec({
             val native = PaperDialogRuntime::class.java
                 .getDeclaredConstructor(org.bukkit.plugin.Plugin::class.java, kotlin.jvm.functions.Function3::class.java)
                 .newInstance(plugin, presenter)
-            val display = object : FarmDialogDisplay {
-                override fun show(player: Player, screen: PaperDialogScreen) = native.open(player, screen)
-                override fun show(player: Player, screen: PaperDialogScreen, reopen: (() -> Unit)?, onDismiss: () -> Unit, closeOnEscape: Boolean) =
-                    native.open(player, screen, reopen, onDismiss, closeOnEscape)
-                override fun beginFlow(player: Player) = native.beginFlow(player)
-                override fun close(player: Player) = native.close(player)
-                override fun close() = native.close()
-            }
+            val display = PaperFarmDialogDisplay(native)
             var closeOnEscape = false
             ArcFarmsMenuPlatform(plugin, display, escapeCloses = { closeOnEscape }).use { menus ->
                 menus.configureDialogs(locale)
