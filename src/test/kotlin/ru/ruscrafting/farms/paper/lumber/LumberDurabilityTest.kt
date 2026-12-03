@@ -53,14 +53,18 @@ class LumberDurabilityTest : FunSpec({
             val items = mockk<ru.ruscrafting.farms.paper.worksite.WorksiteServiceItems>(relaxed = true) {
                 every { identity(any()) } returns axeIdentity
             }
+            val masks = mockk<LumberBlockMask>(relaxed = true)
             val controller = LumberController(rules, "spawn", mockk(relaxed = true), mockk(relaxed = true),
-                mockk(relaxed = true), storage, tasks, items, scene, initial, { now }, mockk(relaxed = true), mockk(relaxed = true),
+                mockk(relaxed = true), storage, tasks, items, scene, initial, { now }, mockk(relaxed = true), masks,
                 incidentTethers = mockk(relaxed = true))
             controller.activate()
             writes.removeFirst().complete(Unit)
             val breaking = BlockBreakEvent(world.getBlockAt(139, 74, 202), player)
             controller.onBreakHigh(breaking) shouldBe true
             controller.state.chopHits shouldBe 1
+            controller.updateVisuals()
+            frames shouldBe emptyList()
+            every { masks.ready(player, any()) } returns true
             controller.updateVisuals()
             frames.last().state.chopHits shouldBe 0
             frames.last().chopHitAgeTicks shouldBe Int.MAX_VALUE

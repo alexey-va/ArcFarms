@@ -234,7 +234,8 @@ private class IncidentFixture(paper: MockBukkitTestRuntime,
 
     init {
         controller = LumberController(rules, "spawn", locale, access, audience, storage, tasks, items, scene, initial,
-            { now }, mockk(relaxed = true), mockk(relaxed = true), incidentTethers = tethers)
+            { now }, mockk(relaxed = true),
+            mockk<LumberBlockMask>(relaxed = true) { every { ready(any(), any()) } returns true }, incidentTethers = tethers)
         controller.activate()
         controller.onMove(player)
     }

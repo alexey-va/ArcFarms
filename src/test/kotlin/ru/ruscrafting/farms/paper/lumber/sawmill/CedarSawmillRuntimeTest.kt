@@ -60,7 +60,7 @@ class CedarSawmillRuntimeTest : FunSpec({
     }
 })
 
-private class SawmillDisplayRecording {
+internal class SawmillDisplayRecording {
     val displays = mockk<PaperPacketDisplays>(relaxed = true)
     val handles = mutableListOf<PacketDisplay>()
     val items = mutableListOf<ItemStack>()

@@ -155,23 +155,30 @@ internal class PacketLumberPresentation(
 
     override fun release(player: Player) {
         viewers = viewers - player.uniqueId
-        logTether.release(player)
+        if (viewers.isEmpty()) hide() else logTether.release(player)
+    }
+
+    override fun hide() {
+        if (view == null) return
+        viewers = emptySet()
+        frame = null
+        smokeFrame = null
+        masked = emptySet()
+        controls.clear(KEY)
+        logTether.clear()
+        scene.reset()
+        mill?.close()
+        mill = null
+        worldId = null
+        view = null
     }
 
     override fun cleanup(reason: String) {
-        viewers = emptySet()
-        frame = null
-        view = null
-        smokeFrame = null
-        controls.clear(KEY)
+        hide()
         controls.close()
-        logTether.clear()
         scene.close()
-        mill?.close()
-        mill = null
         group.close()
         blocks.clear()
-        masked = emptySet()
     }
 
     private fun eligible(player: Player): Boolean = player.hasPermission(permission) && player.world.name == worldName &&

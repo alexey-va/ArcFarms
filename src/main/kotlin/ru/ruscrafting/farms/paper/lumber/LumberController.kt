@@ -118,15 +118,30 @@ internal class LumberController(
     }
 
     fun updateVisuals() {
-        if (!active || Bukkit.getOnlinePlayers().isEmpty()) return
+        if (!active) return
+        val viewers = visualViewers()
+        if (viewers.isEmpty()) {
+            presentation.hide()
+            return
+        }
         val now = clock()
-        val hidden = LumberSceneGeometry.maskedTreeBlocks(committed).map { it.position }
-        val refreshMask = ++visualTick % 20L == 0L
-        participants().forEach { masks.apply(it, hidden, refreshMask) }
-        presentation.render(LumberVisualView(committed, ageTicks(now), participants().filter { masks.ready(it, hidden) }.mapTo(linkedSetOf()) { it.uniqueId },
+        presentation.render(LumberVisualView(committed, ageTicks(now), viewers,
             if (committed.sawRunning) ageTicks(now).coerceAtMost(LumberEngine.SAW_PASS_TICKS) else 0, now, incidents.crankRadians,
             lastAcceptedChopAt?.let { ((now - it).coerceAtLeast(0) / 50).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
                 ?: Int.MAX_VALUE, rules.chopHits))
+    }
+
+    private fun visualViewers(): Set<UUID> {
+        val players = participants()
+        if (players.isEmpty()) return emptySet()
+        val hidden = LumberSceneGeometry.maskedTreeBlocks(committed).map { it.position }
+        val refreshMask = ++visualTick % 20L == 0L
+        return buildSet {
+            for (player in players) {
+                masks.apply(player, hidden, refreshMask)
+                if (masks.ready(player, hidden)) add(player.uniqueId)
+            }
+        }
     }
 
     fun onChunkChanged() { if (active && indexStatus != LumberIndexStatus.READY) retryIndexAt = 0L }
@@ -433,7 +448,8 @@ internal class LumberController(
     private fun eligible(player: Player): Boolean = active && player.isOnline && !player.isDead && hasBeta(player) &&
         player.world.name == rules.world && player.location.let { rules.worksite.contains(it.blockX, it.blockY, it.blockZ) }
 
-    override fun participants(): Collection<Player> = participantIds.mapNotNull(Bukkit::getPlayer).filter(::eligible)
+    override fun participants(): Collection<Player> = if (participantIds.isEmpty()) emptyList()
+        else participantIds.mapNotNull { Bukkit.getPlayer(it)?.takeIf(::eligible) }
 
     override fun view(playerId: UUID): WorksiteGuidanceView? {
         val player = Bukkit.getPlayer(playerId)?.takeIf { it.uniqueId in participantIds && eligible(it) } ?: return null
