@@ -2,8 +2,11 @@ package ru.ruscrafting.farms.paper.mine.expedition
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import net.kyori.adventure.text.Component
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
@@ -17,6 +20,8 @@ import ru.arc.core.Tasks
 import ru.arc.core.TestTaskScheduler
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionKind
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionPlan
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 
 class MineExpeditionMarkerOwnershipTest : FunSpec({
@@ -105,12 +110,55 @@ class MineExpeditionMarkerOwnershipTest : FunSpec({
             hitbox.remove()
         }
     }
+
+    test("stock expedition waits for an observer before building markers while world preparation keeps running") {
+        val lobby = paper.server.addSimpleWorld("lobby")
+        val sceneWorld = paper.server.addSimpleWorld("expedition")
+        val plugin = paper.createSimplePlugin("MineExpeditionIdle")
+        val observer = paper.server.addPlayer("MineObserver")
+        observer.teleport(Location(lobby, 0.5, 64.0, 0.5))
+        observer.gameMode = GameMode.SPECTATOR
+        val exit = Location(sceneWorld, 0.5, 64.0, 0.5)
+        val factory = mockk<MineExpeditionPlan> { every { kind } returns MineExpeditionKind.DEAD_FACTORY }
+        val scene = mockk<MineExpeditionScene>(relaxed = true) {
+            every { world } returns sceneWorld
+            every { ready } returns true
+            every { reserved } returns true
+            every { plan } returns factory
+            every { journalSequence } returns 1L
+            every { station("entry") } returns exit
+        }
+        val expeditions = mockk<MineExpeditionWorld>(relaxed = true) {
+            every { allScenes() } returns listOf(scene)
+        }
+        val controller = controller(plugin, expeditions)
+        val markers = MineExpeditionController::class.java.getDeclaredField("markers").apply {
+            isAccessible = true
+        }.get(controller) as MineExpeditionMarkers
+        MineExpeditionMarkers::class.java.getDeclaredField("renderer").apply {
+            isAccessible = true
+            set(markers, mockk<PaperPacketDisplays>(relaxed = true))
+        }
+        try {
+            failOnUnsupportedMockBukkitOperation {
+                controller.updateVisuals(1_000L)
+                verify(exactly = 1) { expeditions.process() }
+                sceneWorld.entities.filterIsInstance<Interaction>().size shouldBe 0
+
+                observer.teleport(exit)
+                controller.updateVisuals(2_000L)
+                sceneWorld.entities.filterIsInstance<Interaction>().size shouldBe 1
+            }
+        } finally {
+            markers.cleanup()
+        }
+    }
 })
 
-private fun controller(plugin: Plugin) = MineExpeditionController(
+private fun controller(plugin: Plugin, expeditions: MineExpeditionWorld = mockk(relaxed = true)) = MineExpeditionController(
     plugin = plugin,
     registry = MineRuntimeRegistry(),
-    world = mockk(relaxed = true),
+    world = expeditions,
     incidents = mockk(relaxed = true),
     travel = mockk(relaxed = true),
     surfacePoint = { null },

@@ -106,7 +106,7 @@ internal class MineExpeditionController(
 
     private fun reconcileScene(runtime: MineRuntime, scene: MineExpeditionScene, now: Long) {
         val current = runtime.state.incident?.expedition ?: return
-        markers.reconcile("exit:${scene.journalSequence}", exitMarkers(scene))
+        if (scene.world.playerCount > 0) markers.reconcile("exit:${scene.journalSequence}", exitMarkers(scene))
         machinery.sync(scene, current).thenAccept { ready ->
             if (ready && world.scene(runtime) === scene && runtime.state.incident?.expedition == current)
                 reconcileReadyScene(runtime, scene, current, now)
@@ -115,7 +115,8 @@ internal class MineExpeditionController(
 
     private fun reconcileReadyScene(runtime: MineRuntime, scene: MineExpeditionScene, current: MineExpeditionState, now: Long) {
         val scope = scope(scene)
-        val players = scene.world.players.filter { participant(runtime, scene, it) }
+        val viewers = scene.world.players
+        val players = viewers.filter { participant(runtime, scene, it) }
         experiments.tick(scope, scene, current, players, now) { player, step -> commit(runtime, scene, player, current, step) }
         if (runtime.state.incident?.expedition != current) return
         machinery.manualCrane(scene, experiments.cranePosition(scope))
@@ -129,13 +130,13 @@ internal class MineExpeditionController(
             val id=if(current.stage==MineExpeditionStage.FACTORY_CRANE) "crane_control" else "assembly_socket"
             machinery.turn(scene,id,actions.operationPhase(scope,id,now))
         }
-        machinery.animate(scene, current, now, actions.claimed(scope, current.stage, 0))
+        if (viewers.isNotEmpty()) machinery.animate(scene, current, now, actions.claimed(scope, current.stage, 0))
         projectStage(scene, current)
         val targets = targets(scene, current)
         if (!pendingExperiment) actions.tick(scope, scene, current, targets, players, now,
             { player, step -> commit(runtime, scene, player, current, step) },
             { id, radians ->
-                markers.rotate(scope, id, if(id.startsWith("control_") || id=="pour_console") {
+                if (viewers.isNotEmpty()) markers.rotate(scope, id, if(id.startsWith("control_") || id=="pour_console") {
                     if(radians>0.0) Math.PI else 0.0
                 } else radians)
                 machinery.turn(scene, if(id=="pour_console") "pour_control" else id, radians)
@@ -172,6 +173,7 @@ internal class MineExpeditionController(
                 statePort.persistAsync()
             }
         }
+        if (viewers.isEmpty()) return
         val activeTargets = (if (pendingExperiment) emptyList() else targets(scene, latest)).filterNot { target ->
             target.target >= 0 && (
                 target.interaction == MineExpeditionInteraction.PICKUP && actions.claimed(scope, latest.stage, target.target) ||
@@ -509,8 +511,10 @@ internal class MineExpeditionController(
     }
 
     private fun reconcileRetained(now: Long) {
-        markers.retainSites(world.allScenes().filter { it.ready }.mapTo(hashSetOf()) { it.journalSequence })
-        world.allScenes().filter { it.ready }.forEach { scene ->
+        val readyScenes = world.allScenes().filter { it.ready }
+        markers.retainSites(readyScenes.mapTo(hashSetOf()) { it.journalSequence })
+        readyScenes.forEach { scene ->
+            if (scene.world.playerCount == 0) return@forEach
             markers.reconcile("exit:${scene.journalSequence}", exitMarkers(scene))
             if (scene.reserved) markers.reconcile("furnish:${scene.journalSequence}", MineExpeditionFurnishings.targets(
                 scene, editor, emptySet(),
@@ -534,6 +538,7 @@ internal class MineExpeditionController(
         val completed = factoryResults[scene.journalSequence] ?: return false
         val until = completed.until
         if (now >= until) { factoryResults.remove(scene.journalSequence); return false }
+        if (scene.world.playerCount == 0) return true
         val base = scene.plan.stations.getValue("assembly_socket")
         val yaw = editor?.yaw(scene, "assembly_socket") ?: 0
         val angle = Math.toRadians(yaw.toDouble())

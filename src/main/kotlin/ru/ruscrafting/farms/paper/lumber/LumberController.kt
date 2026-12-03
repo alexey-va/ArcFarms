@@ -118,7 +118,7 @@ internal class LumberController(
     }
 
     fun updateVisuals() {
-        if (!active) return
+        if (!active || Bukkit.getOnlinePlayers().isEmpty()) return
         val now = clock()
         val hidden = LumberSceneGeometry.maskedTreeBlocks(committed).map { it.position }
         val refreshMask = ++visualTick % 20L == 0L
