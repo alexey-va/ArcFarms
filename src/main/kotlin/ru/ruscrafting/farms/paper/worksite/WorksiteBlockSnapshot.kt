@@ -1,5 +1,6 @@
 package ru.ruscrafting.farms.paper.worksite
 
+import org.bukkit.Chunk
 import org.bukkit.ChunkSnapshot
 import org.bukkit.Material
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
@@ -12,11 +13,11 @@ internal class WorksiteBlockSnapshot(
     private val world: String,
     private val minimumHeight: Int,
     private val maximumHeight: Int,
-    private val chunks: Map<WorksiteChunkCoordinate, ChunkSnapshot>,
+    private val chunks: Map<Long, ChunkSnapshot>,
 ) {
     fun type(position: WorksitePosition): Material? {
         if (position.world != world || position.y !in minimumHeight until maximumHeight) return null
-        val chunk = chunks[WorksiteChunkCoordinate(position.x shr 4, position.z shr 4)] ?: return null
+        val chunk = chunks[Chunk.getChunkKey(position.x shr 4, position.z shr 4)] ?: return null
         return chunk.getBlockType(position.x and 15, position.y, position.z and 15)
     }
 }

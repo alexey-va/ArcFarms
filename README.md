@@ -64,8 +64,9 @@ in the body; informational cards open a detail screen. Back and Escape follow
 the actual visited screens, while a fresh `/arcfarms` command starts a new flow;
 the root keeps an explicit Close footer and links to `arc help`.
 
-Native dialogs use the shared ARC Core 2.7.69 runtime, including footer-only detail
-screens and runtime-owned history.
+Native dialogs use the shared ARC Core runtime, including footer-only detail
+screens and runtime-owned history. The arc-core release is pinned in
+[build.gradle.kts](build.gradle.kts).
 
 `ui.menu-presentation: DIALOG` is the default. `INVENTORY` explicitly selects the
 previous presentation using the same content and actions. Native buttons are
@@ -745,6 +746,10 @@ The reusable worksite layer is split by ownership:
   extraction, and block recovery;
 - `FarmRuntimeFactory` and `ArcFarmsRuntimeValidator` centralize multi-zone farm
   construction and fail-closed reload/world validation.
+
+Worksite terrain scans use `PaperChunkSnapshotCapture` on the shared native
+budget and pass the resulting loaded-chunk snapshots to worker-side planning.
+[Worksite scanner](src/main/kotlin/ru/ruscrafting/farms/paper/worksite/WorksiteAsyncBlockScanner.kt)
 
 Add another activity by implementing a controller behind `WorksiteModule`; do
 not add its runtime list or state machine branches back to `ArcFarmsService`.

@@ -1,6 +1,8 @@
 package ru.ruscrafting.farms.paper.worksite
 
+import org.bukkit.Chunk
 import org.bukkit.World
+import ru.arc.paper.chunk.PaperChunkSnapshotCapture
 
 /** Captures native chunks through the runtime's aggregate budget, then plans detached values. */
 internal class WorksiteAsyncBlockScanner(private val tasks: WorksiteTaskPort) {
@@ -27,30 +29,36 @@ internal class WorksiteAsyncBlockScanner(private val tasks: WorksiteTaskPort) {
         val minimumHeight = world.minHeight
         val maximumHeight = world.maxHeight
         return tasks.runAsync(token) {
-            val ordered = chunkCoordinates().distinct().sortedWith(compareBy(WorksiteChunkCoordinate::x, WorksiteChunkCoordinate::z))
+            val keys = runCatching {
+                val ordered = chunkCoordinates().distinct().sortedWith(compareBy(WorksiteChunkCoordinate::x, WorksiteChunkCoordinate::z))
+                LongArray(ordered.size) { index ->
+                    val coordinate = ordered[index]
+                    Chunk.getChunkKey(coordinate.x, coordinate.z)
+                }
+            }
             tasks.runSync(token) {
                 if (!stillValid()) return@runSync
-                val coordinates = ordered.iterator()
-                val captured = linkedMapOf<WorksiteChunkCoordinate, org.bukkit.ChunkSnapshot>()
-                tasks.capture(token, stillValid) {
-                    if (!coordinates.hasNext()) true else {
-                        val coordinate = coordinates.next()
-                        if (world.isChunkLoaded(coordinate.x, coordinate.z)) {
-                            captured[coordinate] = world.getChunkAt(coordinate.x, coordinate.z)
-                                .getChunkSnapshot(false, false, false)
-                        }
-                        !coordinates.hasNext()
-                    }
-                }.whenComplete { _, failure ->
+                val coordinates = keys.getOrElse { failure ->
+                    complete(Result.failure(failure))
+                    return@runSync
+                }
+                val capture = PaperChunkSnapshotCapture(world, coordinates)
+                val capturing = runCatching { tasks.capture(token, stillValid, capture::step) }.getOrElse { failure ->
+                    complete(Result.failure(failure))
+                    return@runSync
+                }
+                capturing.whenComplete { _, failure ->
                     if (failure != null) {
                         tasks.runSync(token) { if (stillValid()) complete(Result.failure(failure)) }
-                    } else if (!tasks.runAsync(token) {
-                            val result = runCatching {
-                                plan(WorksiteBlockSnapshot(worldName, minimumHeight, maximumHeight, captured.toMap()))
-                            }
+                    } else {
+                        if (!stillValid()) return@whenComplete
+                        val snapshot = WorksiteBlockSnapshot(worldName, minimumHeight, maximumHeight, capture.snapshots())
+                        if (!tasks.runAsync(token) {
+                            val result = runCatching { plan(snapshot) }
                             tasks.runSync(token) { if (stillValid()) complete(result) }
                         }) {
-                        complete(Result.failure(IllegalStateException("Could not schedule worksite snapshot planning")))
+                            complete(Result.failure(IllegalStateException("Could not schedule worksite snapshot planning")))
+                        }
                     }
                 }
             }
