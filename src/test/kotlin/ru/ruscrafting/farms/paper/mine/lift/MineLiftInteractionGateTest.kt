@@ -6,6 +6,8 @@ import java.nio.file.Path
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
+import io.mockk.mockk
+import net.kyori.adventure.text.Component
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.entity.BlockDisplay
@@ -19,6 +21,7 @@ import org.mockbukkit.mockbukkit.entity.TextDisplayMock
 import org.mockbukkit.mockbukkit.world.WorldMock
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
+import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.domain.mine.lift.MineLiftMotion
 import java.util.UUID
 import java.util.function.Consumer
@@ -62,7 +65,7 @@ class MineLiftInteractionGateTest : FunSpec({
                 } }
                 val original = pillar.map { it.blockData.asString }
                 val scene = MineLiftScene(plugin, settings, world)
-                scene.spawn(111.0) { net.kyori.adventure.text.Component.text("Подъёмник") }
+                scene.spawn(111.0) { Component.text("Подъёмник") }
                 val buttons = world.entities.filterIsInstance<BlockDisplay>()
                     .filter { it.block.material == Material.SPRUCE_BUTTON }.sortedByDescending { it.y }
                 val labels = world.entities.filterIsInstance<TextDisplay>().sortedByDescending { it.y }
@@ -84,6 +87,26 @@ class MineLiftInteractionGateTest : FunSpec({
                     labels[index].location shouldBe geometry.label.location(world)
                     labels[index].location.direction.x shouldBe (1.0 plusOrMinus .000001)
                 }
+                labels.map { it.text() } shouldBe List(3) { Component.text("Подъёмник") }
+                val catalog = ArcFarmsLocale.CatalogSnapshot(mockk(), "ru")
+                fun refresh(catalog: ArcFarmsLocale.CatalogSnapshot, readyFloor: Int?): List<Int> = buildList {
+                    scene.refreshLabels(catalog, readyFloor) { index ->
+                        add(index)
+                        Component.text("${catalog.defaultLocale} $index ${index == readyFloor}")
+                    }
+                }
+                refresh(catalog, 0) shouldBe listOf(0, 1, 2)
+                refresh(catalog.copy(), 0) shouldBe emptyList()
+                refresh(catalog, null) shouldBe listOf(0)
+                refresh(catalog, 1) shouldBe listOf(1)
+                labels.map { it.text() } shouldBe listOf(
+                    Component.text("ru 0 false"), Component.text("ru 1 true"), Component.text("ru 2 false"),
+                )
+                refresh(catalog.copy(defaultLocale = "en"), 1) shouldBe listOf(0, 1, 2)
+                val reloaded = catalog.copy(renderer = mockk())
+                refresh(reloaded, 1) shouldBe listOf(0, 1, 2)
+                refresh(reloaded, 1) shouldBe emptyList()
+                labels[1].text() shouldBe Component.text("ru 1 true")
                 val fixed = (buttons + labels + targets).map { it.location.clone() }
                 scene.move(97.0, open = false)
                 (buttons + labels + targets).map { it.location } shouldBe fixed

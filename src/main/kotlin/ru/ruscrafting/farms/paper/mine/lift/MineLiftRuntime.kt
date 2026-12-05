@@ -242,7 +242,7 @@ internal class MineLiftRuntime(
             exit.world.playSound(exit, Sound.BLOCK_NOTE_BLOCK_BELL, .65f, 1.1f)
         }
         if (tickNumber % 20 == 0L) {
-            config.floors.indices.forEach { cabin.label(it, label(it)) }
+            cabin.refreshLabels(locale.snapshot(), state.floor.takeIf { state.doorsOpen }, ::label)
             if (state.phase == MineLiftMotion.Phase.MOVING && config.theme != MineLiftTheme.CASINO) {
                 val at = Location(Bukkit.getWorld(config.world), config.x, state.y, config.z)
                 at.world.playSound(at, Sound.BLOCK_CHAIN_STEP, .55f, .65f)

@@ -11,6 +11,7 @@ import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.FarmBlockLedger
 import ru.ruscrafting.farms.paper.FarmRuntime
+import ru.ruscrafting.farms.paper.ManagedFarmBlockRecord
 import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.block
 import ru.ruscrafting.farms.paper.captureBlocksAsync
@@ -92,7 +93,9 @@ internal class FarmPatchAutoFinisher(
                                 if (!iterator.hasNext() || processed + selected.size >= limit) return@capture true
                                 val position = iterator.next()
                                 val soil = world.getBlockAt(position.x, position.y, position.z)
-                                if (action.needsMutation(soil, crop, records.blocks.record(position.x, position.y, position.z))) selected += position
+                                if (action.needsMutation(soil, crop) { records.blocks.record(position.x, position.y, position.z) }) {
+                                    selected += position
+                                }
                                 !iterator.hasNext() || processed + selected.size >= limit
                             }.thenCompose {
                                 if (selected.isEmpty()) return@thenCompose CompletableFuture.completedFuture(Unit)
@@ -163,7 +166,7 @@ internal class FarmPatchAutoFinisher(
         for (position in runtime.state.preparationPatch) {
             if (selected.size >= limit) break
             val soil = position.block() ?: continue
-            if (action.needsMutation(soil, crop, ledger.record(soil))) selected += soil
+            if (action.needsMutation(soil, crop) { ledger.record(soil) }) selected += soil
         }
         if (selected.isNotEmpty()) {
             ledger.captureAll(selected, runtime.settings.id)
@@ -200,21 +203,22 @@ internal class FarmPatchAutoFinisher(
         PLANT,
         RESTORE_RECORDED_CROP;
 
-        fun needsMutation(
+        inline fun needsMutation(
             soil: Block,
             crop: Material?,
-            record: ru.ruscrafting.farms.paper.ManagedFarmBlockRecord?,
+            record: () -> ManagedFarmBlockRecord?,
         ): Boolean = when (this) {
             TILL -> soil.type != Material.FARMLAND
             PLANT -> crop != null && soil.getRelative(org.bukkit.block.BlockFace.UP).let { above ->
                 (above.type.isAir || above.type == crop) && (soil.type != Material.FARMLAND || above.type != crop)
             }
-            RESTORE_RECORDED_CROP -> record?.activeCropData != null &&
-                (soil.type != Material.FARMLAND || soil.getRelative(org.bukkit.block.BlockFace.UP).blockData.asString != record.activeCropData)
+            RESTORE_RECORDED_CROP -> record()?.activeCropData?.let { activeCrop ->
+                soil.type != Material.FARMLAND || soil.getRelative(org.bukkit.block.BlockFace.UP).blockData.asString != activeCrop
+            } == true
         }
 
         fun mutate(soil: Block, crop: Material?, ledger: FarmBlockLedger,
-            record: ru.ruscrafting.farms.paper.ManagedFarmBlockRecord? = null) {
+            record: ManagedFarmBlockRecord? = null) {
             if (soil.type != Material.FARMLAND) soil.setType(Material.FARMLAND, false)
             val farmland = (soil.blockData as? Farmland) ?: (Material.FARMLAND.createBlockData() as Farmland)
             farmland.moisture = farmland.maximumMoisture

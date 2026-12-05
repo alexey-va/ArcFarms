@@ -802,7 +802,10 @@ class ArcFarmsLocale(
     private val dataRoot: Path,
     private val settings: () -> ArcFarmsConfig,
 ) {
-    internal class CatalogSnapshot internal constructor(internal val renderer: LocalizedMiniMessage)
+    internal data class CatalogSnapshot(
+        internal val renderer: LocalizedMiniMessage,
+        internal val defaultLocale: String,
+    )
 
     // Build the bundled vanilla renderer during startup, before any gameplay render can use it.
     private val minecraft = MinecraftRussianLocale
@@ -810,17 +813,17 @@ class ArcFarmsLocale(
     @Volatile
     private var renderer = loadRenderer(loadLocaleConfigs(dataRoot))
 
-    internal fun snapshot(): CatalogSnapshot = CatalogSnapshot(renderer)
+    internal fun snapshot(): CatalogSnapshot = CatalogSnapshot(renderer, settings().defaultLocale)
 
     /** Parses new catalogs without publishing them into the live audience. */
     internal fun prepareReload(): CatalogSnapshot =
-        CatalogSnapshot(loadRenderer(loadLocaleConfigs(dataRoot)))
+        CatalogSnapshot(loadRenderer(loadLocaleConfigs(dataRoot)), settings().defaultLocale)
 
     /** Parses and fully validates a candidate locale generation before publication. */
     internal fun prepareReload(candidate: ArcFarmsConfig): CatalogSnapshot {
         val catalogs = loadLocaleConfigs(dataRoot)
         validateCatalogs(catalogs, candidate)
-        return CatalogSnapshot(loadRenderer(catalogs))
+        return CatalogSnapshot(loadRenderer(catalogs), candidate.defaultLocale)
     }
 
     internal fun publish(snapshot: CatalogSnapshot) {

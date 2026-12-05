@@ -208,7 +208,6 @@ internal class FarmModule(
             if (field.isPending(runtime)) return@forEach
             if (hasEditor && isAdminEditing(runtime)) return@forEach
             if (field.resumeSeederAfterRecovery(runtime)) return@forEach
-            if (!hasRestoreWork(runtime)) return@forEach
             var remaining = runtime.settings.restoreBlocksPerTick
             val patchLimit = if (runtime.state.mechanizedPreparation) runtime.state.preparationPatch.size.coerceAtLeast(1) else remaining
             if (runtime.state.preparationPatch.isNotEmpty() && !runtime.state.preparationReleased) {
@@ -504,12 +503,6 @@ internal class FarmModule(
             ) audience.sendChat(player, MessageKey.FARM_ACTION_INVENTORY_FULL)
         }
     }
-
-    private fun hasRestoreWork(runtime: FarmRuntime): Boolean =
-        (runtime.state.preparationPatch.isNotEmpty() && !runtime.state.preparationReleased) ||
-            field.hasPendingAutomaticQuota(runtime) ||
-            (runtime.state.phase != FarmPhase.INCIDENT && incidentRecovery.pending(runtime)) ||
-            (runtime.state.phase == FarmPhase.COOLDOWN && runtime.state.preparationPatch.isNotEmpty())
 
     private fun supplyPoint(runtime: FarmRuntime, kind: FarmSupplyKind): FarmPointPosition = points.resolve(
         runtime,

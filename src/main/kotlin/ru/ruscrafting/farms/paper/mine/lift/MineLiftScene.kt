@@ -16,6 +16,7 @@ import org.bukkit.util.Transformation
 import org.bukkit.util.Vector
 import org.joml.Quaternionf
 import org.joml.Vector3f
+import ru.ruscrafting.farms.config.ArcFarmsLocale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import kotlin.math.ceil
@@ -46,6 +47,8 @@ internal class MineLiftScene(private val plugin: Plugin, private val settings: M
     val panels = mutableMapOf<UUID, Int>()
     private var cabinHitbox: Interaction? = null
     private val labels = mutableListOf<TextDisplay>()
+    private var displayedCatalog: ArcFarmsLocale.CatalogSnapshot? = null
+    private var displayedReadyFloor: Int? = null
     private val key = NamespacedKey(plugin, "mine_lift_${settings.id}")
     private val legacyKey = if (settings.id == "main") NamespacedKey(plugin, "mine_lift") else null
     private var doorOpening = 1.0
@@ -246,7 +249,22 @@ internal class MineLiftScene(private val plugin: Plugin, private val settings: M
         return moved
     }
 
-    fun label(index: Int, text: Component) { labels[index].text(text) }
+    fun refreshLabels(catalog: ArcFarmsLocale.CatalogSnapshot, readyFloor: Int?, render: (Int) -> Component) {
+        fun refresh(index: Int) {
+            val display = labels[index]
+            val text = render(index)
+            if (display.text() != text) display.text(text)
+        }
+        if (catalog != displayedCatalog) {
+            labels.indices.forEach(::refresh)
+        } else if (readyFloor != displayedReadyFloor) {
+            displayedReadyFloor?.let(::refresh)
+            readyFloor?.let(::refresh)
+        }
+        displayedCatalog = catalog
+        displayedReadyFloor = readyFloor
+    }
+
     private fun origin(y: Double) = Location(world, settings.x, y, settings.z)
     private fun guard(x: Double, z: Double, span: Double, vertical: Boolean, openingSide: MineLiftDoorSide? = null) {
         val material = settings.theme.railMaterial
@@ -496,6 +514,8 @@ internal class MineLiftScene(private val plugin: Plugin, private val settings: M
     override fun close() {
         entities.asReversed().forEach(Entity::remove)
         entities.clear(); parts.clear(); landingDoors.clear(); seats.clear(); seatOffsets.clear(); chain.clear(); panels.clear(); cabinHitbox = null; labels.clear()
+        displayedCatalog = null
+        displayedReadyFloor = null
         openDoorSide = null
     }
 
