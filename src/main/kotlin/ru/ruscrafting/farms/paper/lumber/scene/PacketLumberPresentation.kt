@@ -74,7 +74,7 @@ internal class PacketLumberPresentation(
         val acceptedChop = this.view?.let { previous -> previous.state.roundId == view.state.roundId &&
             view.state.chopHits > previous.state.chopHits && view.chopHitAgeTicks < LumberChopGeometry.HIT_TICKS } == true
         this.view?.let { previous ->
-            if (view.state.completedRounds > previous.state.completedRounds) {
+            if (previous.state.phase == LumberPhase.CRANE_TRANSFER && view.state.phase != LumberPhase.CRANE_TRANSFER) {
                 deliveredAt = view.now
             }
         }
@@ -98,7 +98,7 @@ internal class PacketLumberPresentation(
         frame = SpatialControlFrame(view.state.roundId, audience, SpatialSceneScope.World,
             targets(view, parts).flatMap { part -> lumberControls(world, part) },
             // Existing worksite profile accepts owned targets in protected regions;
-            // every activation still re-enters the beta-gated controller.
+            // every activation still re-enters the permission check in the controller.
             SpatialInputProfile.ENTITY_BOTH, SpatialReach.NativeInteraction, true, emptyList())
         controls.apply(KEY, requireNotNull(frame))
     }
@@ -186,7 +186,7 @@ internal class PacketLumberPresentation(
 
     private fun rendered(world: World, part: LumberSceneGeometry.Part, view: LumberVisualView): ScenePart<String> {
         // A stable per-round anchor makes falling/hauling movement use transform interpolation.
-        val root = view.state.tree?.root
+        val root = view.state.tree?.root?.takeUnless { view.state.phase.inYard }
         val anchor = Location(world, root?.x?.toDouble() ?: 188.5, root?.y?.toDouble() ?: 73.0, root?.z?.toDouble() ?: 182.2)
         val translation = Vector3f(part.center).sub(anchor.x.toFloat(), anchor.y.toFloat(), anchor.z.toFloat())
         if (part.itemModel == null) translation.add(part.rotation.transform(Vector3f(part.size).mul(-.5f)))
@@ -212,6 +212,7 @@ internal class PacketLumberPresentation(
                 Quaternionf().rotationY(Math.toRadians(-at.yaw.toDouble()).toFloat()), action = LumberInput(action)))
         }
         when (state.phase) {
+            LumberPhase.MARKING_STACK, LumberPhase.SIGNALING_CRANE -> addAll(parts.filter { it.action != null })
             LumberPhase.CHOPPING -> state.tree?.root?.let { root ->
                 box("trunk", LumberPose(root.world, root.x + .5, root.y + 1.0, root.z + .5), Vector3f(1f, 2f, 1f), LumberAction.CHOP_TREE)
             }

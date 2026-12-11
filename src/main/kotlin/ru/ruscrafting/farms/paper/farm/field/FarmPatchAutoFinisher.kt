@@ -1,13 +1,17 @@
 package ru.ruscrafting.farms.paper.farm.field
 
+import org.bukkit.Chunk
 import org.bukkit.Material
 import org.bukkit.block.Block
+import org.bukkit.block.BlockFace
 import org.bukkit.block.data.type.Farmland
+import ru.ruscrafting.farms.config.FarmZoneSettings
 import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmSeederStage
 import ru.ruscrafting.farms.domain.FarmShiftState
+import ru.ruscrafting.farms.paper.ActivityRegion
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.FarmBlockLedger
 import ru.ruscrafting.farms.paper.FarmRuntime
@@ -15,9 +19,10 @@ import ru.ruscrafting.farms.paper.ManagedFarmBlockRecord
 import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.block
 import ru.ruscrafting.farms.paper.captureBlocksAsync
+import ru.ruscrafting.farms.paper.worksite.WorksiteChunkCoordinate
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 
 /** Applies the tolerated field remainder gradually after the player-visible quota has completed. */
 internal class FarmPatchAutoFinisher(
@@ -27,12 +32,14 @@ internal class FarmPatchAutoFinisher(
 ) {
     private val completedActions = mutableSetOf<ActionKey>()
     private val pending = mutableMapOf<String, CompletableFuture<Int>>()
+    private val retries = mutableMapOf<String, UnloadedPatch>()
     private var epoch = 0L
 
     fun clear() {
         epoch++
         pending.values.forEach { it.completeExceptionally(CancellationException("Farm auto-finish retired")) }
         pending.clear()
+        retries.clear()
         completedActions.clear()
     }
 
@@ -43,6 +50,7 @@ internal class FarmPatchAutoFinisher(
         val rules = runtime.settings
         pending[rules.id]?.let { return it }
         val source = runtime.state
+        val retry = retries.remove(rules.id)
         if (!source.preparationReleased || source.preparationPatch.isEmpty()) return CompletableFuture.completedFuture(0)
         val action = action(source) ?: return CompletableFuture.completedFuture(0)
         val key = ActionKey(rules.id, source.sequence, action)
@@ -56,42 +64,37 @@ internal class FarmPatchAutoFinisher(
         val expectedEpoch = epoch
         val result = CompletableFuture<Int>()
         pending[rules.id] = result
+        var checked = 0
         var processed = 0
-        var allChunksLoaded = true
+        val unloaded = hashSetOf<ChunkBeds>()
         val wholePatch = limit >= source.preparationPatch.size
         fun current() = epoch == expectedEpoch && pending[rules.id] === result && runtime.state === source &&
             runtime.settings === rules && runtime.region === region
-        tasks.compute {
-            if (wholePatch) return@compute source.preparationPatch.filter { it.world == worldName }
-                .groupBy { it.x shr 4 to (it.z shr 4) }.map { it.key to it.value }
-            // A quota selects the first matching beds in patch order. Group only consecutive
-            // chunk runs: grouping all beds by chunk would change that selection at the limit.
-            val runs = arrayListOf<Pair<Pair<Int, Int>, MutableList<FarmPlotPosition>>>()
-            for (position in source.preparationPatch) if (position.world == worldName) {
-                val coordinate = position.x shr 4 to (position.z shr 4)
-                if (runs.lastOrNull()?.first != coordinate) runs += coordinate to arrayListOf()
-                runs.last().second += position
-            }
-            runs
+        val plan = if (wholePatch && retry != null && retry.source === source && retry.settings === rules && retry.region === region) {
+            CompletableFuture.completedFuture(retry.groups)
+        } else {
+            tasks.compute { chunkBeds(source.preparationPatch, worldName, wholePatch) }
         }
-            .thenCompose { groups -> tasks.callSync(token) {
-                fun processChunk(coordinate: Pair<Int, Int>, positions: List<FarmPlotPosition>): CompletableFuture<Unit> {
+        plan.thenCompose { groups ->
+            tasks.callSync(token) {
+                fun processChunk(group: ChunkBeds): CompletableFuture<Unit> {
                     if (!current()) return CompletableFuture.failedFuture(CancellationException("Farm auto-finish source changed"))
-                    var loaded: org.bukkit.Chunk? = null
+                    var loaded: Chunk? = null
                     return tasks.capture(token, ::current) {
-                        if (world.isChunkLoaded(coordinate.first, coordinate.second)) loaded = world.getChunkAt(coordinate.first, coordinate.second)
+                        if (world.isChunkLoaded(group.x, group.z)) loaded = world.getChunkAt(group.x, group.z)
                         true
                     }.thenCompose {
                         val chunk = loaded ?: run {
-                            allChunksLoaded = false
+                            unloaded += group
                             return@thenCompose CompletableFuture.completedFuture(Unit)
                         }
                         ledger.loadAsync(chunk, tasks, ::current).thenCompose { records ->
-                            val iterator = positions.iterator()
-                            val selected = arrayListOf<ru.ruscrafting.farms.domain.FarmPlotPosition>()
+                            val iterator = group.positions.iterator()
+                            val selected = arrayListOf<FarmPlotPosition>()
                             tasks.capture(token, { current() && chunk.isLoaded }) {
                                 if (!iterator.hasNext() || processed + selected.size >= limit) return@capture true
                                 val position = iterator.next()
+                                checked++
                                 val soil = world.getBlockAt(position.x, position.y, position.z)
                                 if (action.needsMutation(soil, crop) { records.blocks.record(position.x, position.y, position.z) }) {
                                     selected += position
@@ -105,7 +108,7 @@ internal class FarmPatchAutoFinisher(
                                         if (!beds.hasNext()) return@capture true
                                         val bed = beds.next()
                                         val soil = world.getBlockAt(bed.position.x, bed.position.y, bed.position.z)
-                                        if (soil.blockData.asString != bed.soilData || soil.getRelative(org.bukkit.block.BlockFace.UP).blockData.asString != bed.cropData)
+                                        if (soil.blockData.asString != bed.soilData || soil.getRelative(BlockFace.UP).blockData.asString != bed.cropData)
                                             throw CancellationException("Farm auto-finish bed changed after journal capture")
                                         action.mutate(soil, crop, ledger, bed.record)
                                         processed++
@@ -120,32 +123,37 @@ internal class FarmPatchAutoFinisher(
                     }
                 }
                 if (wholePatch) {
-                    CompletableFuture.allOf(*groups.map { (coordinate, positions) ->
-                        processChunk(coordinate, positions)
-                    }.toTypedArray()).thenApply { Unit }
+                    CompletableFuture.allOf(*Array(groups.size) { processChunk(groups[it]) }).thenApply { Unit }
                 } else {
                     val iterator = groups.iterator()
                     fun next(): CompletableFuture<Unit> {
                         if (!iterator.hasNext() || processed >= limit) return CompletableFuture.completedFuture(Unit)
-                        val (coordinate, positions) = iterator.next()
-                        return processChunk(coordinate, positions).thenCompose { next() }
+                        return processChunk(iterator.next()).thenCompose { next() }
                     }
                     next()
                 }
-            }.thenCompose { it } }.whenComplete { _, failure ->
-                val delivered = tasks.runSync(token) {
-                    if (pending[rules.id] !== result) return@runSync
-                    pending.remove(rules.id, result)
-                    if (failure != null) result.completeExceptionally(failure) else {
-                        val complete = allChunksLoaded && (wholePatch || processed < limit)
-                        if (complete) completedActions += key
-                        debug.event("farm_patch_auto_finish", "zone" to rules.id, "sequence" to source.sequence,
-                            "action" to action.name.lowercase(), "processed" to processed, "complete" to complete)
-                        result.complete(processed)
+            }.thenCompose { it }.thenApply { groups }
+        }.whenComplete { groups, failure ->
+            val delivered = tasks.runSync(token) {
+                if (pending[rules.id] !== result) return@runSync
+                val stillCurrent = current()
+                pending.remove(rules.id, result)
+                if (failure != null) result.completeExceptionally(failure)
+                else if (!stillCurrent) result.completeExceptionally(CancellationException("Farm auto-finish source changed"))
+                else {
+                    val complete = unloaded.isEmpty() && (wholePatch || processed < limit)
+                    if (complete) completedActions += key
+                    // A quota retries in original patch order. A whole-patch pass already reconciled its loaded chunks.
+                    if (wholePatch && unloaded.isNotEmpty()) {
+                        retries[rules.id] = UnloadedPatch(source, rules, region, groups.filter(unloaded::contains))
                     }
+                    debug.event("farm_patch_auto_finish", "zone" to rules.id, "sequence" to source.sequence,
+                        "action" to action.name.lowercase(), "checked" to checked, "processed" to processed, "complete" to complete)
+                    result.complete(processed)
                 }
-                if (!delivered) result.completeExceptionally(CancellationException("Farm auto-finish retired"))
             }
+            if (!delivered) result.completeExceptionally(CancellationException("Farm auto-finish retired"))
+        }
         return result
     }
 
@@ -186,6 +194,33 @@ internal class FarmPatchAutoFinisher(
         return selected.size
     }
 
+    private fun chunkBeds(patch: List<FarmPlotPosition>, world: String, wholePatch: Boolean): List<ChunkBeds> {
+        val groups = arrayListOf<ChunkBeds>()
+        val byChunk = if (wholePatch) hashMapOf<WorksiteChunkCoordinate, ChunkBeds>() else null
+        var group: ChunkBeds? = null
+        for (position in patch) {
+            if (position.world != world) continue
+            val x = position.x shr 4
+            val z = position.z shr 4
+            // A quota uses consecutive chunk runs so alternating chunks keep the patch order.
+            if (group == null || group.x != x || group.z != z) {
+                group = byChunk?.getOrPut(WorksiteChunkCoordinate(x, z)) { ChunkBeds(x, z).also(groups::add) }
+                    ?: ChunkBeds(x, z).also(groups::add)
+            }
+            group.positions += position
+        }
+        return groups
+    }
+
+    private class ChunkBeds(val x: Int, val z: Int, val positions: MutableList<FarmPlotPosition> = arrayListOf())
+
+    private class UnloadedPatch(
+        val source: FarmShiftState,
+        val settings: FarmZoneSettings,
+        val region: ActivityRegion,
+        val groups: List<ChunkBeds>,
+    )
+
     private data class ActionKey(val zoneId: String, val sequence: Long, val action: Action)
 
     private fun action(source: FarmShiftState): Action? = when {
@@ -209,11 +244,11 @@ internal class FarmPatchAutoFinisher(
             record: () -> ManagedFarmBlockRecord?,
         ): Boolean = when (this) {
             TILL -> soil.type != Material.FARMLAND
-            PLANT -> crop != null && soil.getRelative(org.bukkit.block.BlockFace.UP).let { above ->
+            PLANT -> crop != null && soil.getRelative(BlockFace.UP).let { above ->
                 (above.type.isAir || above.type == crop) && (soil.type != Material.FARMLAND || above.type != crop)
             }
             RESTORE_RECORDED_CROP -> record()?.activeCropData?.let { activeCrop ->
-                soil.type != Material.FARMLAND || soil.getRelative(org.bukkit.block.BlockFace.UP).blockData.asString != activeCrop
+                soil.type != Material.FARMLAND || soil.getRelative(BlockFace.UP).blockData.asString != activeCrop
             } == true
         }
 
@@ -224,7 +259,7 @@ internal class FarmPatchAutoFinisher(
             farmland.moisture = farmland.maximumMoisture
             soil.setBlockData(farmland, false)
             when (this) {
-                PLANT -> soil.getRelative(org.bukkit.block.BlockFace.UP)
+                PLANT -> soil.getRelative(BlockFace.UP)
                     .setBlockData(requireNotNull(crop).createBlockData(), false)
                 RESTORE_RECORDED_CROP -> if (record == null) ledger.restoreActiveCrop(soil) else ledger.restoreActiveCrop(soil, record)
                 TILL -> Unit

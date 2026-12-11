@@ -52,6 +52,59 @@ class MineWorldIncidentsMockBukkitTest : FunSpec({
     beforeEach { paper = MockBukkitTestRuntime.open() }
     afterEach { paper.close() }
 
+    test("flood reserve stops when full, refills after consumption and rejects changed terrain on start") {
+        val world = paper.server.addSimpleWorld("world")
+        for (x in 1..14) for (z in 1..14) world.getBlockAt(x, 63, z).type = Material.STONE
+        val anchors = (3..12).map { x -> WorksitePosition(world.name, x, 63, 7) }
+        val graph = worldGraph(paper, ImmediateMineJournal(), WorldIncidentItems(), "FloodReserve")
+        val runtime = graph.registry.byId("old_shafts")!!
+        val stock = graph.candidateStock
+        val type = MineIncidentType.FLOODING
+        index(graph, runtime, anchors.map { MineIndexedTarget(it, setOf(MineAnchorRole.NEST)) })
+
+        graph.prewarmIncidentCandidates(runtime)
+        val reserve = stock.candidates(runtime, type)
+        reserve shouldBe anchors.take(8)
+        val full = stock.report(runtime, type, 1)
+        full.considered shouldBe 8
+
+        graph.prewarmIncidentCandidates(runtime, now = 20_000L)
+        stock.candidates(runtime, type) shouldBe reserve
+        stock.report(runtime, type, 1) shouldBe full
+
+        stock.discardFloodCandidate(runtime, reserve.last())
+        graph.prewarmIncidentCandidates(runtime, now = 20_001L)
+        val replenished = reserve.dropLast(1) + anchors[8]
+        stock.candidates(runtime, type) shouldBe replenished
+
+        val stale = replenished.first()
+        world.getBlockAt(stale.x, stale.y + 1, stale.z).type = Material.STONE
+        val expected = orderMineIncidentPositions(runtime, replenished - stale, 1, 0xF100DL).first()
+        graph.flooding.start(runtime, required = 1, now = 20_002L) shouldBe true
+        runtime.state.objective!!.targets.single().position shouldBe expected
+        stock.candidates(runtime, type) shouldBe (replenished - stale - expected)
+    }
+
+    test("flood footprint visits cells in seeded order and excludes obstructed cells") {
+        val world = paper.server.addSimpleWorld("world")
+        world.getChunkAt(0, 0).load()
+        for (x in 1..9) for (z in 1..9) world.getBlockAt(x, 63, z).type = Material.STONE
+        val graph = worldGraph(paper, ImmediateMineJournal(), WorldIncidentItems(), "FloodOrder")
+        val runtime = graph.registry.byId("old_shafts")!!
+        val anchor = WorksitePosition(world.name, 5, 63, 5)
+        world.getBlockAt(6, 64, 5).type = Material.STONE
+        world.getBlockAt(5, 64, 6).type = Material.WATER
+
+        // The odd shift sequence starts at east, then south, west and north.
+        runtime.floodFootprint(anchor, limit = 5) shouldBe listOf(
+            anchor.copy(y = 64),
+            anchor.copy(y = 64, z = 6),
+            anchor.copy(x = 4, y = 64),
+            anchor.copy(y = 64, z = 4),
+            anchor.copy(x = 6, y = 64, z = 6),
+        )
+    }
+
     test("flood water pauses without players and reconstructs from the durable journal after restart") {
         val world = paper.server.addSimpleWorld("world")
         val floorPlane = (0..14).flatMap { x -> (1..3).map { z ->

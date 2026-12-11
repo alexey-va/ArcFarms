@@ -14,7 +14,7 @@ class LumberEngineTest : FunSpec({
     val cart = LumberPose("cedar", 112.5, 72.0, 182.5)
     val branches = (0..2).map { root.copy(x = 113 + it * 2) }
 
-    test("one workpiece follows the complete beta journey without duplicate or foreign delivery") {
+    test("one workpiece follows the complete sawmill journey without duplicate or foreign delivery") {
         var now = 1_000L
         var state = LumberEngine.start(LumberState(), tree, cart, now)
         val round = state.roundId

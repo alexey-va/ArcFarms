@@ -297,7 +297,7 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         source.contains("mineModule.onMove") shouldBe false
     }
 
-    test("lumber beta owns one virtual zero-economy lifecycle without legacy world mutation or reward paths") {
+    test("the sawmill stamps the workday without world mutation, external reward events or grant paths") {
         val versioned = Files.readString(lumberVersionedPath)
         val lumberSources = Files.walk(lumberVersionedPath.parent).use { paths ->
             paths.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }.toList()
@@ -311,9 +311,10 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         versioned.contains("LumberShiftEngine") shouldBe false
         val sources = lumberSources.joinToString("\n", transform = Files::readString)
         listOf("WorksiteTemporaryBlockOwner", ".setBlockData(", ".setType(", "recordContribution(",
-            "recordCompletion(", "rewardGrants", "network.complete(", "createExplosion(").forEach { forbidden ->
+            "recordCompletion(", "rewardGrants", "WorkShiftCompletedEvent(", "createExplosion(").forEach { forbidden ->
             sources.contains(forbidden) shouldBe false
         }
+        sources.split("network.complete(ActivityKind.LUMBER,").size shouldBe 2
     }
 
     test("mine V2 cannot enter the legacy runtime") {

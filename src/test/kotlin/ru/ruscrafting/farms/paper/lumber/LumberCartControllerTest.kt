@@ -24,10 +24,10 @@ import ru.ruscrafting.farms.paper.worksite.*
 import java.util.concurrent.CompletableFuture
 
 class LumberCartControllerTest : FunSpec({
-    test("native display clicks use the same beta gate and durable pickup") {
+    test("native display clicks use the same admission check and durable pickup") {
         MockBukkitTestRuntime.open().use { paper ->
             val f = HaulingFixture(paper)
-            val denied = f.player.addAttachment(paper.createSimplePlugin("LumberDenied"), LumbermillSettings.BETA_PERMISSION, false)
+            val denied = f.player.addAttachment(paper.createSimplePlugin("LumberDenied"), LumbermillSettings.PERMISSION, false)
             f.controller.onDisplayInteract(f.player) shouldBe false
             f.controller.state.cartCarrier shouldBe null
             f.player.removeAttachment(denied)
@@ -99,7 +99,7 @@ private class HaulingFixture(paper: MockBukkitTestRuntime,
     val world = paper.server.addSimpleWorld(rules.world)
     val player = paper.server.addPlayer().apply {
         teleport(Location(world, playerAt.x, playerAt.y, playerAt.z, playerAt.yaw, 0f))
-        addAttachment(paper.createSimplePlugin("LumberHauling"), LumbermillSettings.BETA_PERMISSION, true)
+        addAttachment(paper.createSimplePlugin("LumberHauling"), LumbermillSettings.PERMISSION, true)
         requireNotNull(getAttribute(Attribute.MOVEMENT_SPEED)).baseValue = .1
     }
     var now = 1_000L
@@ -121,7 +121,7 @@ private class HaulingFixture(paper: MockBukkitTestRuntime,
         tasks, mockk(relaxed = true),
         mockk<LumberPresentation>(relaxed = true) { every { target(player) } returns LumberInput(LumberAction.TAKE_CART) },
         LumberState(roundId = 1, phase = LumberPhase.HAULING, cart = log),
-        { now }, mockk(relaxed = true), mockk(relaxed = true), incidentTethers = mockk(relaxed = true),
+        { now }, mockk(relaxed = true), mockk(relaxed = true), network = mockk(relaxed = true), incidentTethers = mockk(relaxed = true),
     ).also { it.activate() }
 
     fun takeLog() {

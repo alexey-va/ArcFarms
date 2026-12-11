@@ -19,10 +19,12 @@ placement cannot move the delivery destination away from the test map.
 Mineflayer lacks horse physics, so the mounted part sends normal client vehicle
 movement packets while Paper validates the rider and route.
 
-The legacy lumber scenario and its reward expectations are retired. The new
-permission-gated Cedar Sawmill beta uses focused domain, lifecycle, permission
-and packet-scene checks. Its complete native-player journey remains a separate
-acceptance step after activation; a source preview is not server E2E evidence.
+The legacy lumber scenario and its reward expectations are retired. Cedar
+Sawmill uses focused domain, lifecycle, permission and packet-scene checks.
+After activation, try the spawn portal as an ordinary player, finish a short
+shift and the riverside dispatch, and verify a single workday stamp on the
+completion that closes 2/3. Check that leaving removes the axe, hose and leash.
+The offline scene preview does not exercise server permissions or Redis.
 
 Mine and mine-lift E2E scenarios are removed while those mechanics are unfinished.
 The disposable E2E configuration has no mine zones. Production mine code and

@@ -8,8 +8,13 @@ import io.mockk.verify
 import net.kyori.adventure.text.Component
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.block.BlockFace
+import org.bukkit.event.Event
+import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.block.BlockDamageEvent
+import org.bukkit.event.player.PlayerInteractEvent
+import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.ArcFarmsLocale
@@ -88,7 +93,38 @@ class LumberTreeInteractionTest : FunSpec({
         }
     }
 
-    test("forest protection still skips players without beta and timber outside the configured forest") {
+    test("the yard stacks and crane reject breaking and axe stripping with either hand even between dispatches") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val f = TreeInteractionFixture(paper)
+            for ((block, type) in listOf(
+                f.world.getBlockAt(221, 74, 182) to Material.SPRUCE_LOG,
+                f.world.getBlockAt(231, 74, 181) to Material.OAK_LOG,
+                f.world.getBlockAt(226, 76, 193) to Material.SPRUCE_LOG,
+                f.world.getBlockAt(226, 74, 193) to Material.SPRUCE_WOOD,
+            )) {
+                block.type = type
+                // MockBukkit exposes the block's own mutable Location.
+                f.player.teleport(block.location.clone().add(0.5, 0.0, -2.0))
+                val axe = ItemStack(Material.IRON_AXE)
+                val damage = BlockDamageEvent(f.player, block, axe, false)
+                f.controller.onDamage(damage) shouldBe true
+                damage.isCancelled shouldBe true
+                val breaking = BlockBreakEvent(block, f.player)
+                f.controller.onBreakLowest(breaking) shouldBe true
+                f.controller.onBreakHigh(breaking) shouldBe true
+                breaking.isCancelled shouldBe true
+                for (hand in listOf(EquipmentSlot.HAND, EquipmentSlot.OFF_HAND)) {
+                    val strip = PlayerInteractEvent(f.player, Action.RIGHT_CLICK_BLOCK, axe, block, BlockFace.NORTH, hand)
+                    f.controller.onInteract(strip) shouldBe true
+                    strip.useItemInHand() shouldBe Event.Result.DENY
+                }
+                block.type shouldBe type
+                f.controller.state.chopHits shouldBe 0
+            }
+        }
+    }
+
+    test("forest protection still skips players without permission and unrelated timber outside the forest") {
         MockBukkitTestRuntime.open().use { paper ->
             val f = TreeInteractionFixture(paper)
             val outside = f.world.getBlockAt(150, 73, 202).apply { type = Material.OAK_LOG }
@@ -96,7 +132,7 @@ class LumberTreeInteractionTest : FunSpec({
             f.controller.onBreakLowest(outsideEvent) shouldBe false
             f.controller.onBreakHigh(outsideEvent) shouldBe false
             outsideEvent.isCancelled shouldBe false
-            f.player.addAttachment(paper.createSimplePlugin("LumberDeniedTimber"), LumbermillSettings.BETA_PERMISSION, false)
+            f.player.addAttachment(paper.createSimplePlugin("LumberDeniedTimber"), LumbermillSettings.PERMISSION, false)
             val selectedEvent = BlockBreakEvent(f.world.getBlockAt(139, 76, 202), f.player)
             f.controller.onBreakLowest(selectedEvent) shouldBe false
             f.controller.onBreakHigh(selectedEvent) shouldBe false
@@ -113,7 +149,7 @@ private class TreeInteractionFixture(paper: MockBukkitTestRuntime, fullInventory
     private val plugin = paper.createSimplePlugin("LumberTreeInput")
     val player = paper.server.addPlayer().apply {
         teleport(Location(world, 139.5, 73.0, 204.5))
-        addAttachment(plugin, LumbermillSettings.BETA_PERMISSION, true)
+        addAttachment(plugin, LumbermillSettings.PERMISSION, true)
     }
     private val root = WorksitePosition(rules.world, 139, 73, 202)
     private val tree = LumberTreeSnapshot(root,
@@ -137,7 +173,7 @@ private class TreeInteractionFixture(paper: MockBukkitTestRuntime, fullInventory
         mockk<WorksiteStatePort>(relaxed = true) { every { persistAsync() } returns CompletableFuture.completedFuture(Unit) },
         tasks, items, mockk<LumberPresentation>(relaxed = true) { every { target(any()) } returns null },
         LumberEngine.start(LumberState(), tree, rules.cart, 0), { 1_000L }, mockk(relaxed = true), mockk(relaxed = true),
-        incidentTethers = mockk(relaxed = true),
+        network = mockk(relaxed = true), incidentTethers = mockk(relaxed = true),
     )
 
     init {

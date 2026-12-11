@@ -23,7 +23,7 @@ internal class LumberBlockMask(private val tasks: WorksiteTaskPort, private val 
     private val views = mutableMapOf<UUID, View>()
 
     fun apply(player: Player, positions: Collection<WorksitePosition>, refresh: Boolean = false) {
-        val desired = if (player.hasPermission(LumbermillSettings.BETA_PERMISSION)) positions.toSet() else emptySet()
+        val desired = if (player.hasPermission(LumbermillSettings.PERMISSION)) positions.toSet() else emptySet()
         val view = views[player.uniqueId]?.takeIf { it.player === player }
             ?: View(player).also { views[player.uniqueId] = it }
         if (view.desired == desired && (!refresh || view.running)) return
@@ -44,7 +44,7 @@ internal class LumberBlockMask(private val tasks: WorksiteTaskPort, private val 
                         view.confirmedHidden.remove(point)
                         continue
                     }
-                    val hide = point in view.desired && player.hasPermission(LumbermillSettings.BETA_PERMISSION)
+                    val hide = point in view.desired && player.hasPermission(LumbermillSettings.PERMISSION)
                     val location = Location(world, point.x.toDouble(), point.y.toDouble(), point.z.toDouble())
                     val data = if (hide) Material.AIR.createBlockData() else world.getBlockAt(point.x, point.y, point.z).blockData
                     // Sending can fail after an uncertain write; retain restoration intent before hiding.
@@ -75,7 +75,7 @@ internal class LumberBlockMask(private val tasks: WorksiteTaskPort, private val 
     }
 
     fun ready(player: Player, positions: Collection<WorksitePosition>): Boolean {
-        if (!player.hasPermission(LumbermillSettings.BETA_PERMISSION) || !player.isOnline) return false
+        if (!player.hasPermission(LumbermillSettings.PERMISSION) || !player.isOnline) return false
         if (positions.isEmpty()) return true
         val view = views[player.uniqueId]?.takeIf { it.player === player } ?: return false
         // Check each native chunk once; terrain capture and packet sends stay in the existing bounded job.

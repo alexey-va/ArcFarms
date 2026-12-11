@@ -27,7 +27,7 @@ data class LumbermillSettings(
     }
 
     companion object {
-        const val BETA_PERMISSION = "arcfarms.lumber.beta"
+        const val PERMISSION = "arcfarms.lumber"
 
         fun parse(config: Config): LumbermillSettings {
             val defaults = LumbermillSettings()

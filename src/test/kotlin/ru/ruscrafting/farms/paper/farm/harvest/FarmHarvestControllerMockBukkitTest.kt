@@ -6,11 +6,17 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.Particle
+import org.bukkit.block.data.Ageable
+import org.bukkit.entity.Item
 import org.bukkit.entity.Player
 import org.bukkit.event.block.BlockBreakEvent
+import org.bukkit.event.block.BlockDropItemEvent
+import org.bukkit.inventory.ItemStack
 import org.mockbukkit.mockbukkit.world.WorldMock
+import ru.arc.core.BukkitTaskScheduler
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
@@ -18,10 +24,12 @@ import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.FarmCropBreakEffectsSettings
 import ru.ruscrafting.farms.config.FarmSpecialIncidentSettings
 import ru.ruscrafting.farms.config.FarmZoneSettings
-import ru.ruscrafting.farms.domain.FarmOrder
+import ru.ruscrafting.farms.domain.EngineResult
 import ru.ruscrafting.farms.domain.FarmIncidentType
+import ru.ruscrafting.farms.domain.FarmOrder
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmRules
+import ru.ruscrafting.farms.domain.FarmShiftEvent
 import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.CuboidActivityRegion
@@ -48,6 +56,98 @@ class FarmHarvestControllerMockBukkitTest : FunSpec({
 
     afterEach {
         paper.close()
+    }
+
+    test("wheat harvest credits once and preserves carrots received on both sides of the replant tick") {
+        val plugin = paper.createSimplePlugin("FarmWheatHarvest")
+        val scheduler = BukkitTaskScheduler(plugin)
+        val player = paper.addPlayer("Worker")
+        val block = world.getBlockAt(5, 64, 5).apply {
+            type = Material.WHEAT
+            blockData = (blockData as Ageable).also { it.age = it.maximumAge }
+        }
+        val wheatState = block.state
+        val order = FarmOrder("test_order", mapOf(Material.WHEAT.name to 10))
+        val runtime = FarmRuntime(
+            settings = mockk<FarmZoneSettings>(relaxed = true) {
+                every { id } returns "communal_farm"
+                every { permission } returns "arcfarms.farm"
+                every { crops } returns setOf(Material.WHEAT.name)
+            },
+            region = CuboidActivityRegion(world, "farm", CuboidBounds(0, 0, 0, 31, 128, 31)),
+            orders = mapOf(order.id to order),
+            orderList = listOf(order),
+            rules = FarmRules(listOf(50), 1, 1_000L),
+            state = FarmShiftState(phase = FarmPhase.HARVESTING, orderId = order.id, sequence = 7L),
+        )
+        val port = mockk<WorksiteRuntimePort>(relaxed = true) {
+            every { hasAccess(player, "arcfarms.farm") } returns true
+            every { isOperational() } returns true
+            every { runLater(any(), any()) } answers {
+                val callback = secondArg<() -> Unit>()
+                scheduler.runLater(firstArg(), Runnable { callback() })
+                true
+            }
+        }
+        val transitions = mockk<FarmTransitionSink> {
+            every { apply(runtime, any(), player) } answers {
+                runtime.state = secondArg<EngineResult<FarmShiftState, FarmShiftEvent>>().state
+            }
+        }
+        val controller = FarmHarvestController(
+            settings = { mockk<ArcFarmsConfig>(relaxed = true) },
+            locale = mockk<ArcFarmsLocale>(relaxed = true),
+            debug = ArcFarmsDebug({ false }) {},
+            access = port,
+            audience = port,
+            tasks = port,
+            ledger = FarmBlockLedger(plugin),
+            fixedCrops = mockk<FarmFixedCropRecoveryController>(relaxed = true),
+            incidentRecovery = mockk<FarmIncidentRecoveryController>(relaxed = true),
+            drought = mockk<FarmDroughtIncident>(relaxed = true),
+            placement = mockk<FarmPlacementService>(relaxed = true),
+            transitions = transitions,
+            shiftStarter = mockk<FarmShiftStarter>(relaxed = true),
+            taskHints = mockk<FarmTaskHintSink>(relaxed = true),
+            runtimes = { listOf(runtime) },
+            clock = { 1_000L },
+        )
+
+        val harvest = BlockBreakEvent(block, player)
+        controller.onBreak(harvest, runtime)
+        harvest.isCancelled shouldBe false
+        harvest.isDropItems shouldBe false
+        harvest.expToDrop shouldBe 0
+        block.type = Material.AIR // Paper breaks the block after the event.
+
+        val carrots = ItemStack(Material.CARROT, 2).apply { editMeta { it.displayName(Component.text("Gift")) } }
+        val earlyDrop = world.dropItem(block.location.toCenterLocation(), carrots.clone())
+        player.inventory.setItem(0, carrots.clone())
+        paper.performTicks(1)
+
+        val lateDrop = world.dropItem(block.location.toCenterLocation(), carrots.clone())
+        player.inventory.setItem(1, carrots.clone())
+        paper.performTicks(2)
+
+        earlyDrop.isValid shouldBe true
+        lateDrop.isValid shouldBe true
+        earlyDrop.itemStack shouldBe carrots
+        lateDrop.itemStack shouldBe carrots
+        player.inventory.getItem(0) shouldBe carrots
+        player.inventory.getItem(1) shouldBe carrots
+        block.type shouldBe Material.WHEAT
+        (block.blockData as Ageable).age shouldBe 0
+        runtime.state.progress shouldBe mapOf(Material.WHEAT.name to 1)
+        runtime.state.contributors shouldBe mapOf(player.uniqueId to 1)
+        verify(exactly = 1) { transitions.apply(runtime, any(), player) }
+
+        val wheat = mockk<Item> { every { itemStack } returns ItemStack(Material.WHEAT) }
+        val other = mockk<Item> { every { itemStack } returns ItemStack(Material.STICK) }
+        val dropEvent = BlockDropItemEvent(block, wheatState, player, mutableListOf(wheat, other))
+        controller.onBlockDrop(dropEvent, runtime)
+        dropEvent.items shouldBe listOf(other)
+        earlyDrop.isValid shouldBe true
+        lateDrop.isValid shouldBe true
     }
 
     test("first fixed crop hit commits durable recovery without waiting for block break") {

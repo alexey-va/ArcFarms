@@ -13,8 +13,8 @@ before the next one becomes available.
 ## Public completion event
 
 `ru.ruscrafting.farms.api.WorkShiftCompletedEvent` is emitted after a real
-farm or mine shift completes. The closed lumber beta records local rounds only
-and does not emit this event. Its immutable API exposes
+farm or mine shift completes. The sawmill stamps the shared workday separately.
+It does not publish this reward event. The immutable API exposes
 `eventId`, `kind`, `contributors`, and `zoneId`. The event ID is
 `<server-id>:<kind>:<zone-id>:<sequence>` and is stable for the persisted
 shift sequence, including after a plugin restart. Admin-forced completion
@@ -327,10 +327,11 @@ both durable records are retained and retried instead.
 
 ### Cedar Sawmill
 
-Players in the closed beta share one tree. They fell it, cut three branches,
-haul the log to the mill and run two saw passes. The overhead crane delivers
-the boards to the warehouse and completes the local round. See the
-[closed lumber beta](#closed-lumber-beta) for access, incidents and recovery.
+Enter the yard through the spawn portal or use `/arcfarms travel lumber`.
+Fell the glowing tree with the work axe, cut three branches, right-click the
+log to lead it to the mill, then start each of the two saw passes with the
+lever. The overhead crane stores the boards. Some shifts also send the crew
+across the bridge for dispatch. See [sawmill shifts](#sawmill-shifts).
 
 ### Mine expedition
 
@@ -508,25 +509,33 @@ relayed between Paper servers through Redis, but player-facing network
 announcements are disabled by default. When enabled, calls include a clickable
 route to the configured worksite.
 
-Every completed public farm or mine shift stamps the persistent network
+Every completed public farm, mine or sawmill shift stamps the persistent network
 workday. All three different stamps complete one cycle, trigger a cosmetic
 network celebration when announcements are enabled, and immediately open the
 next cycle. Atomic Redis compare-and-set prevents duplicate cross-server stamps.
-Closed lumber beta rounds do not stamp the workday or grant rewards.
 
-## Closed lumber beta
+## Sawmill shifts
 
 The Cedar Sawmill worksite runs only on `server-id=spawn` in
 `rc_atelier_cedar_sawmill`. Every admission and gameplay input requires
-`arcfarms.lumber.beta` (default false); `arcfarms.admin` is not a substitute.
-Players without that permission keep normal event handling, building and
-interaction behavior. They receive no beta tools, fake blocks, scene or HUD.
+`arcfarms.lumber` (default true). An explicit denial also applies to admins.
+Spectators, players in edit mode and players without access receive no tools,
+block overlays, scene or HUD.
 
 The shared round follows an existing tree through chopping, falling, three
 branch cuts, log hauling, two circular-saw passes and automatic crane delivery
 to the indoor warehouse. The saw uses the existing five models at scale 1.7;
 the old public, infinitely replenishing demonstration is retired. Each lever
 press advances one pass and returns to OFF after that pass.
+
+On shifts 3, 7, 11 and so on, the crew also prepares a shipment for the
+outdoor crane. Follow the markers across the bridge, right-click the glowing
+spruce or oak stack inside the riverside warehouse, then right-click the red
+call button on the crane post outside. The private button and stack tag vanish
+when the call is accepted. The fixed outdoor crane stays part of the map.
+The two steps survive a restart and any crew member can continue. If loaded
+blocks no longer support the route, the indoor delivery ends the shift.
+Unloaded chunks never count as a missing fixture.
 
 Two local incidents alternate on every second log; the first round is ordinary.
 `FEED_JAM` stops between saw passes and is cleared by walking two complete laps
@@ -553,10 +562,14 @@ old state files remain readable. Rejoining, dying or losing access releases
 owned tools and cargo. Restart recovery releases carriers and stops the saw;
 an interrupted crane transfer resumes from the receiving table.
 
-This beta grants no money, tokens, XP, inventory items, enterprise income,
-global contribution or network completion. The zero-grant assessment is
-`docs/lumber-beta-economy-20261026.json`. On-disk installation, runtime
-activation and native-client acceptance are verified separately.
+Once a completed round with player contributions is saved, the controller
+submits one `LUMBER` stamp to the shared workday. Loading an already finished
+round submits nothing. As with other worksites, Redis delivery is asynchronous.
+The historical baseline is `docs/lumber-beta-economy-20261026.json`. Opening
+admission changes the workday from two attainable stamps to three. For one
+player or a group, 1, 8 and 60 shifts each still yield zero coins, zero tokens,
+zero XP, zero inventory goods and zero enterprise income. There is no global
+contribution payout or stock to sell, trade or submit to contracts.
 
 ## Commands
 
@@ -740,7 +753,7 @@ The reusable worksite layer is split by ownership:
   optional block/interact/movement event capabilities;
 - `PaperWorksiteAdapter` implements the narrow access, audience, state, task,
   statistics, and network ports; `WorksitePorts` groups them only at composition roots;
-- `LumbermillVersionedModule` composes the closed-beta `LumberController`,
+- `LumbermillVersionedModule` composes the shared `LumberController`,
   durable `LumberEngine`, bounded tree index and private packet presentation;
 - `MineController` owns every mine zone, reservations, journal reconciliation,
   extraction, and block recovery;
@@ -781,7 +794,7 @@ fixtures. The player-bot session exposes only the fixed `arcfarms` operations
 the lab port and documented OP QA identities; it accepts no command or target
 arguments. Always clean the scene after a smoke run.
 The legacy `lumber` fixture operation targets retired mechanics and is not an
-acceptance scenario for the closed Cedar Sawmill beta; see `src/test/e2e/README.md`.
+acceptance scenario for Cedar Sawmill shifts. See `src/test/e2e/README.md`.
 
 ### Farm upgrades and automatic equipment
 

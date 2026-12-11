@@ -25,7 +25,7 @@ class LumberDurabilityTest : FunSpec({
             val world = paper.server.addSimpleWorld(rules.world)
             val player = paper.server.addPlayer().apply { teleport(Location(world, 139.5, 73.0, 202.5)) }
             val plugin = paper.createSimplePlugin("LumberDurability")
-            player.addAttachment(plugin, LumbermillSettings.BETA_PERMISSION, true)
+            player.addAttachment(plugin, LumbermillSettings.PERMISSION, true)
             val root = WorksitePosition(rules.world, 139, 73, 202)
             val tree = LumberTreeSnapshot(root, (0..9).map { LumberBlockSnapshot(root.copy(y = 73 + it), "minecraft:oak_log[axis=y]") },
                 listOf(LumberBlockSnapshot(root.copy(x = 140, y = 82), "minecraft:oak_leaves[distance=1,persistent=false]")))
@@ -56,7 +56,7 @@ class LumberDurabilityTest : FunSpec({
             val masks = mockk<LumberBlockMask>(relaxed = true)
             val controller = LumberController(rules, "spawn", mockk(relaxed = true), mockk(relaxed = true),
                 mockk(relaxed = true), storage, tasks, items, scene, initial, { now }, mockk(relaxed = true), masks,
-                incidentTethers = mockk(relaxed = true))
+                network = mockk(relaxed = true), incidentTethers = mockk(relaxed = true))
             controller.activate()
             writes.removeFirst().complete(Unit)
             val breaking = BlockBreakEvent(world.getBlockAt(139, 74, 202), player)

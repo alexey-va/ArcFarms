@@ -29,7 +29,7 @@ class LumberSawClockTest : FunSpec({
             var now = 1000L
             val world = paper.server.addSimpleWorld(rules.world)
             val player = paper.server.addPlayer().apply { teleport(Location(world, 139.5, 73.0, 202.5)) }
-            player.addAttachment(paper.createSimplePlugin("LumberSawClock"), LumbermillSettings.BETA_PERMISSION, true)
+            player.addAttachment(paper.createSimplePlugin("LumberSawClock"), LumbermillSettings.PERMISSION, true)
             val root = WorksitePosition(rules.world, 139, 73, 202)
             val tree = LumberTreeSnapshot(root, (0..9).map { LumberBlockSnapshot(root.copy(y = 73 + it), "minecraft:oak_log[axis=y]") },
                 listOf(LumberBlockSnapshot(root.copy(x = 140, y = 82), "minecraft:oak_leaves[distance=1,persistent=false]")))
@@ -65,7 +65,7 @@ class LumberSawClockTest : FunSpec({
             val controller = LumberController(rules, "spawn", locale, mockk(relaxed = true), audience,
                 storage, tasks, mockk(relaxed = true), scene, initial, { now }, mockk(relaxed = true),
                 mockk<LumberBlockMask>(relaxed = true) { every { ready(any(), any()) } returns true },
-                incidentTethers = mockk(relaxed = true))
+                network = mockk(relaxed = true), incidentTethers = mockk(relaxed = true))
             controller.activate()
             writes.removeFirst().complete(Unit)
             controller.onMove(player)

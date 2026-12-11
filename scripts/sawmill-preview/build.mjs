@@ -90,6 +90,9 @@ const lumberViews = [
   {id:'crane-cross',label:'Кран · поперёк цеха',camera:[188.4,74.62,182],target:[190.2,77.8,176.4],fov:78},
   {id:'crane-store',label:'Кран · разгрузка',camera:[195.2,74.62,190],target:[194.1,76.1,185.5],fov:76},
   {id:'warehouse',label:'Склад в цеху',camera:[195.4,74.62,190],target:[194.1,73.8,185.5],fov:75},
+  {id:'yard-stack',label:'Склад за мостом',camera:[223.8,75.62,183.3],target:[221.5,74.5,182.5],fov:76},
+  {id:'yard-post',label:'Кнопка крана',camera:[226.5,75.62,190.5],target:[226.5,76.4,192.85],fov:76},
+  {id:'yard-overview',label:'Склад и кран',camera:[214,90,178],target:[225,75,185.6],fov:72},
   {id:'crank',label:'Ворот · с улицы',camera:[187.2,74.62,202],target:[189.5,73.65,198.75],fov:76},
   {id:'crank-player',label:'Игрок · ворот',camera:[190.85,74.62,198.75],target:[189.5,73.89,198.75],fov:76},
   {id:'smolder',label:'Опилки · проход',camera:[189.4,74.62,173.8],target:[186.4,73.13,173],fov:74},
@@ -99,7 +102,7 @@ const views = SAWMILL.views.map(view => ({ ...view, camera: local(framing[view.i
   target: local(framing[view.id][1]), fov: framing[view.id][2] })).concat(lumberViews.map(view=>({...view,camera:local(view.camera),target:local(view.target)})));
 const recipe = {
   version: 1, seed: 251026, title: 'Кедровый двор · работа лесоруба',
-  subtitle: 'Закрытая beta · один полный рабочий круг',
+  subtitle: 'Лесопилка · один полный рабочий круг',
   concept: 'Первый проход снимает горбыль. Следующее нажатие распиливает остаток; доска и последний брус остаются на выходном столе.',
   size: max.map((n, i) => n - min[i] + 1), palette, operations,
   preview: { defaultView: 'overview', views },

@@ -7,7 +7,7 @@ import ru.ruscrafting.farms.domain.worksite.WorksiteObjectiveKey
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import java.util.UUID
 
-/** Closed beta records only local progress. No rewards, economy, network seals or global statistics. */
+/** The Paper owner only reports a completed round after its final state is durable. */
 object LumberEngine {
     const val ZONE_ID = "cedar_sawmill"
     const val SAW_PASS_TICKS = LumberTiming.SAW_PASS_TICKS
@@ -55,6 +55,14 @@ object LumberEngine {
                 if (current.phase != LumberPhase.SAWING || current.sawRunning || current.sawPasses >= 2) return current
                 current.copy(sawRunning = true)
             }
+            LumberAction.MARK_STACK -> {
+                if (current.phase != LumberPhase.MARKING_STACK) return current
+                current.copy(phase = LumberPhase.SIGNALING_CRANE)
+            }
+            LumberAction.SIGNAL_CRANE -> {
+                if (current.phase != LumberPhase.SIGNALING_CRANE) return current
+                finish(current)
+            }
             // Retired client inputs cannot reintroduce a parallel manual delivery.
             LumberAction.COLLECT_BOARDS, LumberAction.DELIVER_BOARDS,
             LumberAction.START_CRANK, LumberAction.EXTINGUISH_SAWDUST -> return current
@@ -88,13 +96,21 @@ object LumberEngine {
             current.phase == LumberPhase.COLLECTING_BOARDS && ageTicks >= LumberTiming.OUTPUT_SETTLE_TICKS ->
                 current.copy(phase = LumberPhase.CRANE_TRANSFER, cart = null, cartCarrier = null, boardsCarrier = null, boardCartLoaded = false)
             current.phase == LumberPhase.CRANE_TRANSFER && ageTicks >= LumberTiming.CRANE_TRANSFER_TICKS ->
-                LumberState(roundId = current.roundId, completedRounds = current.completedRounds + 1,
-                    contributors = current.contributors, incidentHandledRoundId = current.incidentHandledRoundId,
-                    incidentGeneration = current.incidentGeneration)
+                if (current.completedRounds % 4L == 2L) current.copy(phase = LumberPhase.MARKING_STACK) else finish(current)
             else -> return current
         }
         return next.copy(phaseStartedAt = now, progressVersion = current.progressVersion + 1)
     }
+
+    /** A removed yard fixture cannot strand boards that already reached the indoor store. */
+    fun unavailableYard(current: LumberState, now: Long): LumberState = if (!current.phase.inYard) current else
+        finish(current).copy(phaseStartedAt = now, progressVersion = current.progressVersion + 1)
+
+    private fun finish(current: LumberState) = LumberState(
+        roundId = current.roundId, completedRounds = current.completedRounds + 1,
+        contributors = current.contributors, incidentHandledRoundId = current.incidentHandledRoundId,
+        incidentGeneration = current.incidentGeneration,
+    )
 
     fun release(current: LumberState, player: UUID, cartHome: LumberPose): LumberState = LumberIncidentEngine.release(when (player) {
         current.cartCarrier -> current.copy(cartCarrier = null, cart = validCart(current.cart, cartHome), progressVersion = current.progressVersion + 1)
@@ -108,7 +124,8 @@ object LumberEngine {
         phase = if (current.phase == LumberPhase.DELIVERING) LumberPhase.COLLECTING_BOARDS else current.phase,
         cartCarrier = null, boardsCarrier = null,
         // Legacy board phases retained the hauled log's pose, so recover their cart at the output.
-        cart = if (current.phase in setOf(LumberPhase.COLLECTING_BOARDS, LumberPhase.CRANE_TRANSFER, LumberPhase.DELIVERING)) null else validCart(current.cart, cartHome),
+        cart = if (current.phase.inYard || current.phase in setOf(LumberPhase.COLLECTING_BOARDS, LumberPhase.CRANE_TRANSFER, LumberPhase.DELIVERING))
+            null else validCart(current.cart, cartHome),
         boardCartLoaded = false, sawRunning = false, phaseStartedAt = now,
         incident = current.incident?.copy(crankOperator = null),
     )

@@ -44,7 +44,8 @@ object LumberStateValidation {
         if (state.phase in setOf(LumberPhase.LOADING_CART, LumberPhase.HAULING, LumberPhase.LOADING_SAWMILL,
             LumberPhase.SAWING, LumberPhase.COLLECTING_BOARDS, LumberPhase.CRANE_TRANSFER, LumberPhase.DELIVERING)) require(state.branches?.completed == 3)
         if (state.phase in setOf(LumberPhase.COLLECTING_BOARDS, LumberPhase.CRANE_TRANSFER, LumberPhase.DELIVERING)) require(state.sawPasses == 2)
-        if (state.phase == LumberPhase.CRANE_TRANSFER) require(state.cart == null && state.cartCarrier == null &&
+        if (state.phase.inYard) require(state.completedRounds % 4L == 2L && state.sawPasses == 2 && state.branches?.completed == 3)
+        if (state.phase == LumberPhase.CRANE_TRANSFER || state.phase.inYard) require(state.cart == null && state.cartCarrier == null &&
             state.boardsCarrier == null && !state.boardCartLoaded && state.incident == null)
         state.incident?.let { incident ->
             require(incident.type in LumberIncidentType.entries && LumberIncidentEngine.isSafeBoundary(state))

@@ -278,6 +278,7 @@ internal class MineIncidentSet(
 
     fun beforeReload() {
         scheduler.cleanup()
+        candidateStock?.clear()
         workings.beforeReload()
         workshop.cleanup()
         floorActivities?.cleanupAll()
@@ -290,6 +291,7 @@ internal class MineIncidentSet(
             runtime.state.incident?.serviceLeases?.values?.toSet().orEmpty().forEach(trackDamage::releasePlayer)
         }
         scheduler.cleanup()
+        candidateStock?.clear()
         registry.snapshot().forEach { runtime ->
             caveIn.cleanup(runtime)
             creatureNest.cleanup(runtime)

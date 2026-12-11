@@ -3,19 +3,15 @@ package ru.ruscrafting.farms.paper.farm.harvest
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.JoinConfiguration
 import org.bukkit.Color
-import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Particle
 import org.bukkit.Sound
 import org.bukkit.block.Block
 import org.bukkit.block.data.Ageable
-import org.bukkit.entity.Entity
-import org.bukkit.entity.Item
 import org.bukkit.entity.Player
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.block.BlockDropItemEvent
 import org.bukkit.event.player.PlayerInteractEvent
-import org.bukkit.inventory.ItemStack
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.MessageKey
@@ -134,14 +130,20 @@ internal class FarmHarvestController(
 
     fun onBlockDrop(event: BlockDropItemEvent, runtime: FarmRuntime) {
         if (event.blockState.type.name !in runtime.settings.crops) return
-        val removed = event.items.filter { it.itemStack.type in DROP_TYPES }
-        removed.forEach(Entity::remove)
-        if (removed.isNotEmpty()) {
+        var removed = 0
+        val drops = event.items.iterator()
+        while (drops.hasNext()) {
+            val stack = drops.next().itemStack
+            if (stack.type !in DROP_TYPES) continue
+            removed += stack.amount
+            drops.remove()
+        }
+        if (removed > 0) {
             debug.event(
                 "farm_crop_drops_suppressed",
                 "zone" to runtime.settings.id,
                 "crop" to event.blockState.type,
-                "count" to removed.sumOf { it.itemStack.amount },
+                "count" to removed,
             )
         }
     }
@@ -248,8 +250,6 @@ internal class FarmHarvestController(
         replantData: Ageable,
         after: () -> Unit = {},
     ) {
-        val existingItems = nearbyDropIds(block.location, 2.0)
-        val inventoryBefore = dropInventory(player)
         debug.event("farm_crop_committed", "player" to player.name, "zone" to runtime.settings.id, "crop" to crop, "drops" to "consumed_by_order")
         val zoneId = runtime.settings.id
         val sequence = runtime.state.sequence
@@ -260,12 +260,6 @@ internal class FarmHarvestController(
             block.setBlockData(replantData, false)
             block.getRelative(org.bukkit.block.BlockFace.DOWN).takeIf { it.type == Material.FARMLAND }?.let { soil ->
                 ledger.captureActiveCrop(soil, currentRuntime.settings.id)
-            }
-            removeNewDrops(block.location, 2.0, existingItems)
-            removeInventoryGains(player, inventoryBefore, currentRuntime.settings.id)
-            tasks.runLater(2L) {
-                removeNewDrops(block.location, 2.0, existingItems)
-                removeInventoryGains(player, inventoryBefore, currentRuntime.settings.id)
             }
             if (currentRuntime.state.phase == FarmPhase.HARVESTING) {
                 progress(currentRuntime, player, crop.name)
@@ -389,44 +383,6 @@ internal class FarmHarvestController(
 
     private fun reject(runtime: FarmRuntime, player: Player, block: Block, reason: String) {
         debug.event("farm_crop_rejected", "player" to player.name, "zone" to runtime.settings.id, "crop" to block.type, "reason" to reason)
-    }
-
-    private fun nearbyDropIds(location: Location, radius: Double): MutableSet<UUID> = location.world
-        .getNearbyEntities(location.toCenterLocation(), radius, radius, radius)
-        .filterIsInstance<Item>()
-        .mapTo(mutableSetOf(), Entity::getUniqueId)
-
-    private fun removeNewDrops(location: Location, radius: Double, existing: MutableSet<UUID>) {
-        location.world.getNearbyEntities(location.toCenterLocation(), radius, radius, radius)
-            .filterIsInstance<Item>()
-            .filter { it.uniqueId !in existing && it.itemStack.type in DROP_TYPES }
-            .forEach { item ->
-                existing += item.uniqueId
-                item.remove()
-            }
-    }
-
-    private fun dropInventory(player: Player): Map<Material, Int> = DROP_TYPES.associateWith { material ->
-        player.inventory.storageContents.filterNotNull().filter { it.type == material }.sumOf(ItemStack::getAmount)
-    }
-
-    private fun removeInventoryGains(player: Player, baseline: Map<Material, Int>, zoneId: String) {
-        var removed = 0
-        baseline.forEach { (material, before) ->
-            val current = player.inventory.storageContents.filterNotNull().filter { it.type == material }.sumOf(ItemStack::getAmount)
-            var excess = (current - before).coerceAtLeast(0)
-            if (excess == 0) return@forEach
-            player.inventory.storageContents.forEachIndexed { index, item ->
-                if (excess == 0 || item?.type != material) return@forEachIndexed
-                val amount = minOf(excess, item.amount)
-                excess -= amount
-                removed += amount
-                if (amount == item.amount) player.inventory.setItem(index, null) else item.amount -= amount
-            }
-        }
-        if (removed > 0) {
-            debug.event("farm_crop_inventory_suppressed", "zone" to zoneId, "player" to player.name, "count" to removed)
-        }
     }
 
     private fun remainingSeconds(deadline: Long, now: Long): Long =

@@ -3,6 +3,7 @@ package ru.ruscrafting.farms.paper.lumber
 import net.kyori.adventure.bossbar.BossBar
 import org.bukkit.Bukkit
 import org.bukkit.Color
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
@@ -27,6 +28,7 @@ import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.ActivityBarKey
 import ru.ruscrafting.farms.paper.lumber.scene.LumberPresentation
 import ru.ruscrafting.farms.paper.lumber.scene.LumberSceneGeometry
+import ru.ruscrafting.farms.paper.lumber.scene.LumberYard
 import ru.ruscrafting.farms.paper.worksite.*
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -35,7 +37,7 @@ import kotlin.math.floor
 
 internal enum class LumberIndexStatus { PENDING, NO_LOADED_TREE, NO_SAFE_TREE, READY }
 
-/** One shared closed-beta round. Every accepted transition is durable before its presentation or credit. */
+/** One shared worksite round. Every accepted transition is durable before its presentation or credit. */
 internal class LumberController(
     private val rules: LumbermillSettings,
     private val serverId: String,
@@ -50,6 +52,7 @@ internal class LumberController(
     private val clock: () -> Long = System::currentTimeMillis,
     private val index: LumberTreeIndex = LumberTreeIndex(tasks),
     private val masks: LumberBlockMask = LumberBlockMask(tasks, storage),
+    private val network: WorksiteNetworkPort,
     incidentTethers: WorksiteCrankTethers,
 ) : WorksiteGuidanceSource {
     var state: LumberState = LumberEngine.recover(initial, initial.tree?.cartHome ?: initial.cart ?: rules.cart, clock())
@@ -94,7 +97,16 @@ internal class LumberController(
             if (player == null || id !in participantIds) waitingForToolSlot.remove(id) else ensureTool(player)
         }
         updateOutputClock(now)
-        if (participantIds.isEmpty() || pending || planning) return
+        if (participantIds.isEmpty() || pending) return
+        if (committed.phase.inYard) {
+            val world = Bukkit.getWorld(rules.world) ?: return
+            if (LumberYard.available(world, rules, committed) == false) {
+                storage.log(Level.WARNING, "Lumber yard fixture unavailable: world=${rules.world} round=${committed.roundId} phase=${committed.phase}; using indoor delivery")
+                stage(LumberEngine.unavailableYard(committed, now))
+            }
+            return
+        }
+        if (planning) return
         if (!index.ready && now >= retryIndexAt) beginIndex()
         if (committed.phase == LumberPhase.IDLE && index.ready && now >= retryIndexAt) beginRound()
     }
@@ -105,7 +117,7 @@ internal class LumberController(
         synchronizeParticipants()
         updateOutputClock(now)
         incidents.reconcile(committed, participants(), now)
-        if (!pending && participantIds.isNotEmpty()) {
+        if (!pending && participantIds.isNotEmpty() && !committed.phase.inYard) {
             val scheduled = incidents.schedule(committed)
             val next = if (scheduled != committed) scheduled else if (committed.incident != null)
                 incidents.update(committed, participants(), effectiveNow(now)) else {
@@ -147,9 +159,8 @@ internal class LumberController(
     fun onChunkChanged() { if (active && indexStatus != LumberIndexStatus.READY) retryIndexAt = 0L }
 
     fun onBreakLowest(event: BlockBreakEvent): Boolean {
-        if (!hasBeta(event.player)) return false
         if (!eligible(event.player)) return false
-        if (ownsBlock(event.block) || isForestTimber(event.block)) { event.isCancelled = true; return true }
+        if (protectedTimber(event.block)) { event.isCancelled = true; return true }
         val target = presentation.target(event.player) ?: return false
         if (!axeAction(target) || !hasAxe(event.player)) return false
         event.isCancelled = true
@@ -157,9 +168,8 @@ internal class LumberController(
     }
 
     fun onBreakHigh(event: BlockBreakEvent): Boolean {
-        if (!hasBeta(event.player)) return false
         if (!eligible(event.player)) return false
-        val protected = ownsBlock(event.block) || isForestTimber(event.block)
+        val protected = protectedTimber(event.block)
         val handled = handle(event.player, axeOnly = true, nativeBlock = event.block)
         if (!handled && !protected) return false
         event.isCancelled = true
@@ -168,9 +178,8 @@ internal class LumberController(
     }
 
     fun onDamage(event: BlockDamageEvent): Boolean {
-        if (!hasBeta(event.player)) return false
         if (!eligible(event.player)) return false
-        val protected = ownsBlock(event.block) || isForestTimber(event.block)
+        val protected = protectedTimber(event.block)
         val handled = handle(event.player, axeOnly = true, nativeBlock = event.block)
         if (!handled && !protected) return false
         event.isCancelled = true
@@ -179,10 +188,11 @@ internal class LumberController(
     }
 
     fun onInteract(event: PlayerInteractEvent): Boolean {
-        if (!hasBeta(event.player)) return false
-        if (event.hand != EquipmentSlot.HAND || event.action == Action.PHYSICAL) return false
+        if (event.action == Action.PHYSICAL) return false
         val left = event.action == Action.LEFT_CLICK_AIR || event.action == Action.LEFT_CLICK_BLOCK
-        if (!handle(event.player, axeOnly = left, nativeBlock = event.clickedBlock.takeIf { left })) return false
+        val handled = event.hand == EquipmentSlot.HAND && handle(event.player, axeOnly = left, nativeBlock = event.clickedBlock.takeIf { left })
+        if (!handled && (left || event.item?.type?.name?.endsWith("_AXE") != true ||
+                !eligible(event.player) || event.clickedBlock?.let(::protectedTimber) != true)) return false
         event.isCancelled = true
         if (!left) { event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY); event.setUseItemInHand(org.bukkit.event.Event.Result.DENY) }
         return true
@@ -190,24 +200,20 @@ internal class LumberController(
 
     fun onDisplayInteract(player: Player): Boolean = handle(player, axeOnly = false)
 
-    fun onSwing(event: PlayerAnimationEvent): Boolean {
-        if (!hasBeta(event.player)) return false
-        return handle(event.player, axeOnly = true)
-    }
+    fun onSwing(event: PlayerAnimationEvent): Boolean = handle(event.player, axeOnly = true)
 
     fun onMove(player: Player): Boolean {
-        if (!hasBeta(player)) {
+        if (!eligible(player)) {
             if (player.uniqueId in participantIds || state.cartCarrier == player.uniqueId || state.boardsCarrier == player.uniqueId ||
                 state.incident?.crankOperator == player.uniqueId) releasePlayer(player)
             return false
         }
-        if (!eligible(player)) { releasePlayer(player); return false }
         admit(player)
         return true
     }
 
     private fun handle(player: Player, axeOnly: Boolean, nativeBlock: Block? = null): Boolean {
-        if (!hasBeta(player) || !eligible(player)) return false
+        if (!eligible(player)) return false
         if (!pending) incidents.schedule(committed).takeIf { it != committed }?.let { stage(it); return true }
         if (committed.incident != null) {
             if (axeOnly) return false
@@ -242,6 +248,12 @@ internal class LumberController(
     }
 
     private fun withinActionReach(player: Player, input: LumberInput): Boolean {
+        if (committed.phase.inYard) {
+            val at = LumberYard.target(committed)
+            val eye = player.eyeLocation
+            return eye.distanceSquared(Location(player.world, at.x, at.y, at.z)) <= rules.interactionRadius * rules.interactionRadius &&
+                LumberYard.available(player.world, rules, committed) == true
+        }
         return input.action != LumberAction.LOAD_SAWMILL || inReceivingZone(player.location)
     }
 
@@ -325,7 +337,7 @@ internal class LumberController(
                 tasks.runLater(token, 20L, ::persistStaged)
             } else if (state != expected) persistStaged()
             else {
-                val completed = committed.completedRounds != state.completedRounds
+                val completed = state.completedRounds > committed.completedRounds
                 if (!hasCommitted || committed.phase != state.phase || committed.sawRunning != state.sawRunning || committed.sawPasses != state.sawPasses ||
                     committed.incident != null && state.incident == null && state.phase == LumberPhase.COLLECTING_BOARDS) {
                     committedPhaseAt = clock()
@@ -337,6 +349,11 @@ internal class LumberController(
                 committed = state
                 hasCommitted = true
                 pending = false
+                if (completed) {
+                    retryIndexAt = maxOf(retryIndexAt, clock() + 4_000L)
+                    if (committed.contributors.values.any { it > 0 })
+                        network.complete(ActivityKind.LUMBER, null, participantIds.toSet())
+                }
                 updateOutputClock(clock())
                 incidents.reconcile(committed, participants(), clock())
                 refreshHaulingSpeed()
@@ -369,13 +386,12 @@ internal class LumberController(
 
     private fun ensureTool(player: Player): Boolean {
         if (!eligible(player)) return false
-        val hose = incidents.hoseIdentity(committed)
-        val expected = if (committed.phase == LumberPhase.IDLE) null else hose ?: axeIdentity()
+        val expected = currentTool()
         serviceItems.identities(player).filter { it.activity == ActivityKind.LUMBER && it != expected }
             .forEach { while (serviceItems.consume(player, it)) Unit }
         val equipped = when {
             expected == null -> true
-            hose != null -> incidents.ensureHose(committed, player)
+            expected.itemId == "lumber_hose" -> incidents.ensureHose(committed, player)
             else -> serviceItems.has(player, expected) ||
                 serviceItems.issueTool(player, expected, Material.IRON_AXE, locale.render(MessageKey.LUMBER_AXE_NAME, player)) != null
         }
@@ -414,13 +430,17 @@ internal class LumberController(
         if (next != state) stage(next)
     }
 
-    fun isActive(identity: ServiceItemIdentity): Boolean = active && committed.phase != LumberPhase.IDLE &&
-        identity == (incidents.hoseIdentity(committed) ?: axeIdentity())
+    fun isActive(identity: ServiceItemIdentity): Boolean = active && identity == currentTool()
+    private fun currentTool(): ServiceItemIdentity? = when (committed.phase) {
+        LumberPhase.CHOPPING, LumberPhase.FALLING, LumberPhase.DELIMBING -> axeIdentity()
+        else -> incidents.hoseIdentity(committed)
+    }
     private fun axeIdentity() = ServiceItemIdentity(ActivityKind.LUMBER, LumberEngine.ZONE_ID,
         committed.roundId, committed.roundId, ObjectiveTargetRole("axe"), "lumber_axe")
     private fun hasAxe(player: Player) = serviceItems.identity(player.inventory.itemInMainHand) == axeIdentity()
     private fun axeAction(input: LumberInput) = input.action in setOf(LumberAction.CHOP_TREE, LumberAction.CUT_BRANCH)
-    private fun hasBeta(player: Player) = player.hasPermission(LumbermillSettings.BETA_PERMISSION)
+    private fun hasAccess(player: Player) = player.hasPermission(LumbermillSettings.PERMISSION)
+    private fun protectedTimber(block: Block) = ownsBlock(block) || isForestTimber(block) || LumberYard.protectsTimber(block)
     private fun ownsBlock(block: Block) = block.world.name == rules.world &&
         WorksitePosition(block.world.name, block.x, block.y, block.z) in ownedBlocks
     private fun isForestTimber(block: Block): Boolean = block.world.name == rules.world &&
@@ -445,8 +465,9 @@ internal class LumberController(
     private fun taskHint(player: Player, key: MessageKey = hintKey(player.uniqueId)) {
         if (access.allowInteraction("lumber-task-hint:${player.uniqueId}", 1_500L)) audience.sendActionBar(player, key)
     }
-    private fun eligible(player: Player): Boolean = active && player.isOnline && !player.isDead && hasBeta(player) &&
-        player.world.name == rules.world && player.location.let { rules.worksite.contains(it.blockX, it.blockY, it.blockZ) }
+    private fun eligible(player: Player): Boolean = active && player.world.name == rules.world && player.isOnline && !player.isDead &&
+        player.gameMode != GameMode.SPECTATOR && !access.isAdminEditing(player) && hasAccess(player) &&
+        player.location.let { rules.worksite.contains(it.blockX, it.blockY, it.blockZ) }
 
     override fun participants(): Collection<Player> = if (participantIds.isEmpty()) emptyList()
         else participantIds.mapNotNull { Bukkit.getPlayer(it)?.takeIf(::eligible) }
@@ -457,6 +478,8 @@ internal class LumberController(
             LumberPhase.CHOPPING -> committed.chopHits to rules.chopHits
             LumberPhase.DELIMBING -> (committed.branches?.completed ?: 0) to 3
             LumberPhase.SAWING -> committed.sawPasses to 2
+            LumberPhase.MARKING_STACK -> 0 to 2
+            LumberPhase.SIGNALING_CRANE -> 1 to 2
             else -> 0 to 1
         }
         val event = incidents.definition(committed)
@@ -464,13 +487,15 @@ internal class LumberController(
         val title = phase
         val progress = locale.render(MessageKey.LUMBER_PROGRESS, player,
             mapOf("done" to locale.text(done), "total" to locale.text(total)))
-        val hint = hintKey(playerId)
+        val crossing = committed.phase.inYard && (player.location.x < 217 || player.location.z >= 203)
+        val hint = if (crossing) MessageKey.LUMBER_CROSS_BRIDGE_HINT else hintKey(playerId)
         val target = when (committed.phase) {
             LumberPhase.CHOPPING -> committed.tree?.root?.let { LumberPose(it.world, it.x + .5, it.y + 1.0, it.z + .5) }
             LumberPhase.DELIMBING -> committed.tree?.let(LumberSceneGeometry::branchTargets)?.getOrNull(
                 committed.branches?.targets?.indexOfFirst { it.status != ObjectiveTargetStatus.COMPLETED } ?: 0)
             LumberPhase.LOADING_CART -> committed.tree?.let(LumberSceneGeometry::felledStock)
             LumberPhase.HAULING -> if (committed.cartCarrier == playerId) LumberSceneGeometry.receivingCenter() else committed.cart
+            LumberPhase.MARKING_STACK, LumberPhase.SIGNALING_CRANE -> LumberYard.guide(committed, player.location.x, player.location.z)
             else -> null
         }
         val nextTargets = if (event != null) incidents.targets(committed) else listOfNotNull(target)
@@ -478,13 +503,14 @@ internal class LumberController(
             WorksiteGuidanceTarget("next-$index", ObjectiveTargetRole("next"),
                 Location(world, pose.x, pose.y, pose.z), Color.fromRGB(255, 200, 87), bright = true)
         } }
-        val key = "lumber:${LumberEngine.ZONE_ID}" + (committed.incident?.let { ":incident:${it.generation}" } ?: "")
+        val key = "lumber:${LumberEngine.ZONE_ID}" + (committed.incident?.let { ":incident:${it.generation}" } ?: "") +
+            if (crossing) ":bridge" else ""
         return WorksiteGuidanceView(key, committed.progressVersion,
             title, locale.render(hint, player),
             phase.append(net.kyori.adventure.text.Component.space()).append(progress), done.toFloat() / total,
             BossBar.Color.YELLOW, targets, listOf(phase, progress,
                 locale.render(MessageKey.LUMBER_COMPLETED, player, mapOf("count" to locale.text(committed.completedRounds)))),
-            quietProgress = true)
+            quietProgress = true, screenTitles = committed.phase != LumberPhase.IDLE)
     }
 
     fun updateGuidance(expected: MutableSet<ActivityBarKey>) = guidance.updateHud(clock(), expected)

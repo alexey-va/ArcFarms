@@ -4,9 +4,12 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.bukkit.Location
+import org.bukkit.Material
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.LumbermillSettings
+import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.domain.lumber.*
 import ru.ruscrafting.farms.paper.RuntimeTaskSupervisor
 import ru.ruscrafting.farms.paper.lumber.scene.LumberPresentation
@@ -52,11 +55,81 @@ class LumberCraneTransferTest : FunSpec({
             f.frames.last().state.completedRounds shouldBe 0L
             f.advance(5_000L)
             f.writes.size shouldBe 1
+            verify(exactly = 0) { f.network.complete(any(), any(), any()) }
             f.delayWrites = false
             f.writes.removeFirst().complete(Unit)
             repeat(3) { f.controller.tickFast() }
             f.controller.state.completedRounds shouldBe 1L
             f.controller.state.contributors shouldBe ready.contributors
+            verify(exactly = 1) { f.network.complete(ActivityKind.LUMBER, null, setOf(f.player.uniqueId)) }
+        }
+    }
+
+    test("the yard shift requires its own marked stack and a nearby crane call before a single durable workday stamp") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val f = CraneFixture(paper, lumberIncidentBoundary(roundId = 3, completedRounds = 2, passes = 2)
+                .copy(contributors = mapOf(UUID(0, 3) to 8)))
+            f.installYard()
+            f.advance(1_000L)
+            f.advance(14_000L)
+            f.controller.state.phase shouldBe LumberPhase.MARKING_STACK
+            f.controller.tick(f.now)
+            f.input = LumberInput(LumberAction.MARK_STACK)
+            f.controller.onDisplayInteract(f.player)
+            f.controller.state.phase shouldBe LumberPhase.MARKING_STACK
+            f.player.teleport(Location(f.world, 223.5, 74.0, 182.5))
+            f.input = LumberInput(LumberAction.SIGNAL_CRANE)
+            f.controller.onDisplayInteract(f.player)
+            f.controller.state.phase shouldBe LumberPhase.MARKING_STACK
+            f.input = LumberInput(LumberAction.MARK_STACK)
+            f.advance(500L)
+            f.controller.onDisplayInteract(f.player)
+            val marked = f.controller.state
+            marked.phase shouldBe LumberPhase.SIGNALING_CRANE
+            LumberStateValidation.validate(marked)
+            f.advance(20_000L)
+            f.controller.onDisplayInteract(f.player)
+            f.controller.state shouldBe marked
+            f.input = LumberInput(LumberAction.SIGNAL_CRANE)
+            f.player.teleport(Location(f.world, 226.5, 74.0, 190.5))
+            f.advance(500L)
+            f.delayWrites = true
+            repeat(3) { f.controller.onDisplayInteract(f.player) }
+            f.writes.size shouldBe 1
+            f.controller.state.completedRounds shouldBe 3L
+            verify(exactly = 0) { f.network.complete(any(), any(), any()) }
+            f.writes.removeFirst().complete(Unit)
+            f.advance(1_000L)
+            f.controller.onDisplayInteract(f.player)
+            verify(exactly = 1) { f.network.complete(ActivityKind.LUMBER, null, setOf(f.player.uniqueId)) }
+            f.world.getBlockAt(221, 74, 182).type shouldBe Material.SPRUCE_LOG
+            f.world.getBlockAt(226, 76, 192).type shouldBe Material.AIR
+        }
+    }
+
+    test("a missing yard fixture falls back once to the finished indoor delivery") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val f = CraneFixture(paper, lumberIncidentBoundary(roundId = 3, completedRounds = 2, passes = 2)
+                .copy(phase = LumberPhase.SIGNALING_CRANE, contributors = mapOf(UUID(0, 3) to 8)))
+            f.installYard()
+            f.world.getBlockAt(226, 76, 193).type = Material.AIR
+            repeat(3) { f.controller.tick(f.now) }
+            f.controller.state.phase shouldBe LumberPhase.IDLE
+            f.controller.state.completedRounds shouldBe 3L
+            verify(exactly = 1) { f.network.complete(ActivityKind.LUMBER, null, any()) }
+        }
+    }
+
+    test("startup never stamps previously completed rounds or a synthetic transfer without a contributor") {
+        for (initial in listOf(LumberState(roundId = 3, completedRounds = 3, contributors = mapOf(UUID(0, 3) to 8)),
+            lumberIncidentBoundary(roundId = 1, completedRounds = 0, passes = 2))) {
+            MockBukkitTestRuntime.open().use { paper ->
+                val f = CraneFixture(paper, initial)
+                f.advance(1_000L)
+                f.advance(14_000L)
+                f.controller.state.phase shouldBe LumberPhase.IDLE
+                verify(exactly = 0) { f.network.complete(any(), any(), any()) }
+            }
         }
     }
 
@@ -135,19 +208,21 @@ class LumberCraneTransferTest : FunSpec({
 })
 
 private class CraneFixture(paper: MockBukkitTestRuntime,
-    initial: LumberState = lumberIncidentBoundary(roundId = 1, completedRounds = 0, passes = 2),
+    initial: LumberState = lumberIncidentBoundary(roundId = 1, completedRounds = 0, passes = 2)
+        .copy(contributors = mapOf(UUID(0, 1) to 8)),
 ) {
     private val rules = LumbermillSettings()
     val world = paper.server.addSimpleWorld(rules.world)
     val player = paper.server.addPlayer().apply {
         teleport(Location(world, 189.5, 73.0, 198.75))
-        addAttachment(paper.createSimplePlugin("LumberCrane"), LumbermillSettings.BETA_PERMISSION, true)
+        addAttachment(paper.createSimplePlugin("LumberCrane"), LumbermillSettings.PERMISSION, true)
     }
     var now = 1_000L
     var delayWrites = false
     var input: LumberInput? = null
     val writes = ArrayDeque<CompletableFuture<Unit>>()
     val frames = mutableListOf<LumberVisualView>()
+    val network = mockk<WorksiteNetworkPort>(relaxed = true)
     private val token = mockk<RuntimeTaskSupervisor.Token>()
     private val tasks = mockk<WorksiteTaskPort>(relaxed = true) {
         every { lifecycleToken() } returns token
@@ -163,12 +238,20 @@ private class CraneFixture(paper: MockBukkitTestRuntime,
         storage, tasks, mockk(relaxed = true), mockk<LumberPresentation>(relaxed = true) {
             every { target(player) } answers { input }
             every { render(any()) } answers { frames += firstArg<LumberVisualView>() }
-        }, initial, { now }, mockk(relaxed = true), masks, incidentTethers = mockk(relaxed = true),
+        }, initial, { now }, mockk(relaxed = true), masks, network = network, incidentTethers = mockk(relaxed = true),
     ).also { it.activate(); it.onMove(player) }
 
     fun advance(millis: Long) {
         now += millis
         controller.tickFast()
         controller.updateVisuals()
+    }
+
+    fun installYard() {
+        world.getChunkAt(13, 11)
+        world.getChunkAt(14, 11)
+        world.getChunkAt(14, 12)
+        world.getBlockAt(221, 74, 182).type = Material.SPRUCE_LOG
+        world.getBlockAt(226, 76, 193).type = Material.SPRUCE_LOG
     }
 }

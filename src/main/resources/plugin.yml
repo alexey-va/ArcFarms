@@ -17,10 +17,8 @@ permissions:
   arcfarms.farm:
     default: true
   arcfarms.lumber:
+    description: Participate in the Cedar Sawmill worksite
     default: true
-  arcfarms.lumber.beta:
-    description: Participate in the closed lumbermill worksite
-    default: false
   arcfarms.mine:
     default: true
   arcfarms.admin:

@@ -832,7 +832,7 @@ farm-zones:
         customer: BAKER
         cart-load: {material: BREAD, custom-model-data: 0}
 
-# Closed beta: only server-id=spawn and players with arcfarms.lumber.beta.
+# Cedar Sawmill runs on spawn. The standard arcfarms.lumber permission defaults to true.
 # Terrain stays unchanged; tree overlays and cargo are private packet displays.
 lumbermill:
   world: rc_atelier_cedar_sawmill

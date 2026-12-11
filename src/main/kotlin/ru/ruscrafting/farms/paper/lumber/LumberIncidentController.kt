@@ -196,7 +196,7 @@ internal class LumberIncidentController(
             (at.x - center.x).let { it * it } + (at.y - center.y).let { it * it } + (at.z - center.z).let { it * it } <= 9.0
     }
 
-    private fun eligible(player: Player): Boolean = player.hasPermission(LumbermillSettings.BETA_PERMISSION) && player.isOnline &&
+    private fun eligible(player: Player): Boolean = player.hasPermission(LumbermillSettings.PERMISSION) && player.isOnline &&
         !player.isDead && player.world.name == rules.world && player.location.let { rules.worksite.contains(it.blockX, it.blockY, it.blockZ) }
 
     fun releasePlayer(playerId: UUID) {

@@ -23,7 +23,7 @@ import ru.ruscrafting.farms.paper.lumber.scene.PacketLumberPresentation
 import ru.ruscrafting.farms.paper.worksite.*
 import java.util.UUID
 
-/** Registration and composition only. The controller owns the complete closed-beta lifecycle. */
+/** Registration and composition only. The controller owns the complete worksite lifecycle. */
 internal class LumbermillVersionedModule(
     private val plugin: Plugin,
     private val serverId: String,
@@ -36,6 +36,7 @@ internal class LumbermillVersionedModule(
     private val tasks: WorksiteTaskPort,
     private val serviceItems: WorksiteServiceItems,
     private val clock: () -> Long,
+    private val network: WorksiteNetworkPort,
 ) : WorksiteModule<LumberState>, WorksiteFastTickHandler, WorksiteFastVisualHandler, WorksiteGuidanceHandler,
     WorksiteBlockBreakGuard, WorksiteBlockBreakHandler, WorksiteBlockDamageHandler,
     WorksitePlayerInteractHandler, WorksiteArmSwingHandler, WorksiteMoveHandler,
@@ -52,7 +53,7 @@ internal class LumbermillVersionedModule(
         "lumber.${controller.state.phase.name.lowercase()}", "${controller.state.completedRounds}"))
     override fun tick(now: Long) = controller.tick(now)
     override fun isAvailable() = serverId == "spawn" && Bukkit.getWorld(rules.world) != null
-    override fun canAccess(player: Player) = player.hasPermission(LumbermillSettings.BETA_PERMISSION) && isAvailable()
+    override fun canAccess(player: Player) = player.hasPermission(LumbermillSettings.PERMISSION) && isAvailable()
 
     fun rebuild(settings: LumbermillSettings, persisted: Map<String, LumberState>) {
         cleanup("rebuild")
@@ -62,9 +63,10 @@ internal class LumbermillVersionedModule(
     }
     fun reconfigure(settings: LumbermillSettings, persisted: Map<String, LumberState>) = rebuild(settings, persisted)
     private fun create(state: LumberState) = LumberController(rules, serverId, locale, access, audience, storage, tasks,
-        serviceItems, PacketLumberPresentation(plugin, displays, rules.world, LumbermillSettings.BETA_PERMISSION, rules.warehouse) { player ->
+        serviceItems, PacketLumberPresentation(plugin, displays, rules.world, LumbermillSettings.PERMISSION, rules.warehouse) { player ->
             controller.onDisplayInteract(player)
-        }, state, clock, incidentTethers = WorksiteCrankTethers(NamespacedKey(plugin, "lumber_incident_crank_tether"), plugin))
+        }, state, clock, network = network,
+        incidentTethers = WorksiteCrankTethers(NamespacedKey(plugin, "lumber_incident_crank_tether"), plugin))
     override fun activateLoadedState() {
         if (retired) { controller = create(controller.state); retired = false }
         controller.activate()

@@ -89,11 +89,39 @@ internal object LumberSceneExport {
             add("incidents", JsonObject().apply {
                 add("feed-jam", incident(requireNotNull(jamBoundary), LumberIncidentType.FEED_JAM, fixture, warehouse, player))
                 add("sawdust-smolder", incident(requireNotNull(smolderBoundary), LumberIncidentType.SAWDUST_SMOLDER, fixture, warehouse, player))
+                add("yard", yard(requireNotNull(smolderBoundary), fixture, warehouse, player))
             })
             add("evidence", Gson().toJsonTree(listOf("LumberEngine transitions", "LumberLogMotion follower", "LumberSceneGeometry poses", "CedarSawmillController frames", "same five native models", "representative path fixture; not native-client acceptance")))
         }
         Files.writeString(output, Gson().toJson(document))
         println("Exported one complete lumber round / ${frames.size()} source frames to $output")
+    }
+
+    /** A third-shift dispatch, with the walk from the workshop omitted. */
+    private fun yard(baseline: LumberState, fixture: JsonObject, warehouse: LumberPose, player: UUID): JsonObject {
+        val branches = requireNotNull(baseline.branches)
+        val ready = baseline.copy(roundId = 3, completedRounds = 2, phase = LumberPhase.CRANE_TRANSFER,
+            phaseStartedAt = 0, branches = branches.copy(key = branches.key.copy(sequence = 3)))
+        var state = LumberEngine.tick(ready, LumberTiming.CRANE_TRANSFER_TICKS * 50L, LumberTiming.FALL_TICKS, emptyList())
+        val frames = JsonArray()
+        val beats = JsonArray()
+        for (tick in 0..180 step 2) {
+            val now = 15_000L + tick * 50L
+            val input = when (tick) {
+                40 -> LumberAction.MARK_STACK
+                150 -> LumberAction.SIGNAL_CRANE
+                else -> null
+            }
+            if (input != null) state = LumberEngine.act(state, LumberInput(input), player, now, 5)
+            if (input != null || tick == 0) beats.add(Gson().toJsonTree(mapOf("at" to tick / 20.0, "phase" to state.phase.name)))
+            val view = LumberVisualView(state, ((now - state.phaseStartedAt) / 50L).toInt(), setOf(player), 0, tick * 50L)
+            frames.add(frame(view, LumberSceneGeometry.sample(view, warehouse) + LumberSceneGeometry.storedBoards(warehouse)))
+        }
+        check(state.completedRounds == 3L && state.phase == LumberPhase.IDLE)
+        return JsonObject().apply {
+            addProperty("seconds", 9.0); addProperty("step", .1)
+            add("fixture", fixture); add("frames", frames); add("beats", beats)
+        }
     }
 
     private fun incident(baseline: LumberState, type: LumberIncidentType, fixture: JsonObject, warehouse: LumberPose, player: UUID): JsonObject {

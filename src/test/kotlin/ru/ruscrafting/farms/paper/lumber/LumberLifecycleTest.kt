@@ -41,7 +41,7 @@ class LumberLifecycleTest : FunSpec({
                 every { persistAsync() } returns CompletableFuture.completedFuture(Unit)
             }
             val module = LumbermillVersionedModule(plugin, "spawn", displays, rules,
-                mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), storage, tasks, mockk(relaxed = true), { 1000L })
+                mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), storage, tasks, mockk(relaxed = true), { 1000L }, mockk(relaxed = true))
             module.rebuild(rules, emptyMap())
             module.cleanup("service_start")
             module.activateLoadedState()
@@ -55,8 +55,11 @@ class LumberLifecycleTest : FunSpec({
             val site = Location(world, 139.5, 73.0, 202.5)
             visit(site)
             viewerAllowed.captured(player) shouldBe false
-            player.addAttachment(plugin, LumbermillSettings.BETA_PERMISSION, true)
+            player.addAttachment(plugin, LumbermillSettings.PERMISSION, true)
             player.gameMode = GameMode.SPECTATOR
+            visit(site)
+            viewerAllowed.captured(player) shouldBe false
+            player.gameMode = GameMode.SURVIVAL
             val away = Location(outside, 0.0, 73.0, 0.0)
             visit(away)
             visit(Location(world, 0.0, 73.0, 0.0))
@@ -68,7 +71,7 @@ class LumberLifecycleTest : FunSpec({
             val first = recording.handles.toList()
             first.isNotEmpty() shouldBe true
             val coworker = paper.addPlayer("LumberCoworker").apply {
-                addAttachment(plugin, LumbermillSettings.BETA_PERMISSION, true)
+                addAttachment(plugin, LumbermillSettings.PERMISSION, true)
                 teleport(site)
             }
             module.tickFast()

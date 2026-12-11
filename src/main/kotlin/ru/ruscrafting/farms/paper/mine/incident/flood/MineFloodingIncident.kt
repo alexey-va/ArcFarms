@@ -18,11 +18,9 @@ import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
 import ru.ruscrafting.farms.paper.mine.incident.orderMineIncidentPositions
-import ru.ruscrafting.farms.paper.mine.incident.isIncidentSurface
+import ru.ruscrafting.farms.paper.mine.incident.canFloodFrom
 import ru.ruscrafting.farms.paper.mine.incident.blockType
 import ru.ruscrafting.farms.paper.mine.incident.floodFootprint
-import ru.ruscrafting.farms.paper.mine.incident.entity.hasMineObjectiveMarkerSpace
-import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
 import ru.ruscrafting.farms.paper.mine.recovery.MineIncidentBlockJournal
 import java.util.concurrent.ConcurrentHashMap
@@ -72,9 +70,20 @@ internal class MineFloodingIncident(
     }
 
     fun start(runtime: MineRuntime, required: Int, now: Long): Boolean {
-        val candidate = candidates(runtime, required).firstOrNull() ?: return false
+        val type = MineIncidentType.FLOODING
+        val stock = candidateStock ?: return false
+        val available = stock.candidates(runtime, type).filter { position ->
+            val valid = runtime.canFloodFrom(position, index)
+            if (!valid) stock.discardFloodCandidate(runtime, position)
+            valid
+        }
+        val position = orderMineIncidentPositions(runtime, available, 1, 0xF100DL).firstOrNull() ?: return false
+        val candidate = ObjectiveTargetCandidate(
+            "flood_1_${token(position.x)}_${token(position.z)}", position, ObjectiveTargetRole("flood_pump"), 0L,
+        )
         // Flooding is one local obstruction, like cave-in, rather than several remote water rooms.
-        if (!incidents.start(runtime, MineIncidentType.FLOODING, 1, now, listOf(candidate))) return false
+        if (!incidents.start(runtime, type, 1, now, listOf(candidate))) return false
+        stock.discardFloodCandidate(runtime, position)
         clearDrained(runtime)
         reconcile(runtime)
         return true
@@ -218,22 +227,6 @@ internal class MineFloodingIncident(
     private fun active(runtime: MineRuntime): Boolean =
         runtime.state.phase == MinePhase.INCIDENT && runtime.state.incident?.type == MineIncidentType.FLOODING
 
-    private fun candidates(runtime: MineRuntime, required: Int): List<ObjectiveTargetCandidate> =
-        orderMineIncidentPositions(
-            runtime,
-            candidateStock?.candidates(runtime, MineIncidentType.FLOODING)
-                ?.take(8)?.filter { runtime.floodFootprint(it).let { cells -> cells.size >= MIN_FLOOD_BLOCKS && cells.all { p -> p.blockType() == Material.AIR } } }
-                .orEmpty(),
-            1,
-            0xF100DL,
-        )
-            .mapIndexed { order, position ->
-                ObjectiveTargetCandidate(
-                    "flood_${order + 1}_${token(position.x)}_${token(position.z)}",
-                    position, ObjectiveTargetRole("flood_pump"), order.toLong(),
-                )
-            }
-
     private fun token(value: Int): String = if (value < 0) "m${value.toLong().absoluteValue}" else value.toString()
 
     private fun shapeWater(runtime: MineRuntime) {
@@ -252,6 +245,5 @@ internal class MineFloodingIncident(
     private companion object {
         const val INCIDENT_ID = "flooding"
         const val FLOOD_JOURNAL_STRIDE = 100
-        const val MIN_FLOOD_BLOCKS = 20
     }
 }

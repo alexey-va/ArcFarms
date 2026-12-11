@@ -51,7 +51,7 @@ internal object LumberSceneGeometry {
 
     /** The selected tree is replaced 1:1 only for participants; the real stump returns when felling starts. */
     fun maskedTreeBlocks(state: LumberState): List<LumberBlockSnapshot> = when (state.phase) {
-        LumberPhase.IDLE -> emptyList()
+        LumberPhase.IDLE, LumberPhase.MARKING_STACK, LumberPhase.SIGNALING_CRANE -> emptyList()
         LumberPhase.CHOPPING -> state.tree?.blocks.orEmpty()
         else -> state.tree?.maskedBlocks.orEmpty()
     }
@@ -179,6 +179,7 @@ internal object LumberSceneGeometry {
             addAll(LumberCraneGeometry.sample(view, warehouse, craneReturnProgress))
         }
         addAll(LumberIncidentGeometry.sample(view))
+        if (state.phase.inYard) addAll(LumberYard.parts(state))
     }
 
     /** The actual trailing pose is retained; alignment and lift finish outside the doorway. */
@@ -216,7 +217,7 @@ internal object LumberSceneGeometry {
         val profile = smooth(roundedProfile).toFloat()
         return raw.map { source ->
             val center = Vector3f(source.center).add(CedarSawmillGeometry.origin).sub(rawCenter).rotate(Quaternionf(CedarSawmillGeometry.sceneRotation).conjugate()).rotate(turn).add(vector(at))
-            // Closed-beta stylisation keeps the captured stem's length and section order
+            // The animation keeps the captured stem's length and section order
             // when it becomes the existing rounded stock model at pickup.
             val size = Vector3f(source.size).mul(1f / 1.632f + (1f - 1f / 1.632f) * profile,
                 1f / 1.224f + (1f - 1f / 1.224f) * profile, 1f)

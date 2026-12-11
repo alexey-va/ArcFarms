@@ -11,7 +11,7 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteCrankTethers
 import java.util.UUID
 import java.util.logging.Level
 
-/** Reuses the worksite's native vanilla rope, privately visible to this round's beta audience. */
+/** Reuses the worksite's native vanilla rope, privately visible to this round's participants. */
 internal class LumberLogTether(private val plugin: Plugin) {
     private val tethers = WorksiteCrankTethers(NamespacedKey(plugin, "lumber_log_tether"), plugin)
     private var carrier: UUID? = null

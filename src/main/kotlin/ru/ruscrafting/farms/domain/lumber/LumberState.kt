@@ -16,6 +16,9 @@ object LumberTiming {
 enum class LumberPhase {
     IDLE, CHOPPING, FALLING, DELIMBING, LOADING_CART, HAULING,
     LOADING_SAWMILL, SAWING, COLLECTING_BOARDS, CRANE_TRANSFER, DELIVERING,
+    MARKING_STACK, SIGNALING_CRANE;
+
+    val inYard: Boolean get() = this == MARKING_STACK || this == SIGNALING_CRANE
 }
 
 data class LumberBlockSnapshot(val position: WorksitePosition, val blockData: String)
@@ -61,6 +64,7 @@ data class LumberState(
 enum class LumberAction {
     CHOP_TREE, CUT_BRANCH, LOAD_CART, TAKE_CART, LOAD_SAWMILL, SAW_LEVER, COLLECT_BOARDS, DELIVER_BOARDS,
     START_CRANK, EXTINGUISH_SAWDUST,
+    MARK_STACK, SIGNAL_CRANE,
 }
 
 data class LumberInput(val action: LumberAction, val index: Int = 0)

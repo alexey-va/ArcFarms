@@ -182,7 +182,7 @@ class ArcFarmsService(
     private val worksiteRewards = WorksiteRewardGrantService(farm.rewards)
     private val lumbermillModule = LumbermillVersionedModule(plugin, initialSettings.serverId, displays,
         initialSettings.lumbermill, locale, worksitePorts.access, worksitePorts.audience, worksitePorts.state,
-        worksitePorts.tasks, worksiteServiceItems, clock)
+        worksitePorts.tasks, worksiteServiceItems, clock, worksitePorts.network)
     private val minePointService = MinePointService(mineLocationRepository)
     private val mineModule = MineVersionedModule(
         plugin, initialSettings.serverId, initialSettings.mines, regionGateway, locale, mineJournal, worksitePorts,

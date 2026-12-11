@@ -85,11 +85,49 @@ class FarmPatchAutoFinisherAsyncTest : FunSpec({
             first.join() shouldBe 256
             owner.hasPending(fixture.runtime) shouldBe true
 
+            val nativeSteps = h.totalNativeSteps
+            val workerCalls = h.workerCalls.get()
+            val stillUnloaded = owner.processAsync(fixture.runtime, 300)
+            h.until { stillUnloaded.isDone }
+            stillUnloaded.join() shouldBe 0
+            h.totalNativeSteps - nativeSteps shouldBe 1
+            h.workerCalls.get() shouldBe workerCalls
+            world.isChunkLoaded(1, 0) shouldBe false
+
             world.getChunkAt(1, 0).load()
             val retry = owner.processAsync(fixture.runtime, 300)
             h.until { retry.isDone }
             retry.join() shouldBe 44
             owner.hasPending(fixture.runtime) shouldBe false
+        }
+    }
+
+    test("a new patch in the same shift discards the old unloaded remainder") {
+        FarmAsyncHarness("AutoFinishNewPatch").use { h ->
+            val fixture = autoFinishFixture(h, "actual", "till")
+            val runtime = fixture.runtime
+            val world = runtime.region.world
+            world.unloadChunk(1, 0, true) shouldBe true
+            val owner = FarmPatchAutoFinisher(fixture.ledger, mockk(relaxed = true), h.tasks)
+            val first = owner.processAsync(runtime, 300)
+            h.until { first.isDone }
+            first.join() shouldBe 256
+
+            val bed = FarmPlotPosition(world.name, 0, 65, 0)
+            val otherWorld = h.paper.server.addSimpleWorld("other")
+            otherWorld.getChunkAt(0, 0).load()
+            val foreign = bed.copy(world = otherWorld.name)
+            val soil = world.getBlockAt(bed.x, bed.y, bed.z).apply { type = Material.DIRT }
+            val foreignSoil = otherWorld.getBlockAt(foreign.x, foreign.y, foreign.z).apply { type = Material.DIRT }
+            runtime.state = runtime.state.copy(preparationPatch = listOf(foreign, bed))
+
+            val next = owner.processAsync(runtime, 2)
+            h.until { next.isDone }
+            next.join() shouldBe 1
+            owner.hasPending(runtime) shouldBe false
+            soil.type shouldBe Material.FARMLAND
+            foreignSoil.type shouldBe Material.DIRT
+            world.isChunkLoaded(1, 0) shouldBe false
         }
     }
 })

@@ -67,7 +67,20 @@ class LumberPersistenceTest : FunSpec({
         ArcFarmsStateRepository(root).use { it.load().lumbermills shouldBe emptyMap() }
     }
 
-    test("local-only completed beta rounds round trip without any reward or global contribution") {
+    test("yard checkpoints survive restart and complete without grants or global contribution") {
+        val root = Files.createTempDirectory("lumber-yard-state")
+        val state = ru.ruscrafting.farms.domain.lumber.lumberIncidentBoundary(roundId = 3, completedRounds = 2, passes = 2)
+        for (phase in listOf(LumberPhase.MARKING_STACK, LumberPhase.SIGNALING_CRANE)) {
+            val pending = state.copy(phase = phase)
+            ArcFarmsStateRepository(root).use { it.saveBlocking(ArcFarmsState(lumbermills = mapOf(LumberEngine.ZONE_ID to pending))) }
+            ArcFarmsStateRepository(root).use { repo ->
+                val restored = repo.load().lumbermills.orEmpty().getValue(LumberEngine.ZONE_ID)
+                LumberEngine.recover(restored, LumberPose(restored.tree!!.root.world, 0.0, 0.0, 0.0), 0L) shouldBe pending
+            }
+        }
+    }
+
+    test("completed sawmill rounds round trip without any reward or global contribution") {
         val root = Files.createTempDirectory("lumber-state")
         val expected = ArcFarmsState(lumbermills = mapOf("cedar_sawmill" to LumberState(roundId = 4, completedRounds = 3)))
         ArcFarmsStateRepository(root).use { repo -> repo.saveBlocking(expected) }

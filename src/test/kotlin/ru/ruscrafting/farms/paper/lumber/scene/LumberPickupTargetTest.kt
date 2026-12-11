@@ -12,10 +12,46 @@ import ru.arc.paper.scene.*
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.domain.lumber.LumberAction
 import ru.ruscrafting.farms.domain.lumber.LumberInput
+import ru.ruscrafting.farms.domain.lumber.LumberPhase
 import ru.ruscrafting.farms.domain.lumber.LumberPose
+import ru.ruscrafting.farms.domain.lumber.LumberState
 
 /** Exact target geometry and Core ray selection; native tracking/client packets are not simulated here. */
 class LumberPickupTargetTest : FunSpec({
+    test("the yard tags and mounted crane control use the live action planes at normal hand reach") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val world = paper.server.addSimpleWorld("rc_atelier_cedar_sawmill")
+            val player = paper.server.addPlayer()
+            val key = SpatialSceneKey("lumber-yard-test")
+            lateinit var frame: SpatialControlFrame<Long, LumberInput>
+            val owner = object : SpatialControlController<Long, LumberInput>() {
+                override fun current(player: Player, scene: SpatialSceneKey) = frame
+                override fun activate(player: Player, scene: SpatialSceneKey, context: Long, action: LumberInput) = Unit
+                override fun requiresLineOfSight(player: Player, context: Long) = false
+            }
+            PaperSpatialControls(paper.createSimplePlugin("YardReach"), mockk<PaperPacketDisplays>(relaxed = true), owner).use { controls ->
+                for ((rounds, phase, approach) in listOf(
+                    Triple(2L, LumberPhase.MARKING_STACK, Location(world, 223.5, 74.0, 182.5)),
+                    Triple(6L, LumberPhase.MARKING_STACK, Location(world, 229.5, 74.0, 181.5)),
+                    Triple(2L, LumberPhase.SIGNALING_CRANE, Location(world, 226.5, 74.0, 190.5)),
+                )) {
+                    val state = LumberState(phase = phase, completedRounds = rounds)
+                    val part = LumberYard.parts(state).single { it.action != null }
+                    val target = LumberYard.target(state)
+                    part.center shouldBe LumberSceneGeometry.vector(target)
+                    frame = SpatialControlFrame(rounds, SceneAudience.Public(), SpatialSceneScope.World,
+                        lumberControls(world, part), SpatialInputProfile.ENTITY_BOTH, SpatialReach.Fixed(3.0))
+                    controls.apply(key, frame)
+                    approach.direction = Vector(target.x - approach.x, target.y - (approach.y + player.eyeHeight), target.z - approach.z)
+                    player.teleport(approach)
+                    controls.target(key, player)?.action shouldBe part.action
+                    player.teleport(approach.clone().add(0.0, 0.0, -9.0))
+                    controls.target(key, player) shouldBe null
+                }
+            }
+        }
+    }
+
     test("qualified rays can grab either end and both sides near the ends of the whole rotated log") {
         MockBukkitTestRuntime.open().use { paper ->
             val world = paper.server.addSimpleWorld("cedar")

@@ -9,23 +9,25 @@ if (query.get('mode') === 'lumber') {
   const wholeTreeCells = new Set([...LUMBER.fixture.logs,...LUMBER.fixture.leaves]
     .map(p => p.slice(0,3).map((n,i)=>n-SAWMILL_CAPTURE.origin[i]).join(',')));
   const eventEpisode = query.has('incident');
-  const labels = {IDLE:'Доски на складе',CHOPPING:'Сруби дерево',FALLING:'Дерево падает',DELIMBING:'Обрежь ветви',LOADING_CART:'Возьми бревно',HAULING:'Доставь бревно',LOADING_SAWMILL:'Загрузка станка',SAWING:'Распили бревно',COLLECTING_BOARDS:'Доски готовы',CRANE_TRANSFER:'Кран переносит доски',FEED_JAM:'Прокрути ворот',SAWDUST_SMOLDER:'Потуши опилки'};
-  const phaseHint = {IDLE:'Выбери следующее дерево',CHOPPING:'ЛКМ топором',FALLING:'Отойди в сторону',DELIMBING:'ЛКМ по подсвеченной ветви',LOADING_CART:'ПКМ по бревну',HAULING:'Войди в золотую зону',LOADING_SAWMILL:'Подожди',SAWING:'ПКМ по рычагу',COLLECTING_BOARDS:'Дождись крана',CRANE_TRANSFER:'Дождись разгрузки',FEED_JAM:'ПКМ по рукояти',SAWDUST_SMOLDER:'Направь струю на огонь'};
-  panel.innerHTML = `<h2>${eventEpisode?'Событие лесопилки':'Полный рабочий круг'}</h2>
-    <p class="sawmill-note">${eventEpisode?'Препятствие · действие игрока · продолжение работы':'Дерево · поводок · распил · кран · склад в цеху'}</p>
-    <div class="sawmill-play-row"><a href="?mode=lumber&incident=feed-jam&view=crank&paused=1">Ворот</a><a href="?mode=lumber&incident=sawdust-smolder&view=smolder&paused=1">Опилки</a><a href="?mode=lumber&view=forest&paused=1">Рабочий круг</a></div>
+  const yardEpisode = query.get('incident') === 'yard';
+  const views = yardEpisode ? LUMBER_VIEWS.filter(v => v.id.startsWith('yard-')) : [...LUMBER_VIEWS,...SAWMILL.views];
+  const labels = {IDLE:'Смена завершена',MARKING_STACK:'Отметь штабель',SIGNALING_CRANE:'Подай сигнал крану',CHOPPING:'Сруби дерево',FALLING:'Дерево падает',DELIMBING:'Обрежь ветви',LOADING_CART:'Возьми бревно',HAULING:'Доставь бревно',LOADING_SAWMILL:'Загрузка станка',SAWING:'Распили бревно',COLLECTING_BOARDS:'Доски готовы',CRANE_TRANSFER:'Кран переносит доски',FEED_JAM:'Прокрути ворот',SAWDUST_SMOLDER:'Потуши опилки'};
+  const phaseHint = {IDLE:'Доски на складе',MARKING_STACK:'ПКМ по подсвеченному бревну',SIGNALING_CRANE:'ПКМ по кнопке на стойке',CHOPPING:'ЛКМ топором по дереву',FALLING:'Отойди в сторону',DELIMBING:'ЛКМ по подсвеченной ветви',LOADING_CART:'ПКМ по бревну',HAULING:'Войди в золотую зону',LOADING_SAWMILL:'Иди к рычагу в цехе',SAWING:'ПКМ по рычагу',COLLECTING_BOARDS:'Кран заберёт доски',CRANE_TRANSFER:'Разгрузка в цехе',FEED_JAM:'ПКМ по рукояти',SAWDUST_SMOLDER:'Направь струю на огонь'};
+  panel.innerHTML = `<h2>${yardEpisode?'Отгрузка за мостом':eventEpisode?'Событие лесопилки':'Полный рабочий круг'}</h2>
+    <p class="sawmill-note">${yardEpisode?'Отметить штабель и подать сигнал наружному крану':eventEpisode?'Препятствие · действие игрока · продолжение работы':'Дерево · поводок · распил · кран · склад в цеху'}</p>
+    <div class="sawmill-play-row"><a href="?mode=lumber&incident=feed-jam&view=crank&paused=1">Ворот</a><a href="?mode=lumber&incident=sawdust-smolder&view=smolder&paused=1">Опилки</a><a href="?mode=lumber&incident=yard&view=yard-stack&paused=1">Склад</a><a href="?mode=lumber&view=forest&paused=1">Рабочий круг</a></div>
     <div class="sawmill-play-row"><button id="millPlay" class="primary">Смотреть</button><button id="millReplay">С начала</button></div>
     <div class="sawmill-time"><label for="millTimeline">Время</label><output id="millClock"></output></div>
     <input id="millTimeline" type="range" min="0" max="${LUMBER.seconds}" step=".05" value="0" aria-label="Время полного рабочего круга">
     <div class="field"><label for="millSpeed">Скорость</label><select id="millSpeed"><option value=".25">0,25×</option><option value=".5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
     <div class="field"><label for="lumberBeat">Этап</label><select id="lumberBeat">${LUMBER.beats.map(b=>`<option value="${b.at}">${b.at.toFixed(1)} с · ${labels[b.phase.split(':')[0]]}${b.phase.startsWith('SAWING:')?' · '+(Number(b.phase.split(':')[1])+1):''}</option>`).join('')}</select></div>
     <h3 class="phase-title" id="millPhase"></h3><p class="phase-detail" id="millPhaseDetail"></p>
-    <div class="sawmill-views">${[...LUMBER_VIEWS,...SAWMILL.views].map(v=>`<button data-mill-view="${v.id}">${v.label}</button>`).join('')}</div>
-    <div class="field"><label for="lumberPrivate">Зритель без права beta</label><input id="lumberPrivate" type="checkbox"></div>
+    <div class="sawmill-views">${views.map(v=>`<button data-mill-view="${v.id}">${v.label}</button>`).join('')}</div>
+    <div class="field"><label for="lumberPrivate">Зритель без доступа</label><input id="lumberPrivate" type="checkbox"></div>
     <div class="field"><label for="millDust">Опилки у пропила</label><input id="millDust" type="checkbox" checked></div>
-    <div class="sawmill-separator"><p class="sawmill-note">${eventEpisode?'Позы и переходы — из Kotlin. Круги считает общий worksite tracker, попадания шланга — WorksiteWaterJet. Частицы и контур подсветки здесь условные; нативный клиент проверяется отдельно.':'Пакетные позы и переходы экспортированы из Kotlin. Путь игрока задан для просмотра; за ним работает настоящий Kotlin follower. Контур подсветки и изгиб нативного поводка в Minecraft проверяются отдельно.'}</p><p class="sawmill-note">${eventEpisode?'Прежний станок и пять моделей. Новые предметы — только vanilla-дисплеи; блоки мира не меняются.':'Профиль ствола округляется при подборе: приближение beta, длина 7,48 м сохраняется. Пять моделей станка прежние.'}</p><p class="sawmill-note" id="millStatus"></p></div>`;
+    <div class="sawmill-separator"><p class="sawmill-note">${yardEpisode?'Путь от цеха опущен. Переключите ракурс на кнопку крана после отметки штабеля.':eventEpisode?'Позы и переходы — из Kotlin. Круги считает общий worksite tracker, попадания шланга — WorksiteWaterJet. Частицы и контур подсветки здесь условные; нативный клиент проверяется отдельно.':'Пакетные позы и переходы экспортированы из Kotlin. Путь игрока задан для просмотра; за ним работает настоящий Kotlin follower. Контур подсветки и изгиб нативного поводка в Minecraft проверяются отдельно.'}</p><p class="sawmill-note">${eventEpisode?'Прежний станок и пять моделей. Новые предметы — только vanilla-дисплеи; блоки мира не меняются.':'Профиль ствола округляется при подборе, длина 7,48 м сохраняется. Пять моделей станка прежние.'}</p><p class="sawmill-note" id="millStatus"></p></div>`;
   $('lumberPrivate').checked = !lumberBeta;
-  $('sceneSubtitle').textContent = eventEpisode?'Закрытая beta · события лесопилки':'Закрытая beta · полный цикл лесоруба';
+  $('sceneSubtitle').textContent = yardEpisode?'Кедровый двор · отгрузка':eventEpisode?'События лесопилки':'Полный цикл лесоруба';
   const previousBuilder = buildMesh;
   buildMesh = function() {
     const original = model;
@@ -108,9 +110,19 @@ if (query.get('mode') === 'lumber') {
     poseIncidentParticles(a,lumberTime);
     for(const object of lumberParts.values())object.visible=false;
     for(const p of a.parts){
-      if(!lumberParts.has(p.id)){const object=p.itemModel?nativeItemMesh(p.itemModel):cubeModel(p.block);lumberRoot.add(object);lumberParts.set(p.id,object);}
+      if(!lumberParts.has(p.id)){
+        const object=p.itemModel?nativeItemMesh(p.itemModel):cubeModel(p.block);
+        if (yardEpisode && p.glowing) {
+          // A fine gold rim keeps the original wood and redstone textures readable.
+          const rim = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.005,1.005,1.005)),
+            new THREE.LineBasicMaterial({color:'#ffc857'}));
+          rim.position.set(.5,.5,.5);
+          object.add(rim);
+        }
+        lumberRoot.add(object);lumberParts.set(p.id,object);
+      }
       const object=lumberParts.get(p.id);transform(object,p,next.get(p.id)||p,alpha);object.visible=!!p.visible;
-      if(object.userData.glowing!==!!p.glowing){object.traverse(mesh=>{if(mesh.material?.emissive){mesh.material=mesh.material.clone();mesh.material.emissive.set(p.glowing?'#ffc857':'#000000');mesh.material.emissiveIntensity=p.glowing ? .65 : 0;}});object.userData.glowing=!!p.glowing;}
+      if(object.userData.glowing!==!!p.glowing){object.traverse(mesh=>{if(mesh.material?.emissive){mesh.material=mesh.material.clone();mesh.material.emissive.set(p.glowing?'#ffc857':'#000000');mesh.material.emissiveIntensity=p.glowing ? (yardEpisode ? .07 : .65) : 0;}});object.userData.glowing=!!p.glowing;}
     }
     for(let i=0;i<millParts.length;i++){
       const {part,object}=millParts[i],p=a.machine[i],n=b.machine[i];
@@ -133,7 +145,7 @@ if (query.get('mode') === 'lumber') {
     $('millPhase').textContent=lumberBeta?title:'Обычный мир';
     $('millPhaseDetail').textContent=lumberBeta?hint:'Исходное дерево · без private-дисплеев';
     $('millStatus').textContent=a.incident==='FEED_JAM'?`Полные обороты ${a.crankTurns}/2`:a.incident==='SAWDUST_SMOLDER'?`Потушено очагов ${a.hotspotsCompleted}/3`:`Круг ${a.round} · ветви ${a.branches}/3 · распилы ${a.passes}/2 · ${a.running?'рычаг ON':'рычаг OFF'}`;
-    $('millFrameLabel').textContent=lumberBeta?`${title} · ${lumberTime.toFixed(1)} с`:'Без права beta · исходный мир';
+    $('millFrameLabel').textContent=lumberBeta?`${title} · ${lumberTime.toFixed(1)} с`:'Без доступа · исходный мир';
     const newMask=a.maskTree&&lumberBeta?(a.maskStump?'whole':'upper'):null;
     if(treeMasked!==newMask){treeMasked=newMask;buildMesh();}
     renderer.shadowMap.needsUpdate=true;
@@ -149,7 +161,7 @@ if (query.get('mode') === 'lumber') {
   $('millDust').onchange=()=>{poseMill(lumberTime);render();};
   for(const button of document.querySelectorAll('[data-mill-view]'))button.onclick=()=>chooseMillView(button.dataset.millView);
   document.addEventListener('keydown',e=>{if(e.code==='Space'&&!['INPUT','SELECT','BUTTON','TEXTAREA'].includes(e.target.tagName)){e.preventDefault();e.stopImmediatePropagation();setMillPlaying(!lumberPlaying);}},true);
-  millTime=lumberTime; if(!query.has('view')) query.set('view',eventEpisode?(query.get('incident')==='feed-jam'?'crank':'smolder'):'forest');
+  millTime=lumberTime; if(!query.has('view')) query.set('view',yardEpisode?'yard-stack':eventEpisode?(query.get('incident')==='feed-jam'?'crank':'smolder'):'forest');
   function animateLumber(now){requestAnimationFrame(animateLumber);if(!window.atelierReady||document.hidden||!lumberPlaying){lumberLast=null;return;}
     if(lumberLast!==null)lumberTime=Math.min(LUMBER.seconds,lumberTime+Math.min((now-lumberLast)/1000,.1)*millSpeed);lumberLast=now;
     poseMill(lumberTime);render();if(lumberTime>=LUMBER.seconds)setMillPlaying(false);

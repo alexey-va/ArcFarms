@@ -122,7 +122,7 @@ class LumberIncidentControllerTest : FunSpec({
         }
     }
 
-    test("owned hose misses consume vanilla use and each visible pile counts once with beta offhand and cleanup guards") {
+    test("owned hose misses consume vanilla use and each visible pile counts once with permission, offhand and cleanup guards") {
         MockBukkitTestRuntime.open().use { paper ->
             val f = IncidentFixture(paper, lumberIncidentBoundary(roundId = 1, completedRounds = 0, passes = 2))
             f.force(LumberIncidentType.SAWDUST_SMOLDER)
@@ -140,7 +140,7 @@ class LumberIncidentControllerTest : FunSpec({
             f.rightClick()
             f.controller.state.incident?.hotspots?.completed shouldBe 1
             f.rightClick(hand = EquipmentSlot.OFF_HAND, expected = false)
-            val denied = f.player.addAttachment(f.plugin, LumbermillSettings.BETA_PERMISSION, false)
+            val denied = f.player.addAttachment(f.plugin, LumbermillSettings.PERMISSION, false)
             f.rightClick(expected = false)
             f.controller.onMove(f.player)
             f.items.identities(f.player).any { it.activity == ActivityKind.LUMBER } shouldBe false
@@ -183,7 +183,7 @@ private class IncidentFixture(paper: MockBukkitTestRuntime,
     val player = paper.server.addPlayer().apply {
         val center = LumberSceneGeometry.incidentCrank()
         teleport(Location(world, center.x + 1.35, center.y, center.z))
-        addAttachment(plugin, LumbermillSettings.BETA_PERMISSION, true)
+        addAttachment(plugin, LumbermillSettings.PERMISSION, true)
     }
     var now = 1_000L
     var delayWrites = false
@@ -235,7 +235,7 @@ private class IncidentFixture(paper: MockBukkitTestRuntime,
     init {
         controller = LumberController(rules, "spawn", locale, access, audience, storage, tasks, items, scene, initial,
             { now }, mockk(relaxed = true),
-            mockk<LumberBlockMask>(relaxed = true) { every { ready(any(), any()) } returns true }, incidentTethers = tethers)
+            mockk<LumberBlockMask>(relaxed = true) { every { ready(any(), any()) } returns true }, network = mockk(relaxed = true), incidentTethers = tethers)
         controller.activate()
         controller.onMove(player)
     }

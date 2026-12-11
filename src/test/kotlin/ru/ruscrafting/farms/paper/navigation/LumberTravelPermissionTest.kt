@@ -22,9 +22,23 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class LumberTravelPermissionTest : FunSpec({
-    test("network fallback and administrator permission never replace explicit lumber beta admission") {
+    test("the standard lumber permission is open by default and admits an ordinary player on the travel route") {
+        val descriptor = requireNotNull(LumberTravelPermissionTest::class.java.getResourceAsStream("/plugin.yml"))
+            .bufferedReader().use { org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(it) }
+        descriptor.getBoolean("permissions.arcfarms.lumber.default") shouldBe true
+        LumbermillSettings.PERMISSION shouldBe "arcfarms.lumber"
+        val player = mockk<Player> { every { hasPermission("arcfarms.lumber") } returns true }
+        val modules = mockk<WorksiteModuleRegistry> {
+            every { isAvailable(ActivityKind.LUMBER) } returns true
+            every { canAccess(player, ActivityKind.LUMBER) } returns true
+        }
+        val service = ActivityTravelService({ mockk() }, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), modules)
+        service.canAccess(player, ActivityKind.LUMBER) shouldBe true
+    }
+
+    test("network fallback and administrator permission never replace lumber admission") {
         val player = mockk<Player> {
-            every { hasPermission(LumbermillSettings.BETA_PERMISSION) } returns false
+            every { hasPermission(LumbermillSettings.PERMISSION) } returns false
             every { hasPermission("arcfarms.admin") } returns true
         }
         val config = mockk<ArcFarmsConfig> {
@@ -41,7 +55,7 @@ class LumberTravelPermissionTest : FunSpec({
         val player = mockk<Player>(relaxed = true) {
             every { uniqueId } returns id
             every { isOnline } returns true
-            every { hasPermission(LumbermillSettings.BETA_PERMISSION) } returns false
+            every { hasPermission(LumbermillSettings.PERMISSION) } returns false
         }
         val config = mockk<ArcFarmsConfig> {
             every { serverId } returns "spawn"
