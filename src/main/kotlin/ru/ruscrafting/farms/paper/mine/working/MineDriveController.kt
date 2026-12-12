@@ -22,7 +22,7 @@ import kotlin.math.*
 
 /** Native motion over the scene's original-block journal, with a durable excavation buffer. */
 internal class MineDriveController(
-    plugin: Plugin,
+    private val plugin: Plugin,
     private val world: MineWorkingWorld,
     private val access: WorksiteAccessPort,
     private val state: WorksiteStatePort,
@@ -68,6 +68,7 @@ internal class MineDriveController(
         return true
     }
     fun location(zone: String) = rigs.get(zone)?.cart?.location
+    fun driver(zone: String) = rigs.get(zone)?.cart?.passengers?.firstOrNull { it is Player } as? Player
     fun heading(zone: String) = rigs.get(zone)?.heading ?: 0f
 
     fun tick(runtime: MineRuntime, scene: MineWorkingScene, now: Long,
@@ -80,7 +81,7 @@ internal class MineDriveController(
         val rig = rigs.ensure(runtime)
         rig.maintenance = rail && working.drive?.rail?.service != null
         val cart = rig.cart
-        val driver = cart.passengers.filterIsInstance<Player>().firstOrNull()
+        val driver = cart.passengers.firstOrNull { it is Player } as? Player
         val at = cart.location
         val (side, forward) = MineDriveLayout.local(working.placement, at.x, at.z)
         durable.getOrPut(zone) { working.drive?.let { it.prepared + it.carved }.orEmpty() }
@@ -196,9 +197,12 @@ internal class MineDriveController(
             world.project(runtime)
             if(rail && progress.rail?.route != old.rail?.route && now >= rig.railSoundAt) {
                 val rear=cart.location.clone().subtract(direction.clone().multiply(2.1)).add(0.0,.1,0.0)
-                cart.world.playSound(rear,Sound.BLOCK_CHAIN_PLACE,.65f,.9f)
-                cart.world.playSound(rear,Sound.BLOCK_WOOD_PLACE,.4f,.7f)
-                cart.world.spawnParticle(Particle.CRIT,rear,5,.45,.12,.2,.03)
+                if (plugin.config.getBoolean("ui.sounds", true)) {
+                    cart.world.playSound(rear, Sound.BLOCK_CHAIN_PLACE, .65f, .9f)
+                    cart.world.playSound(rear, Sound.BLOCK_WOOD_PLACE, .4f, .7f)
+                }
+                if (plugin.config.getBoolean("ui.particles", true))
+                    cart.world.spawnParticle(Particle.CRIT, rear, 5, .45, .12, .2, .03)
                 rig.railSoundAt=now+350
             }
         }
@@ -210,7 +214,7 @@ internal class MineDriveController(
             rig.heading = heading; rig.speed = speed
             cart.velocity = velocity
             rigs.render(rig, throttle != 0 || steering != 0)
-            if (abs(speed) > .001 && now >= rig.soundAt) {
+            if (abs(speed) > .001 && now >= rig.soundAt && plugin.config.getBoolean("ui.sounds", true)) {
                 cart.world.playSound(cart.location, Sound.BLOCK_PISTON_EXTEND, .22f, .6f)
                 rig.soundAt = now + 600
             }
@@ -240,17 +244,22 @@ internal class MineDriveController(
     private fun effects(rig: MineDriveRig.Rig, direction: Vector, speed: Double, now: Long) {
         if (now < rig.effectAt) return
         val at = rig.cart.location.clone().add(direction.clone().multiply(if (speed < 0) -1.6 else 2.0)).add(0.0,.8,0.0)
-        rig.cart.world.spawnParticle(Particle.BLOCK, at, 18, .6,.6,.25,.03, Material.DEEPSLATE.createBlockData())
-        rig.cart.world.spawnParticle(Particle.CRIT, at, 5, .4,.3,.2,.05)
-        rig.cart.world.playSound(at, Sound.BLOCK_GRINDSTONE_USE, .55f, .55f)
-        rig.cart.world.playSound(at, Sound.BLOCK_DEEPSLATE_BREAK, .7f, .7f)
+        if (plugin.config.getBoolean("ui.particles", true)) {
+            rig.cart.world.spawnParticle(Particle.BLOCK, at, 18, .6,.6,.25,.03, Material.DEEPSLATE.createBlockData())
+            rig.cart.world.spawnParticle(Particle.CRIT, at, 5, .4,.3,.2,.05)
+        }
+        if (plugin.config.getBoolean("ui.sounds", true)) {
+            rig.cart.world.playSound(at, Sound.BLOCK_GRINDSTONE_USE, .55f, .55f)
+            rig.cart.world.playSound(at, Sound.BLOCK_DEEPSLATE_BREAK, .7f, .7f)
+        }
         rig.effectAt = now + 250
     }
 
     private fun blocked(player: Player, rig: MineDriveRig.Rig, now: Long, boundary: Boolean) {
         if (now < rig.effectAt) return
         presentation.feedback(player, if (boundary) "drive-boundary" else "drive-blocked")
-        player.playSound(rig.cart.location, Sound.BLOCK_ANVIL_LAND, .25f, .65f)
+        if (plugin.config.getBoolean("ui.sounds", true))
+            player.playSound(rig.cart.location, Sound.BLOCK_ANVIL_LAND, .25f, .65f)
         rig.effectAt = now + 1_500
     }
 

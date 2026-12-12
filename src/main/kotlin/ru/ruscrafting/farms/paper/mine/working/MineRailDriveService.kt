@@ -1,5 +1,6 @@
 package ru.ruscrafting.farms.paper.mine.working
 
+import net.kyori.adventure.text.Component
 import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.Material
@@ -84,6 +85,18 @@ internal class MineRailDriveService(
             markers.translate(scope(zone), JAM_TARGET, MineRailDriveServiceGeometry.jamOffset(current.service.step))
         }
         syncCarried(runtime, current.service)
+    }
+
+    /** The navigation pin follows the same translated packet pose as the service hitbox. */
+    fun guidance(runtime: MineRuntime, player: Player, service: MineRailService): MineDriveCue {
+        val scope = scope(runtime.settings.id)
+        return when {
+            service.kind == MineRailServiceKind.JAM ->
+                MineDriveCue("rail-pry", markers.displayedAt(scope, JAM_TARGET), service.step)
+            service.step == 0 -> MineDriveCue("rail-take", markers.displayedAt(scope, RACK_TARGET))
+            equipment.has(runtime, player, CASSETTE_ROLE) -> MineDriveCue(CARRIED_FEEDBACK, markers.displayedAt(scope, FEEDER_TARGET))
+            else -> MineDriveCue(MISSING_FEEDBACK)
+        }
     }
 
     /** Returns true for every entity still owned by this service, including stale markers. */
@@ -184,8 +197,9 @@ internal class MineRailDriveService(
             active.progress.copy(service = active.service.copy(step = active.service.step + 1))
         }
         if (!drive.service(runtime, next)) return
-        presentation.feedback(player, if (active.service.step >= 2) DONE_FEEDBACK else JAM_LABEL)
-        servicePulse(player)
+        if (active.service.step >= 2) presentation.feedback(player, DONE_FEEDBACK)
+        else presentation.feedback(player, "rail-pry", mapOf("done" to Component.text(active.service.step + 1)))
+        servicePulse(runtime, player, JAM_TARGET)
     }
 
     private fun pickupCassette(runtime: MineRuntime, player: Player, active: Active) {
@@ -200,7 +214,7 @@ internal class MineRailDriveService(
             return
         }
         presentation.feedback(player, CARRIED_FEEDBACK)
-        servicePulse(player)
+        servicePulse(runtime, player, RACK_TARGET)
     }
 
     private fun insertCassette(runtime: MineRuntime, player: Player, active: Active) {
@@ -208,12 +222,13 @@ internal class MineRailDriveService(
             presentation.feedback(player, MISSING_FEEDBACK)
             return
         }
+        val at = markers.displayedAt(scope(runtime.settings.id), FEEDER_TARGET)
         drive.service(runtime, MineRailProgression.finishService(active.progress)) {
             equipment.consume(runtime, player, CASSETTE_ROLE)
             removeCarried(player.uniqueId)
             if (player.isOnline && !player.isDead) {
                 presentation.feedback(player, DONE_FEEDBACK)
-                servicePulse(player)
+                servicePulse(player, at)
             }
         }
     }
@@ -289,12 +304,16 @@ internal class MineRailDriveService(
         carried.remove(playerId)?.displays?.forEach(PacketBlockDisplay::remove)
     }
 
-    private fun servicePulse(player: Player) {
+    private fun servicePulse(runtime: MineRuntime, player: Player, target: String) =
+        servicePulse(player, markers.displayedAt(scope(runtime.settings.id), target))
+
+    private fun servicePulse(player: Player, at: Location?) {
+        if (at == null || at.world !== player.world) return
         if (plugin.config.getBoolean("ui.sounds", true)) {
-            player.playSound(player.location, Sound.BLOCK_ANVIL_USE, .55f, 1.15f)
+            player.playSound(at, Sound.BLOCK_ANVIL_USE, .55f, 1.15f)
         }
         if (plugin.config.getBoolean("ui.particles", true)) {
-            player.world.spawnParticle(Particle.CRIT, player.location.clone().add(0.0, 1.0, 0.0), 5, .25, .2, .25, .02)
+            player.world.spawnParticle(Particle.CRIT, at, 5, .18, .12, .18, .02)
         }
     }
 
@@ -325,7 +344,7 @@ internal class MineRailDriveService(
         const val CARRIED_FEEDBACK = "rail-cassette-carried"
         const val DONE_FEEDBACK = "rail-service-done"
         const val INVENTORY_FULL_FEEDBACK = "inventory-full"
-        const val MISSING_FEEDBACK = "rail-empty"
+        const val MISSING_FEEDBACK = "rail-wait"
         val RACK_POINT = Triple(-1.02, .7, -.75)
         val FEEDER_POINT = Triple(1.02, .7, -.35)
         val JAM_POINT = FEEDER_POINT

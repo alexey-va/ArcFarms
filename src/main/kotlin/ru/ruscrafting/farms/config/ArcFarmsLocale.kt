@@ -869,8 +869,19 @@ class ArcFarmsLocale(
             }
         }
 
+        internal val mineEventPaths: Set<String> = buildSet {
+            addAll(listOf("bearing", "above", "below", "nearby").map { "mine.guidance.$it" })
+            addAll(listOf("mine.creature-nest.brood-name", "mine.flood-scooped"))
+            addAll(listOf("drive-board", "rail-board", "drive-occupied", "rail-pry", "rail-take", "rail-wait").map { "mine.working.$it" })
+            addAll(listOf("release", "retry", "too-fast").map { "mine.floorwork.pump.$it" })
+            addAll(listOf("idle", "preparing", "ready", "travel", "tooltip").map { "dialog.expedition.$it" })
+            addAll(listOf("route-idle", "route-expired", "route-arrived", "route-invite", "route-join").map { "mine.expedition.$it" })
+            addAll(listOf("crane-steer", "crane-stop", "crane-coast", "crane-aligned").map { "mine.expedition.experiment.$it" })
+        }
+
         fun requiredPaths(settings: ArcFarmsConfig): Set<String> = buildSet {
             addAll(MessageKey.entries.map(MessageKey::path))
+            addAll(mineEventPaths)
             addAll(listOf("generator-start", "generator-hint", "generator-cranking", "generator-warming").map { "mine.expedition.$it" })
             addAll(listOf("seals", "next", "balance", "currency", "farm-points", "active", "effect", "scope", "price", "duration", "hours", "state", "available", "quantity", "delivery", "farm-contribution", "lumber-contribution", "mine-contribution").map { "shop-table.$it" })
             addAll(listOf("bread", "steak", "golden-carrot", "description", "price", "buy", "not-enough", "waiting", "review", "full", "purchased", "delivered").map { "food.$it" })
@@ -1126,10 +1137,19 @@ class ArcFarmsLocale(
             "seals", "seconds", "seed", "sequence", "side", "size", "soil", "source", "spawned", "stage", "supply", "targets",
             "reserved", "shares", "issued", "tilled", "time", "tool", "total", "tracking", "type", "water", "wood", "workers", "world", "x", "y", "z",
             "zone", "weeks", "plan", "week", "votes", "target", "date", "contribution", "usable", "required",
-            "floor", "batch", "batches", "yaw",
+            "floor", "batch", "batches", "yaw", "arrow", "height", "strokes",
             "considered", "requirement", "reasons",
         )
         private val EXPECTED_PLACEHOLDERS = mapOf(
+            "mine.guidance.bearing" to setOf("arrow", "distance"),
+            "mine.guidance.above" to setOf("height"),
+            "mine.guidance.below" to setOf("height"),
+            "mine.expedition.route-invite" to setOf("name"),
+            "mine.floorwork.pump.release" to setOf("strokes"),
+            "mine.floorwork.pump.retry" to setOf("strokes"),
+            "dialog.expedition.ready" to setOf("name"),
+            "dialog.expedition.preparing" to setOf("name"),
+            "dialog.expedition.tooltip" to setOf("name"),
             "farm.hell-greenhouse.plot-cold" to setOf("point"),
             "farm.hell-greenhouse.plot-growing" to setOf("point", "time"),
             "farm.hell-greenhouse.plot-hot" to setOf("point", "time"),

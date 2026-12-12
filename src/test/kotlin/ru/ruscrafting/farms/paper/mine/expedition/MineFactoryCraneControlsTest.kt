@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import net.kyori.adventure.text.Component
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.plugin.Plugin
@@ -92,7 +93,77 @@ class MineFactoryCraneControlsTest : FunSpec({
         (stopped.x > moving.x + .5) shouldBe true
         controls.tick(scope, scene, state, listOf(player), 4_000L) { _, _ -> false }
         controls.position(scope) shouldBe stopped
-        controls.targets(scene, state, 4_000L).all { !it.glowing } shouldBe true
+        controls.targets(scene, state, 4_000L).single { it.glowing }.id shouldBe "crane_back"
+    }
+
+    test("only the next physical control lights up through braking, alignment and landing") {
+        val state = craneState(scene)
+        val player = paper.server.addPlayer("Pilot")
+        val scope = scope(scene)
+        var now = 0L
+        var deliveries = 0
+        fun advance(millis: Long) = repeat((millis / 50L).toInt()) {
+            now += 50L
+            controls.tick(scope, scene, state, listOf(player), now) { _, step ->
+                deliveries++
+                step.state.stage shouldBe MineExpeditionStage.FACTORY_INSTALL
+                true
+            }
+        }
+        fun lit() = controls.targets(scene, state, now).filter { it.glowing }.map { it.id }
+        fun hint() = controls.hint(scope, player)
+        fun press(button: String) {
+            lit() shouldBe listOf(button)
+            controls.interact(scope, scene, state, player, button, now) { error("input cannot award completion") }
+        }
+        press("crane_lift")
+        advance(500)
+        lit() shouldBe emptyList()
+        advance(500)
+        hint() shouldBe Component.text("crane-steer")
+        press("crane_back")
+        advance(3_200)
+        lit() shouldBe emptyList()
+        hint() shouldBe Component.text("crane-move")
+        advance(150)
+        hint() shouldBe Component.text("crane-stop")
+        lit() shouldBe listOf("crane_back")
+        // The stopping signal must precede alignment, leaving time to react.
+        val pad = fixturePosition(scene, "crane_load", Vector(0.0, 2.0, 0.0))!!
+        (pad.x - controls.position(scope)!!.x > 1.0) shouldBe true
+        advance(200)
+        press("crane_back")
+        advance(250)
+        lit() shouldBe emptyList()
+        hint() shouldBe Component.text("crane-coast")
+        advance(800)
+        hint() shouldBe Component.text("crane-aligned")
+        press("crane_lower")
+        advance(500)
+        lit() shouldBe emptyList()
+        deliveries shouldBe 0
+        advance(750)
+        deliveries shouldBe 1
+        controls.position(scope) shouldBe null
+    }
+
+    test("the suggested direction follows the edited console and resets when the operator leaves") {
+        controls = MineFactoryCraneControls(plugin, markers, MineFactoryExperimentTargets(null) { site, anchor, offset ->
+            fixturePosition(site, anchor, offset)?.apply { if (anchor == "crane_control") yaw = -90f }
+        })
+        val state = craneState(scene)
+        val player = paper.server.addPlayer("Rotated")
+        val scope = scope(scene)
+        fun lit(now: Long) = controls.targets(scene, state, now).single { it.glowing }.id
+        lit(0L) shouldBe "crane_lift"
+        controls.interact(scope, scene, state, player, "crane_lift", 0L) { it.accepted }
+        (50L..1_000L step 50L).forEach { controls.tick(scope, scene, state, listOf(player), it) { _, _ -> false } }
+        lit(1_000L) shouldBe "crane_right"
+        controls.interact(scope, scene, state, player, "crane_left", 1_000L) { it.accepted }
+        controls.tick(scope, scene, state, listOf(player), 1_200L) { _, _ -> false }
+        lit(1_200L) shouldBe "crane_left"
+        controls.release(player)
+        lit(1_250L) shouldBe "crane_lift"
     }
 
     test("another authorized non-op operator can brake and correct the shared crane") {
@@ -158,9 +229,11 @@ class MineFactoryCraneControlsTest : FunSpec({
         controls.interact(scope, scene, state, player, "crane_lower", 12_000L) { it.accepted }
         (12_050L..14_000L step 50L).forEach { controls.tick(scope, scene, state, listOf(player), it) { _, _ -> error("miss must remain retryable") } }
         (controls.position(scope)!!.y < destination.y) shouldBe true
+        controls.targets(scene, state, 14_000L).single { it.glowing }.id shouldBe "crane_lift"
         controls.interact(scope, scene, state, player, "crane_lift", 14_200L) { it.accepted }
         (14_250L..16_250L step 50L).forEach { controls.tick(scope, scene, state, listOf(player), it) { _, _ -> false } }
         controls.position(scope)!!.y shouldBe high
+        controls.targets(scene, state, 16_250L).single { it.glowing }.id shouldBe "crane_forward"
     }
 
     test("crane model set keeps buttons readable and separated from the console") {

@@ -16,6 +16,7 @@ import org.joml.Vector3f
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.domain.MineFloorActivity
+import ru.ruscrafting.farms.domain.MineFloorActivity.PumpCue
 import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
 import ru.ruscrafting.farms.paper.mine.MineRuntime
@@ -46,6 +47,7 @@ internal class MineFloorActivities(
         var carrier: UUID? = null,
         var pull: MineFloorActivity.Pull? = null,
         var pump: MineFloorActivity.Pump = MineFloorActivity.Pump(),
+        var lastCue: PumpCue = PumpCue.HOLD,
         var animationAt: Long? = null,
         var visualPull: Float = 0f,
         var visualPress: Float = 0f,
@@ -143,7 +145,9 @@ internal class MineFloorActivities(
                 pipeYaw = carrier?.let { Math.toRadians((at.yaw - it.location.yaw).toDouble()).toFloat() } ?: 0f,
                 returning = if (completed && type == MineIncidentType.FREIGHT_WINCH)
                     (1f - ((completion[key]!! - now) / 2_000f)).coerceIn(0f, 1f) else 0f,
-            ), if (active == null) null else action(type, progress, current))
+            ), if (active == null) null else action(type, progress, current),
+                if (type == MineIncidentType.DRAINAGE_PUMP && current?.operator != null &&
+                    progress in 1..MineFloorActivity.PUMP_STROKES) current.pump.cue(now) else null)
         }
         completion.entries.removeIf { it.value <= now }
     }
@@ -165,8 +169,7 @@ internal class MineFloorActivities(
                 "hook" -> advance(runtime, event.player, now, Sound.BLOCK_CHAIN_PLACE)
                 "rope" -> {
                     val local = MineFloorActivityScene.local(scene.anchor, event.player.location)
-                    if (abs(local.x - MineFloorActivity.PULL_X) <= .7 &&
-                        abs(local.z - MineFloorActivity.PULL_START_Z) <= .5 && event.player.isOnGround) {
+                    if (atRope(local) && event.player.isOnGround) {
                         session.operator = event.player.uniqueId
                         session.pull = MineFloorActivity.Pull(local.x.toDouble(), local.z.toDouble())
                     }
@@ -180,7 +183,8 @@ internal class MineFloorActivities(
                 session.carrier = null
                 advance(runtime, event.player, now, Sound.BLOCK_COPPER_PLACE)
             }
-            "handle" -> if (!event.player.isSneaking && event.player.isOnGround) {
+            "handle" -> if (!event.player.isSneaking && event.player.isOnGround &&
+                atPump(MineFloorActivityScene.local(scene.anchor, event.player.location))) {
                 session.operator = event.player.uniqueId
                 session.pump = MineFloorActivity.Pump()
             }
@@ -197,8 +201,10 @@ internal class MineFloorActivities(
                 val local = MineFloorActivityScene.local(anchor, player.location)
                 session.pull = if (player.isOnGround && abs(local.y) <= .5f)
                     MineFloorActivity.pull(previous, local.x.toDouble(), local.z.toDouble()) else null
-                if (session.pull == null) session.operator = null
-                else if (session.pull!!.distance >= MineFloorActivity.PULL_DISTANCE - .02) {
+                if (session.pull == null) {
+                    session.operator = null
+                    guidanceHint(runtime, player)?.let(player::sendActionBar)
+                } else if (session.pull!!.distance >= MineFloorActivity.PULL_DISTANCE - .02) {
                     session.operator = null
                     advance(runtime, player, now, Sound.BLOCK_CHAIN_BREAK)
                 }
@@ -214,14 +220,25 @@ internal class MineFloorActivities(
         val progress = runtime.state.incident?.progress ?: return
         if (progress in 1..MineFloorActivity.PUMP_STROKES) {
             val local = MineFloorActivityScene.local(anchor, player.location)
-            if (!player.isOnGround || abs(local.y) > .5f || abs(local.x - MineFloorActivityGeometry.PUMP_OPERATOR_X) > .85 || local.z !in 1.3f..2.65f) {
-                session.operator = null; session.pump = MineFloorActivity.Pump(); return
+            if (!player.isOnGround || !atPump(local)) {
+                session.operator = null
+                session.pump = MineFloorActivity.Pump()
+                guidanceHint(runtime, player)?.let(player::sendActionBar)
+                return
             }
-            val stroke = MineFloorActivity.pump(session.pump, player.isSneaking, now)
-            if (session.pump.downAt == null && stroke.state.downAt != null) sound(anchor, Sound.BLOCK_PISTON_EXTEND)
+            val previous = session.pump
+            val stroke = MineFloorActivity.pump(previous, player.isSneaking, now)
+            if (previous.downAt == null && stroke.state.downAt != null) sound(anchor, Sound.BLOCK_PISTON_EXTEND)
             session.pump = stroke.state
             if (stroke.accepted) advance(runtime, player, now, Sound.BLOCK_PISTON_CONTRACT)
             if (runtime.state.incident?.progress == 5) session.operator = null
+            val cue = stroke.state.cue(now)
+            if (!stroke.accepted && previous.downAt != null && stroke.state.downAt == null && previous.cue(now) == PumpCue.HOLD) {
+                locale?.renderPath("mine.floorwork.pump.too-fast", player)?.let(player::sendActionBar)
+            } else if (stroke.accepted || cue != session.lastCue) {
+                guidanceHint(runtime, player)?.let(player::sendActionBar)
+            }
+            session.lastCue = cue
         } else if (progress == 5 && session.animationAt != null) {
             if (now - session.lastParticle >= 250L && plugin.config.getBoolean("ui.particles", true)) {
                 session.lastParticle = now
@@ -255,7 +272,11 @@ internal class MineFloorActivities(
             session?.operator != null && session.operator != player.uniqueId -> "busy"
             session?.carrier != null && session.carrier != player.uniqueId -> "busy"
             session?.animationAt != null -> if (id == "winch") "swinging" else "draining"
-            session?.operator == player.uniqueId -> if (id == "winch") "pull" else "stroke"
+            session?.operator == player.uniqueId -> if (id == "winch") "pull" else when (session.pump.cue(session.lastUpdate)) {
+                PumpCue.HOLD -> "stroke"
+                PumpCue.RELEASE -> "release"
+                PumpCue.RETRY -> "retry"
+            }
             else -> action(incident.type, incident.progress, session) ?: "busy"
         }
         return locale?.renderPath("mine.floorwork.$id.$action", player, mapOf(
@@ -270,9 +291,16 @@ internal class MineFloorActivities(
         val session = session(runtime)
         if (session?.operator != null && session.operator != player.uniqueId) return emptyList()
         if (session?.carrier != null && session.carrier != player.uniqueId) return emptyList()
-        val local = if (incident.type == MineIncidentType.FREIGHT_WINCH && session?.operator == player.uniqueId && incident.progress == 1)
-            Vector3f(MineFloorActivity.PULL_X.toFloat(), .15f, (MineFloorActivity.PULL_START_Z + MineFloorActivity.PULL_DISTANCE).toFloat())
-        else MineFloorActivityGeometry.controls(incident.type)[action(incident.type, incident.progress, session)] ?: return emptyList()
+        val role = action(incident.type, incident.progress, session)
+        val local = when {
+            incident.type == MineIncidentType.FREIGHT_WINCH && session?.operator == player.uniqueId && incident.progress == 1 ->
+                Vector3f(MineFloorActivity.PULL_X.toFloat(), .15f, (MineFloorActivity.PULL_START_Z + MineFloorActivity.PULL_DISTANCE).toFloat())
+            role == "rope" && !atRope(MineFloorActivityScene.local(at, player.location)) ->
+                Vector3f(MineFloorActivity.PULL_X.toFloat(), .1f, MineFloorActivity.PULL_START_Z.toFloat())
+            role == "handle" && !atPump(MineFloorActivityScene.local(at, player.location)) ->
+                Vector3f(MineFloorActivityGeometry.PUMP_OPERATOR_X, .1f, 2f)
+            else -> MineFloorActivityGeometry.controls(incident.type)[role] ?: return emptyList()
+        }
         return listOf(WorksiteGuidanceTarget("floor_${incident.type.name.lowercase()}", ObjectiveTargetRole("mine_floor_activity"),
             MineFloorActivityScene.at(at, local), org.bukkit.Color.fromRGB(255, 191, 78)))
     }
@@ -378,6 +406,12 @@ internal class MineFloorActivities(
             null
         }
     }
+
+    private fun atRope(local: Vector3f) = abs(local.y) <= .5f && abs(local.x - MineFloorActivity.PULL_X) <= .7 &&
+        local.z - MineFloorActivity.PULL_START_Z in -0.4..0.5
+
+    private fun atPump(local: Vector3f) = abs(local.y) <= .5f &&
+        abs(local.x - MineFloorActivityGeometry.PUMP_OPERATOR_X) <= .85 && local.z in 1.3f..2.65f
 
     private fun sound(at: Location, sound: Sound) {
         if (plugin.config.getBoolean("ui.sounds", true)) at.world.playSound(at, sound, .7f, .95f)

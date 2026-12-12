@@ -64,8 +64,7 @@ internal class WorksiteGuidancePresenter(
     fun emitParticles() {
         source.participants().distinctBy(Player::getUniqueId).forEach { player ->
             if (!player.isOnline || access.isAdminEditing(player)) return@forEach
-            val view = source.view(player.uniqueId) ?: return@forEach
-            nearestLoadedTargets(player, view.targets).forEach { target ->
+            nearestLoadedTargets(player, source.particleTargets(player)).forEach { target ->
                 repeat(target.columnParticles) { index ->
                     val point = target.position.clone().add(0.0, index * target.columnStep, 0.0)
                     if (target.bright) audience.spawnGuidanceSpark(player, point)

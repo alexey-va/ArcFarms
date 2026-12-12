@@ -54,7 +54,13 @@ internal class MineFactoryCraneControls(
         var driveX: Double = 0.0,
         var driveZ: Double = 0.0,
         var velocity: Vector = Vector(),
-    )
+        var brakeSignal: String? = null,
+    ) {
+        val cos = kotlin.math.cos(Math.toRadians(consoleYaw.toDouble()))
+        val sin = kotlin.math.sin(Math.toRadians(consoleYaw.toDouble()))
+    }
+
+    private data class Cue(val key: String, val button: String? = null)
 
     private val sessions = linkedMapOf<String, Session>()
 
@@ -65,7 +71,7 @@ internal class MineFactoryCraneControls(
             return emptyList()
         }
         val scope = scope(scene)
-        session(scope, scene, now)
+        val buttonToLight = cue(session(scope, scene, now)).button
         val body = targets.target(
             scene,
             MineFactoryCraneLayout.console,
@@ -91,7 +97,7 @@ internal class MineFactoryCraneControls(
                 button.material,
                 button.key,
                 interactive = true,
-                glowing = false,
+                glowing = button.id == buttonToLight,
                 model = button.model,
             )?.let { if (button.id in setOf("crane_lift", "crane_lower")) it else it.copy(label = Component.empty()) }
         }
@@ -152,9 +158,18 @@ internal class MineFactoryCraneControls(
         val delta = (now - session.lastTick).coerceIn(0L, MAX_TICK_MILLIS)
         session.lastTick = now
         if (session.owner == null || delta <= 0L) return
-        if (session.phase == Phase.RAISED || session.phase == Phase.MOVING) {
+        if (session.phase == Phase.RAISED) return
+        if (session.phase == Phase.MOVING) {
             travel(session, delta / 1_000.0)
-            boundedSound(session, now, owner)
+            val signal = if (session.phase == Phase.MOVING) cue(session).button else null
+            if (signal != null && signal != session.brakeSignal && owner != null) {
+                // A short braking window can fall between ordinary HUD refreshes.
+                owner.sendActionBar(targets.text("crane-stop", owner))
+                if (plugin.config.getBoolean("ui.sounds", true)) {
+                    owner.playSound(owner.location, Sound.BLOCK_NOTE_BLOCK_BELL, .65f, 1.35f)
+                }
+            } else if (session.phase == Phase.MOVING) boundedSound(session, now, owner)
+            session.brakeSignal = signal
             return
         }
         val distance = when (session.phase) {
@@ -188,23 +203,49 @@ internal class MineFactoryCraneControls(
                 }
             }
         }
-        if (session.phase == Phase.RAISED || session.phase == Phase.MOVING) {
-            boundedSound(session, now, owner)
-        }
+        if (session.phase == Phase.RAISING || session.phase == Phase.LOWERING) boundedSound(session, now, owner)
     }
 
     fun position(scope: String): Location? = sessions[scope]?.current?.clone()
 
     fun hint(scope: String, player: Player): Component? {
         val session = sessions[scope] ?: return targets.text("crane-grab", player)
-        return when {
-            session.missedLanding -> targets.text("crane-miss", player)
-            session.phase == Phase.LOWERING -> targets.text("crane-lower", player)
-            session.phase == Phase.SOURCE || session.phase == Phase.LANDED -> targets.text("crane-lift", player)
-            session.phase == Phase.RAISED || session.phase == Phase.MOVING -> targets.text("crane-move", player)
-            else -> targets.text("crane-grab", player)
-        }
+        return targets.text(cue(session).key, player)
     }
+
+    /** The HUD and the physical button use the same pose and landing tolerance as the crane. */
+    private fun cue(session: Session): Cue {
+        when (session.phase) {
+            Phase.SOURCE, Phase.LANDED -> return Cue(if (session.missedLanding) "crane-miss" else "crane-lift", "crane_lift")
+            Phase.RAISING -> return Cue("crane-lift")
+            Phase.LOWERING -> return Cue("crane-lower")
+            Phase.RAISED -> if (horizontalDistanceSquared(session.current, session.destination) <= LANDING_RADIUS * LANDING_RADIUS)
+                return Cue("crane-aligned", "crane_lower")
+            Phase.MOVING -> if (session.driveX == 0.0 && session.driveZ == 0.0) return Cue("crane-coast")
+        }
+
+        // At full speed the load coasts a whole block. Project v²/(2a) along
+        // travel, then undo the same console rotation used by the drive below.
+        val coast = session.velocity.length() / (2 * ACCELERATION)
+        val dx = session.destination.x - session.current.x - session.velocity.x * coast
+        val dz = session.destination.z - session.current.z - session.velocity.z * coast
+        val x = dx * session.cos - dz * session.sin
+        val z = dx * session.sin + dz * session.cos
+        if (session.phase == Phase.RAISED) {
+            val button = if (abs(x) > abs(z)) xButton(x) else zButton(z)
+            return Cue("crane-steer", button)
+        }
+
+        // Releasing an axis means pressing its running motor again, including
+        // when it is moving away from the pad. Never suggest the opposite motor.
+        val alongX = if (session.driveX == 0.0) Double.POSITIVE_INFINITY else x * session.driveX
+        val alongZ = if (session.driveZ == 0.0) Double.POSITIVE_INFINITY else z * session.driveZ
+        if (minOf(alongX, alongZ) > LANDING_RADIUS) return Cue("crane-move")
+        return Cue("crane-stop", if (alongX < alongZ) xButton(session.driveX) else zButton(session.driveZ))
+    }
+
+    private fun xButton(direction: Double) = if (direction > 0) "crane_right" else "crane_left"
+    private fun zButton(direction: Double) = if (direction > 0) "crane_back" else "crane_forward"
 
     fun release(player: Player) {
         sessions.values.filter { it.owner == player.uniqueId }.forEach(::resetSafe)
@@ -294,11 +335,10 @@ internal class MineFactoryCraneControls(
     }
 
     private fun travel(session: Session, seconds: Double) {
-        val radians = Math.toRadians(session.consoleYaw.toDouble())
         val desired = Vector(
-            session.driveX * kotlin.math.cos(radians) + session.driveZ * kotlin.math.sin(radians),
+            session.driveX * session.cos + session.driveZ * session.sin,
             0.0,
-            -session.driveX * kotlin.math.sin(radians) + session.driveZ * kotlin.math.cos(radians),
+            -session.driveX * session.sin + session.driveZ * session.cos,
         )
         if (desired.lengthSquared() > 1.0) desired.normalize()
         desired.multiply(HORIZONTAL_SPEED)
@@ -327,6 +367,7 @@ internal class MineFactoryCraneControls(
 
     private fun resetSafe(session: Session) {
         session.owner = null
+        session.brakeSignal = null
         session.driveX = 0.0
         session.driveZ = 0.0
         session.velocity.zero()

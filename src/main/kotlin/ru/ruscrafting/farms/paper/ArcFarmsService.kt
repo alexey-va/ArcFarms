@@ -62,6 +62,8 @@ import ru.ruscrafting.farms.network.WorkdayState
 import ru.ruscrafting.farms.paper.farm.FarmComponentGraph
 import ru.ruscrafting.farms.paper.enterprise.WorksiteEnterpriseService
 import ru.ruscrafting.farms.paper.enterprise.SupervisedEnterpriseMoneyTasks
+import ru.ruscrafting.farms.paper.navigation.MineExpeditionNavigation
+import ru.ruscrafting.farms.paper.navigation.MineExpeditionRoute
 import ru.ruscrafting.farms.paper.navigation.ActivityTravelService
 import ru.ruscrafting.farms.paper.lumber.LumbermillVersionedModule
 import ru.ruscrafting.farms.paper.mine.MineVersionedModule
@@ -213,6 +215,9 @@ class ArcFarmsService(
         points = farm.pointService,
         farms = farm.runtimes,
         auxiliary = worksites,
+    )
+    private val expeditionNavigation = MineExpeditionNavigation(
+        mineModule.expeditionGates, travelService, worksitePorts.access, worksitePorts.tasks, locale,
     )
     @Volatile private var started = false
     @Volatile private var closed = false
@@ -570,6 +575,8 @@ class ArcFarmsService(
     fun onChunkLoad(chunk: org.bukkit.Chunk) = worksites.reconcileChunk(chunk)
     fun onEntitiesLoad(chunk: org.bukkit.Chunk, entities: List<org.bukkit.entity.Entity>) = mineModule.onEntitiesLoad(chunk, entities)
     fun onChunkUnload(chunk: org.bukkit.Chunk) = worksites.beforeChunkUnload(chunk)
+    internal fun mineExpedition(player: Player) = expeditionNavigation.route(player)
+    internal fun travelToExpedition(player: Player, route: MineExpeditionRoute? = null) = expeditionNavigation.go(player, route)
     fun canNavigate(kind: ActivityKind): Boolean = travelService.canNavigate(kind)
     fun travel(player: Player, kind: ActivityKind) = travelService.travel(player, kind)
 

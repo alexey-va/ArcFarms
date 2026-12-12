@@ -122,12 +122,15 @@ class WorksiteExpeditionTravelTest : FunSpec({
 
                 travel.recover(player)
                 travel.recover(player)
+                travel.busy(player) shouldBe true
+                travel.retains(player) shouldBe false
                 asyncTasks.size shouldBe 1
                 travel.enter(request(player, surface, scenario.world.spawnLocation)) { true }
                 asyncTasks.first()()
 
                 travel.record(player) shouldBe null
                 travel.retains(player) shouldBe false
+                travel.busy(player) shouldBe false
                 repository.load(player.uniqueId) shouldBe old
             }
         }

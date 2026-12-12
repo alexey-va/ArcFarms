@@ -109,6 +109,11 @@ class MineExpeditionActionsMockBukkitTest : FunSpec({
         player.teleport(scene.at(pickup.position))
         actions.interact(scope, scene, state, player, pickup, 1_000, { error("pickup completion") }) {}
         actions.claimed(scope, state.stage, 0) shouldBe true
+        val other = paper.server.addPlayer()
+        actions.guides(scope, state, player, pickup) shouldBe false
+        actions.guides(scope, state, player, press) shouldBe true
+        actions.guides(scope, state, other, pickup) shouldBe false
+        actions.guides(scope, state, other, press) shouldBe false
         player.teleport(scene.at(press.position))
         actions.interact(scope, scene, state, player, press, 2_000, { error("early completion") }) {}
         var completed = 0
@@ -255,6 +260,7 @@ class MineExpeditionActionsMockBukkitTest : FunSpec({
             player.teleport(scene.at(pickup.position))
             actions.interact(scope, scene, state, player, pickup, 1_000, { error("pickup cannot complete") }) {}
             actions.carrying(player, scope) shouldBe true
+            (actions.pickupIndex(scope, state, pickup) != null) shouldBe (index < 2)
             player.teleport(scene.at(delivery.position))
             actions.interact(scope, scene, state, player, delivery, 2_000, { false }) {}
             actions.carrying(player, scope) shouldBe true

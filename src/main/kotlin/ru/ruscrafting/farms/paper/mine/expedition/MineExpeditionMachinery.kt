@@ -48,6 +48,7 @@ internal class MineExpeditionMachinery(
         val key: SceneKey,
         val seats: MutableMap<UUID, Interaction> = linkedMapOf(),
         val displays: MutableMap<String, BlockDisplay> = linkedMapOf(),
+        var ark: MineArkPresentation? = null,
         var projectedCenter: ExpeditionPoint? = null,
         var center: ExpeditionPoint? = null,
         var lastParticleAt: Long = 0L,
@@ -70,8 +71,9 @@ internal class MineExpeditionMachinery(
         val runtime = runtime(scene, state, local) ?: return CompletableFuture.completedFuture(false)
         if (runtime.key in pending) return CompletableFuture.completedFuture(false)
         if (runtime.seats.isNotEmpty() && runtime.projectedCenter != local) return rollback(scene, state)
+        if (runtime.projectedCenter == local) return CompletableFuture.completedFuture(true)
         val blueprint = translatedBlueprint(scene, runtime.projectedCenter, local)
-        if (blueprint.isEmpty() || runtime.projectedCenter == local) {
+        if (blueprint.isEmpty()) {
             runtime.center = local
             return CompletableFuture.completedFuture(true)
         }
@@ -143,6 +145,7 @@ internal class MineExpeditionMachinery(
         before: MineExpeditionState,
         after: MineExpeditionState,
         participants: Collection<Player>,
+        driver: Player,
     ): CompletableFuture<Boolean> {
         if (!scene.ready || !isMotion(before, scene) || before.placement != after.placement) return CompletableFuture.completedFuture(false)
         val oldCenter = localCenter(scene, before)
@@ -150,16 +153,16 @@ internal class MineExpeditionMachinery(
         if (target == oldCenter && before.stage == after.stage) return CompletableFuture.completedFuture(false)
         val runtime = runtime(scene, before, oldCenter) ?: return CompletableFuture.completedFuture(false)
         val playerList = participants.filter { player ->
-            player.isOnline && player.world === scene.world &&
-                onDeck(scene, player.location, oldCenter)
+            player.isOnline && onDeck(scene, player.location, oldCenter) &&
+                (player.vehicle == null || player.vehicle === runtime.seats[player.uniqueId])
         }
-        if (playerList.isEmpty()) return CompletableFuture.completedFuture(false)
-        if (playerList.any { it.vehicle != null && it.vehicle !== runtime.seats[it.uniqueId] }) return CompletableFuture.completedFuture(false)
+        if (driver !in playerList) return CompletableFuture.completedFuture(false)
         val boarded = mutableListOf<Player>()
         for (player in playerList) {
             val carrier = runtime.seats.getOrPut(player.uniqueId) { spawnCarrier(scene, player.location) }
             if (player.vehicle == null) {
                 if (!carrier.addPassenger(player)) {
+                    release(player)
                     boarded.forEach(::release)
                     return CompletableFuture.completedFuture(false)
                 }
@@ -177,7 +180,7 @@ internal class MineExpeditionMachinery(
             }
             val previousSeats = runtime.seats.values.associateWith { it.location.clone() }
             val delta = scene.at(target).toVector().subtract(scene.at(oldCenter).toVector())
-            val moved = previousSeats.keys.all { seat ->
+            val moved = riding(scene, driver) && previousSeats.keys.all { seat ->
                 seat.teleport(seat.location.clone().add(delta), TeleportFlag.EntityState.RETAIN_PASSENGERS)
             }
             if (moved) {
@@ -220,10 +223,21 @@ internal class MineExpeditionMachinery(
     }
 
     /** Bounded visual animation; factory effects are sparse particles, not entity spam. */
-    fun animate(scene: MineExpeditionScene, state: MineExpeditionState, now: Long, cargoClaimed: Boolean = false) {
+    fun animate(scene: MineExpeditionScene, state: MineExpeditionState, now: Long, cargoClaimed: Boolean = false,
+        players: Collection<Player> = emptyList()) {
         if (!scene.ready) return
         val local = localCenter(scene, state)
         val runtime = runtime(scene, state, local) ?: return
+        if (scene.kind == MineExpeditionKind.DRILLING_ARK && scene.placement.geometryVersion >= 3) {
+            if (players.isEmpty()) {
+                runtime.ark?.close()
+                runtime.ark = null
+                return
+            }
+            val ark = runtime.ark ?: MineArkPresentation(plugin).also { runtime.ark = it }
+            ark.tick(scene, local, state, now, players)
+            return
+        }
         positionDisplays(scene, runtime, local, state, now, cargoClaimed)
         val phase = (now % ANIMATION_PERIOD).toDouble() / ANIMATION_PERIOD * Math.PI * 2.0
         if (scene.kind == MineExpeditionKind.DEAD_FACTORY && !MineFactoryProgram.usesConnectedCrusherLine(scene.plan) &&
@@ -241,20 +255,26 @@ internal class MineExpeditionMachinery(
 
     /** Explicit departure path for a player who dismounts or leaves the activity. */
     fun release(player: Player) {
-        runtimes.values.forEach { runtime -> runtime.seats.remove(player.uniqueId)?.let { seat ->
-            if (player.vehicle === seat) player.leaveVehicle()
-            seat.remove()
-        } }
+        runtimes.values.forEach { runtime -> runtime.seats.remove(player.uniqueId)?.let(::removeSeat) }
     }
+
+    private fun removeSeat(seat: Interaction) {
+        seat.passengers.toList().forEach { if (it.vehicle === seat) it.leaveVehicle() }
+        seat.remove()
+    }
+
+    fun canBoard(scene: MineExpeditionScene, state: MineExpeditionState, player: Player): Boolean =
+        player.isOnline && player.vehicle == null && onDeck(scene, player.location, localCenter(scene, state))
 
     fun riding(scene: MineExpeditionScene, player: Player): Boolean =
         runtimes[key(scene)]?.seats?.get(player.uniqueId)?.let { player.vehicle === it } == true
 
-    fun park(scene: MineExpeditionScene) {
-        runtimes[key(scene)]?.seats?.let { seats ->
-            seats.values.forEach { it.eject(); it.remove() }
-            seats.clear()
-        }
+    fun park(scene: MineExpeditionScene) { runtimes[key(scene)]?.let(::park) }
+
+    private fun park(runtime: Runtime) {
+        val seats = runtime.seats.values.toList()
+        runtime.seats.clear()
+        seats.forEach(::removeSeat)
     }
 
     fun turns(scene:MineExpeditionScene):Map<String,Double> = runtimes[key(scene)]?.crankAngles.orEmpty()
@@ -476,7 +496,7 @@ internal class MineExpeditionMachinery(
                 put("lift_chain_right", center.offset(3, 2, -2))
             }
         }
-        MineExpeditionKind.DRILLING_ARK -> linkedMapOf(
+        MineExpeditionKind.DRILLING_ARK -> if (scene.placement.geometryVersion >= 3) emptyMap() else linkedMapOf(
             "drive" to center.offset(0, 2, -4),
             "boiler" to center.offset(0, 1, -2),
             "lamp" to center.offset(-3, 2, 0),
@@ -542,9 +562,9 @@ internal class MineExpeditionMachinery(
         entity.persistentDataContainer.get(machineKey, PersistentDataType.INTEGER) == 1
 
     private fun remove(runtime: Runtime) {
-        runtime.seats.values.forEach { it.eject(); it.remove() }
+        runtime.ark?.close()
+        park(runtime)
         runtime.displays.values.forEach(Entity::remove)
-        runtime.seats.clear()
         runtime.displays.clear()
     }
 

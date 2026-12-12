@@ -50,8 +50,10 @@ class ArcFarmsMenu(
     private fun content(player: Player, configuration: PaperMenuConfiguration): FarmMenuContent {
         val stats = service.playerStats(player.uniqueId)
         val workday = service.workday()
+        val mine = activityEntry(player, configuration, MINE, ActivityKind.MINE, MessageKey.MENU_MINE_NAME, MessageKey.MENU_MINE_LORE)
         return FarmMenuContent(
             title = locale.render(MessageKey.MENU_TITLE, player),
+            expedition = if (menus.usesDialogs && mine.enabled && service.isAvailable(ActivityKind.MINE)) expedition(player) else null,
             summary = listOf(
                 locale.renderPath("shop-table.farm-contribution", player) to locale.text(stats.contributions[ActivityKind.FARM] ?: 0),
                 locale.renderPath("shop-table.lumber-contribution", player) to locale.text(stats.contributions[ActivityKind.LUMBER] ?: 0),
@@ -74,7 +76,7 @@ class ArcFarmsMenu(
                     MessageKey.MENU_LUMBER_NAME,
                     MessageKey.MENU_LUMBER_LORE,
                 ),
-                MINE to activityEntry(player, configuration, MINE, ActivityKind.MINE, MessageKey.MENU_MINE_NAME, MessageKey.MENU_MINE_LORE),
+                MINE to mine,
                 WORKDAY to entry(
                     configuration,
                     WORKDAY,
@@ -117,6 +119,25 @@ class ArcFarmsMenu(
                 ),
             ),
         )
+    }
+
+    private fun expedition(player: Player): FarmExpeditionNotice {
+        val route = service.mineExpedition(player)
+            ?: return FarmExpeditionNotice(locale.renderPath("dialog.expedition.idle", player))
+        val name = locale.renderPath("mine.incident-name.${route.kind.name.lowercase()}", player)
+        val values = mapOf("name" to name)
+        if (!route.ready) return FarmExpeditionNotice(locale.renderPath("dialog.expedition.preparing", player, values))
+        return FarmExpeditionNotice(
+            status = locale.renderPath("dialog.expedition.ready", player, values),
+            tooltip = locale.renderPath("dialog.expedition.tooltip", player, values),
+        ) {
+            // A shift can end or rotate while the dialog is open. A stale click refreshes the same screen.
+            if (service.canNavigate(ActivityKind.MINE) && service.canAccess(player, ActivityKind.MINE) &&
+                service.mineExpedition(player) == route) {
+                menus.close(player)
+                service.travelToExpedition(player, route)
+            }
+        }
     }
 
     private fun activityEntry(

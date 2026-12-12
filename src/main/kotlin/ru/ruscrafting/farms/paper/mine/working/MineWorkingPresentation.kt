@@ -121,11 +121,11 @@ internal class MineWorkingPresentation(
         }
     }
 
-    fun text(path: String, player: Player? = null): Component =
-        locale?.renderPath("mine.working.$path", player) ?: Component.empty()
+    fun text(path: String, player: Player? = null, values: Map<String, Component> = emptyMap()): Component =
+        locale?.renderPath("mine.working.$path", player, values) ?: Component.empty()
 
     fun feedback(player: Player, path: String, values: Map<String, Component> = emptyMap()) {
-        player.sendActionBar(locale?.renderPath("mine.working.$path", player, values) ?: Component.empty())
+        player.sendActionBar(text(path, player, values))
     }
 
     fun stageHint(runtime: MineRuntime, player: Player, now: Long): Component? {

@@ -41,7 +41,7 @@ class ArcFarmsCommandAdminCoverageTest : FunSpec({
         verify(exactly = 1) { service.toggleAdminEdit(player) }
         verify(exactly = 1) { locale.render(MessageKey.ADMIN_HELP_EDIT, player, any()) }
         handler.onTabComplete(player, command, "arcfarms", arrayOf("")) shouldBe
-            listOf("status", "top", "travel", "admin")
+            listOf("status", "top", "travel", "expedition", "admin")
         handler.onTabComplete(player, command, "arcfarms", arrayOf("admin", "")) shouldBe listOf("edit")
         handler.onTabComplete(player, command, "arcfarms", arrayOf("admin", "edit", "")) shouldBe listOf("help")
         handler.onTabComplete(player, command, "arcfarms", arrayOf("admin", "point", "")) shouldBe emptyList()

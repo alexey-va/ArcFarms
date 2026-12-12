@@ -49,6 +49,46 @@ class MineFloorActivitiesMockBukkitTest : FunSpec({
         scene.start()
     }
 
+    test("a winch slip sends the player back to the start pad, then to the grip and down the lane") {
+        val scene = FloorFixture(paper, MineIncidentType.FREIGHT_WINCH)
+        scene.start()
+        scene.click("hook", 3.0, .5)
+        val start = scene.target()
+        start.x shouldBe MineFloorActivity.PULL_X.toFloat()
+        start.z shouldBe MineFloorActivity.PULL_START_Z.toFloat()
+        scene.move(MineFloorActivity.PULL_X, MineFloorActivity.PULL_START_Z)
+        scene.target().z shouldBe MineFloorActivityGeometry.WINCH_CONTROLS.getValue("rope").z
+        scene.click("rope", MineFloorActivity.PULL_X, MineFloorActivity.PULL_START_Z)
+        scene.target().z shouldBe (MineFloorActivity.PULL_START_Z + MineFloorActivity.PULL_DISTANCE).toFloat()
+        scene.move(MineFloorActivity.PULL_X + 1.0, MineFloorActivity.PULL_START_Z)
+        scene.update(100L)
+        scene.progress() shouldBe 1
+        scene.target() shouldBe start
+        scene.control("rope").interactionWidth shouldBe 1.15f
+    }
+
+    test("a pump grab outside the stance leaves the handle free and the held signal never enables its hitbox") {
+        val scene = FloorFixture(paper, MineIncidentType.DRAINAGE_PUMP)
+        scene.start()
+        scene.click("pipe", -6.25, 3.3)
+        scene.click("socket", .3, 1.4)
+        scene.click("handle", -2.2, 2.0)
+        scene.update(100L)
+        scene.target().z shouldBe 2f
+        scene.control("handle").interactionWidth shouldBe 1.15f
+        scene.click("handle", -3.5, 2.0)
+        scene.player.isSneaking = true
+        scene.update(100L)
+        scene.update(400L)
+        scene.control("handle").interactionWidth shouldBe 0f
+        scene.update(1_500L)
+        scene.player.isSneaking = false
+        scene.update(100L)
+        scene.progress() shouldBe 1
+        scene.stroke()
+        scene.progress() shouldBe 2
+    }
+
     test("winch route resumes its raised cargo after cleanup and commits unloading exactly once") {
         val scene = FloorFixture(paper, MineIncidentType.FREIGHT_WINCH)
         scene.start()
@@ -146,6 +186,7 @@ private class FloorFixture(paper: MockBukkitTestRuntime, val type: MineIncidentT
     }
 
     fun progress() = runtime.state.incident?.progress
+    fun target() = MineFloorActivityScene.local(anchor, controller.guidanceTargets(runtime, player).single().position)
     fun move(x: Double, z: Double) { player.teleport(anchor.clone().add(x, 0.0, z)) }
     fun update(elapsed: Long) {
         now += elapsed

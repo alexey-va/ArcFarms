@@ -33,6 +33,7 @@ import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
+import ru.ruscrafting.farms.paper.mine.workshop.MineWorkshopMachines.Animation
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteCarryable
 import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceTarget
@@ -150,7 +151,11 @@ internal class MineOreWorkshopController(
                     process.heat = process.heat.tick(elapsed)
                     if (process.heat.ready && !process.heatSignal) {
                         process.heatSignal = true
-                        pulse(runtime, TAP, now, Sound.BLOCK_NOTE_BLOCK_PLING)
+                        // Readiness lights the outlet. Only a successful player click moves its lever.
+                        interactionPoint(runtime, TAP)?.let { at ->
+                            if (soundsEnabled()) at.world?.playSound(at, Sound.BLOCK_NOTE_BLOCK_PLING, .65f, 1.25f)
+                            if (particlesEnabled()) at.world?.spawnParticle(Particle.ELECTRIC_SPARK, at, 5, .12, .12, .08, .01)
+                        }
                     }
                 }
                 else -> Unit
@@ -160,9 +165,9 @@ internal class MineOreWorkshopController(
         val live = current?.let { process(runtime, it, now) }
         scenes[runtime.settings.id]?.let { scene ->
             updateStationState(runtime, scene, current)
-            render(runtime, scene, current, live, now)
+            val visual = render(runtime, scene, current, live, now)
+            if (live != null) effects(scene, visual, live, now)
         }
-        effects(runtime, current, live, now)
     }
 
     fun owns(entity: Entity): Boolean = entity.persistentDataContainer.has(zoneKey, PersistentDataType.STRING) ||
@@ -407,7 +412,9 @@ internal class MineOreWorkshopController(
         else -> null
     }
 
-    private fun render(runtime: MineRuntime, scene: Map<String, StationEntities>, working: MineWorkingState?, process: Process?, now: Long) {
+    private fun render(
+        runtime: MineRuntime, scene: Map<String, StationEntities>, working: MineWorkingState?, process: Process?, now: Long,
+    ): MineWorkshopVisualState {
         val stage = working?.stage
         val crushing = stage == MineWorkingStage.CRUSH && 0 in working.completed
         val elapsed = process?.let { (now - it.started).coerceAtLeast(0L) } ?: 0L
@@ -433,28 +440,33 @@ internal class MineOreWorkshopController(
             entities.machine.caption(caption, working?.let { actionRole(it, process!!, now) }
                 ?.takeIf { it in entities.controls })
         }
+        return visual
     }
 
-    private fun effects(runtime: MineRuntime, working: MineWorkingState?, process: Process?, now: Long) {
-        if (working == null || process == null || now - process.lastSound < 700L) return
-        process.lastSound = now
-        val role = when (working.stage) {
-            MineWorkingStage.CRUSH -> if (working.completed.isEmpty()) return else CRUSHER
-            MineWorkingStage.HEAT -> FURNACE
-            MineWorkingStage.SHIP -> if (now - process.started >= POUR_MILLIS) return else OUTPUT
+    private fun effects(scene: Map<String, StationEntities>, visual: MineWorkshopVisualState, process: Process, now: Long) {
+        val emitter = visual.emitter ?: return
+        if (now - process.lastSound < 700L) return
+        val role = when (emitter) {
+            Animation.FEED, Animation.CARGO -> CRUSHER
+            Animation.HEAT_CORE -> FURNACE
+            Animation.MOLTEN, Animation.COOLING -> OUTPUT
             else -> return
         }
-        val at = points(runtime)?.get(role)?.clone()?.add(0.0, 1.0, 0.0) ?: return
-        if (soundsEnabled()) at.world?.playSound(at, when (role) {
-            CRUSHER -> Sound.BLOCK_GRINDSTONE_USE
-            FURNACE -> Sound.BLOCK_FURNACE_FIRE_CRACKLE
+        val at = scene[role]?.machine?.effectPoint() ?: return
+        process.lastSound = now
+        if (soundsEnabled()) at.world?.playSound(at, when (emitter) {
+            Animation.FEED -> Sound.BLOCK_GRINDSTONE_USE
+            Animation.CARGO -> Sound.BLOCK_CHAIN_STEP
+            Animation.HEAT_CORE -> Sound.BLOCK_FURNACE_FIRE_CRACKLE
+            Animation.MOLTEN -> Sound.BLOCK_LAVA_POP
             else -> Sound.BLOCK_FIRE_EXTINGUISH
-        }, .35f, if (role == FURNACE) (.65 + process.heat.progress * .35).toFloat() else .75f)
-        if (particlesEnabled()) at.world?.spawnParticle(when (role) {
-            CRUSHER -> Particle.CRIT
-            FURNACE -> if (process.heat.ready) Particle.HAPPY_VILLAGER else Particle.FLAME
+        }, .35f, if (role == FURNACE) .65f + visual.temperature * .35f else .75f)
+        if (particlesEnabled()) at.world?.spawnParticle(when (emitter) {
+            Animation.FEED -> Particle.CRIT
+            Animation.CARGO -> Particle.ELECTRIC_SPARK
+            Animation.HEAT_CORE, Animation.MOLTEN -> Particle.SMALL_FLAME
             else -> Particle.CLOUD
-        }, at, 4, .25, .2, .25, .01)
+        }, at, 3, .11, .04, .11, .01)
     }
 
     private fun advance(runtime: MineRuntime, player: Player, target: Int, total: Int, now: Long, heat: MineWorkshopHeat? = null): Boolean {

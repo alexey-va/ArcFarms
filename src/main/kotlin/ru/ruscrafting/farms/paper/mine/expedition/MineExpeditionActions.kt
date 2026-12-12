@@ -543,11 +543,27 @@ internal class MineExpeditionActions(private val plugin: Plugin, private val loc
         carts.close()
     }
 
+    /** Pickups, their markers and the HUD share one lease check, including shared supply bins. */
+    fun pickupIndex(scope: String, state: MineExpeditionState, target: MineExpeditionObjective): Int? {
+        fun available(index: Int) = index !in state.completed && !claimed(scope, state.stage, index)
+        return if (target.target >= 0) target.target.takeIf(::available)
+        else (0 until MineExpeditionEngine.targetCount(state)).firstOrNull(::available)
+    }
+
+    fun guides(scope: String, state: MineExpeditionState, player: Player, target: MineExpeditionObjective): Boolean {
+        val held = cargo[player.uniqueId]?.takeIf { it.scope == scope && it.stage == state.stage }
+        if (held != null) return target.interaction == MineExpeditionInteraction.DELIVER &&
+            (target.target < 0 || target.target == held.target)
+        return when (target.interaction) {
+            MineExpeditionInteraction.PICKUP -> pickupIndex(scope, state, target) != null
+            MineExpeditionInteraction.DELIVER -> false
+            else -> true
+        }
+    }
+
     private fun pickup(scope: String, state: MineExpeditionState, player: Player, target: MineExpeditionObjective) {
         if (cargo.containsKey(player.uniqueId)) return
-        val index = if (target.target >= 0) target.target else (0 until MineExpeditionEngine.targetCount(state))
-            .firstOrNull { it !in state.completed && !claimed(scope, state.stage, it) } ?: return
-        if (index in state.completed || claimed(scope, state.stage, index)) return
+        val index = pickupIndex(scope, state, target) ?: return
         val repairGear = state.stage == MineExpeditionStage.FACTORY_WATER && target.id.startsWith("repair_supply_")
         val held = if (repairGear || state.stage in setOf(MineExpeditionStage.FACTORY_COAL,MineExpeditionStage.FACTORY_INSTALL)) {
             val cart=runCatching {

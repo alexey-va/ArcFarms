@@ -7,6 +7,40 @@ preserves administrator block edits across restarts. Explicit `rebuild` retires
 unused sites through their original-block journals and prepares replacements.
 Legacy geometry versions remain readable for recovery.
 
+## Player route and event cues — 0.47.17
+
+On Spawn, open `/menu` → «Особенности сервера» → «Рабочие смены» or use
+`/arcfarms`. The native activity picker names the current expedition. The
+«К порталу» action appears only when the site is ready. The ordinary mine
+button remains available. The equivalent command is `/arcfarms expedition`.
+A miner in the zone also receives one clickable invitation when the portal opens.
+
+The shortcut lands on a checked walkway facing the frame. It grants no
+participation or reward. A changed shift invalidates the menu action, and a
+delayed arrival checks player access, movement and the landing again. Right-click
+the turquoise entrance to enter through the existing durable return protocol.
+Amber arrows mark exits. The frame uses viewer displays and one interaction
+target. No site rebuild, world paste or geometry migration is required.
+
+- Last Descent offers a way back from each landing. Rejoining a stopped lift
+  uses its current position. Losing the driver parks the group.
+- Drilling Ark shows the moving cutter, jam lights and stowed cores. Reverse
+  travel reverses the cutter. Claimed cargo no longer directs a teammate to an
+  empty pickup.
+- Dead Factory highlights the next crane input and signals when to brake.
+  A missed stop can be corrected without restarting the task.
+- Tunnel driving and rail extension distinguish boarding, an occupied vehicle,
+  repair and delivery. The workshop marks both batches, belt transfer and
+  casting. The freight winch and drainage pump give timing and release cues.
+- Cave-ins, track repairs, flooding, gas, crystals and nests share directional
+  guidance. Water and creatures use live targets. Nest offspring have a
+  separate name. These events keep their existing objectives.
+
+The four `old_shafts` orders select from fourteen active events. A repeatedly
+failed expedition reserve can fall back to another allowed event after extraction.
+Ordinary preparation waits for the selected site.
+[Reward assessment](mine-expedition-access-balance.md).
+
 ## Last Descent — 0.45.0
 
 Last Descent alone uses geometry version 4: a 67 × 69 × 62 rock volume around

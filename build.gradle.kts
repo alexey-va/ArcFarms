@@ -7,7 +7,7 @@ plugins {
     jacoco
 }
 group = "ru.ruscrafting"
-version = "0.47.16"
+version = "0.47.17"
 description = "Shared farm, lumbermill, and mine activities for RusCrafting"
 
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
@@ -116,7 +116,8 @@ tasks {
         // An exhausted worker cannot continue reliably; fail instead of hanging
         // until the CI timeout while unrelated tests cascade with OOM errors.
         jvmArgs("-XX:+ExitOnOutOfMemoryError")
-        forkEvery = 64
+        // The mine fixtures alone can exhaust a 1536 MiB worker in a batch of 64 classes.
+        forkEvery = 32
         systemProperty("arcfarms.projectDir", projectDir.absolutePath)
         providers.gradleProperty("ruscraftingOpsRoot")
             .orElse(providers.environmentVariable("RUSCRAFTING_OPS_ROOT"))

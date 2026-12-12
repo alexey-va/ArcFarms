@@ -2,6 +2,7 @@ package ru.ruscrafting.farms.paper.mine.incident.cavein
 
 import org.bukkit.Bukkit
 import org.bukkit.Material
+import org.bukkit.Sound
 import org.bukkit.block.Block
 import org.bukkit.entity.Player
 import org.bukkit.event.block.BlockBreakEvent
@@ -202,7 +203,9 @@ internal class MineCaveInIncident(
             return true
         }
         if (!canMine(event.player, event.block)) return true
+        val scope = incidentKey(runtime)
         journal.restoreNow(position).whenComplete { restored, failure ->
+            if (!active(runtime) || incidentKey(runtime) != scope) return@whenComplete
             if (failure != null || restored != true) {
                 state.log(
                     Level.WARNING,
@@ -212,12 +215,12 @@ internal class MineCaveInIncident(
                 )
                 return@whenComplete
             }
-            val completed = incidents.completeTarget(runtime, target.id, event.player).accepted
-            if (completed && active(runtime)) {
+            if (!incidents.completeTarget(runtime, target.id, event.player).accepted) return@whenComplete
+            // The vanilla break is cancelled. Only confirm a block that actually advanced the cave-in.
+            event.player.playSound(position.location().add(0.0, 0.5, 0.0), Sound.BLOCK_STONE_BREAK, 0.65f, 1.05f)
+            if (active(runtime)) {
                 reconcileMarker(runtime, runtime.state.objective?.targets.orEmpty().map { it.position })
-            }
-            if (completed && !active(runtime)) {
-                journal.restore(runtime, INCIDENT_ID)
+            } else {
                 effects.cleanup(runtime, MineIncidentEntityKind.CAVE_IN_MARKER)
             }
         }

@@ -43,6 +43,7 @@ class MineFactoryExperimentLocaleTest : FunSpec({
             "crane-lift",
             "crane-lower",
             "crane-move",
+            "crane-steer", "crane-stop", "crane-coast", "crane-aligned",
             "crane-left",
             "crane-right",
             "crane-forward",

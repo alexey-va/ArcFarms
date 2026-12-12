@@ -1,5 +1,5 @@
 prefix: '<color:#55d98b>Farm</color> <color:#666666>•</color>'
-help: '<prefix> <gray>/arcfarms — activities; /arcfarms status — state; /arcfarms top \<farm|lumber|mine> — contributions.</gray>'
+help: '<prefix> <gray>/arcfarms — activities</gray><newline>  <gray>/arcfarms status — state</gray><newline>  <gray>/arcfarms top \<farm|lumber|mine> — contributions</gray><newline>  <gray>/arcfarms expedition — to the portal</gray>'
 no-permission: '<prefix> <red>You do not have permission.</red>'
 player-only: '<prefix> <red>Only a player can do that.</red>'
 bad-activity: '<prefix> <red>Activity must be farm, lumber, or mine.</red>'
@@ -1209,6 +1209,7 @@ scoreboard:
     frost: '<color:#b8c8c0>Blue: fires; gold: woodpile</color>'
 mine:
   break-preparing: '<gray>Preparing the ore… Try again.</gray>'
+  flood-scooped: '<color:#86dcf1>Water is receding. Scoop up the rest.</color>'
   flood-bucket: '<aqua>Flood bucket</aqua>'
   rescue-miner-label: '<gold>Lost miner</gold> <yellow>• Right-click to help</yellow>'
   resources:
@@ -1253,14 +1254,15 @@ mine:
   incident:
     last_descent: '<color:#ffc857>Descend into the abyss and start the deep engine</color>'
     drilling_ark: '<color:#ffc857>Drive the drilling ark through the caves and return with cores</color>'
-    dead_factory: '<color:#ffc857>Restore water, cast an engine part and revive the underground factory</color>'
+    dead_factory: '<color:#ffc857>Start the crusher and forge a gear</color>'
     tunnel_drive: '<color:#f2fff7>Drive a real side tunnel from this floor</color>'
     rail_extension: '<color:#f2fff7>Lay tracks to the chamber</color>'
-    ore_workshop: '<color:#f2fff7>Process three ore batches and ship the billets</color>'
+    ore_workshop: '<color:#f2fff7>Process the ore and ship the billets</color>'
     freight_winch: "<color:#f2fff7>Hoist the cargo onto the middle-level roller line</color>"
     drainage_pump: "<color:#f2fff7>Connect the pipework and drain the bottom-level sump</color>"
   creature-nest:
     creature-name: '<color:#ff5f6d>Nest creature</color>'
+    brood-name: '<color:#ffa45e>Nest hatchling</color>'
     nest-name: '<color:#ff7a45>Creature nest</color>'
     destroyed: '<color:#55d98b>Nest destroyed.</color>'
   regenerating: '<gray>This part of the mine is still regenerating.</gray>'
@@ -1284,9 +1286,9 @@ mine:
   ore-crate: '<gold>Ore crate</gold>'
   loading-required: '<yellow>Pick up a highlighted ore crate and carry it to the extraction cart.</yellow>'
   guidance:
-    last_descent: '<color:#ffc857>Descend into the abyss and start the deep engine</color>'
-    drilling_ark: '<color:#ffc857>Drive the drilling ark through the caves and return with cores</color>'
-    dead_factory: '<color:#ffc857>Restore water, cast an engine part and revive the underground factory</color>'
+    last_descent: '<color:#ffc857>Step onto the lift platform</color>'
+    drilling_ark: '<color:#ffc857>Bring coal to the boiler</color>'
+    dead_factory: '<color:#ffc857>Start the crusher</color>'
     resource_order: '<color:#f2fff7>Mine: <resource></color>'
     multi_resource_order: '<color:#f2fff7>Collect resources from every level</color>'
     resource-progress: '<gray><resource>:</gray> <white><done>/<total></white>'
@@ -1294,6 +1296,10 @@ mine:
     idle: '<gray>Preparing the worksite — the order starts automatically</gray>'
     title: '<color:#45c8f5><bold>Mine order</bold></color>'
     bar: '<action> <dark_gray>•</dark_gray> <aqua><done></aqua><gray>/</gray><gold><total></gold>'
+    nearby: '<color:#f2fff7>Target nearby</color>'
+    bearing: '<color:#86dcf1><arrow></color> <color:#f2fff7>Target ·</color> <color:#86dcf1><distance></color> <color:#f2fff7>blocks</color>'
+    above: '<color:#86dcf1><height></color> <color:#f2fff7>up</color>'
+    below: '<color:#86dcf1><height></color> <color:#f2fff7>down</color>'
     prospecting: '<color:#f2fff7>Right-click the highlighted rock faces to inspect them</color>'
     mining: '<color:#f2fff7>Mine the highlighted blocks in the revealed vein</color>'
     loading: '<color:#f2fff7>Carry ore crates to the extraction cart</color>'
@@ -1302,11 +1308,11 @@ mine:
     cooldown: '<color:#b8c8c0>New order in <seconds> sec.</color>'
     hazard: '<color:#f2fff7>Stabilize the unsafe mine face</color>'
     cave_in: '<color:#f2fff7>Clear the glowing rubble in the tunnel with a pickaxe</color>'
-    gas_leak: '<color:#f2fff7>Gas hurts and causes nausea: close the glowing vents and get clear</color>'
-    flooding: '<color:#f2fff7>Use an empty bucket on 20–30 water blocks; the bucket stays empty</color>'
+    gas_leak: '<color:#f2fff7>Close vents and move away</color>'
+    flooding: '<color:#f2fff7>Use an empty bucket on water</color>'
     track_damage: '<color:#f2fff7>Clear the track, replace the damaged rail sections, and escort the test cart</color>'
     crystal_resonance: '<color:#e4bdff>Right-click each of the four crystals</color>'
-    creature_nest: '<color:#f2fff7>Creatures are chewing through rock. Destroy them and their glowing nests</color>'
+    creature_nest: '<color:#f2fff7>Destroy nests and creatures</color>'
     power_failure: '<color:#f2fff7>Legacy power incidents are kept for save compatibility and cannot be started manually</color>'
     lost_miner: '<color:#f2fff7>Enter the cave and find the miner. Right-click him to finish the rescue</color>'
     tunnel_drive: '<color:#f2fff7>Board the drilling rig and bore to the glowing goal, steering around bedrock</color>'
@@ -1326,7 +1332,7 @@ mine:
     pour-retry: '<color:#ff5f6d>Too early. Try again</color>'
     pour-overflow: '<color:#ff5f6d>Too late. Try again</color>'
     pour-busy: '<color:#f2fff7>Another worker is controlling the pour</color>'
-    factory-heat-ready: '<color:#55d98b><progress>%</color>'
+    factory-heat-ready: '<color:#55d98b><progress>% · use the release lever</color>'
     generator-hint: '<color:#f2fff7>Use the diesel control panel to start the engine</color>'
     generator-start: '<color:#f2fff7>Start diesel · left / right click</color>'
     generator-cranking: '<color:#f2fff7>Cranking the flywheel · <count>/<total></color>'
@@ -1403,7 +1409,12 @@ mine:
     operating: '<color:#f2fff7>Machine started</color>'
     preparing: '<color:#f2fff7>Opening the passage…</color>'
     enter: '<color:#f2fff7>Right-click · join the expedition</color>'
-    enter-hint: '<color:#f2fff7>Find the glowing expedition entrance</color>'
+    enter-hint: '<color:#f2fff7>Travel with </color><color:#86dcf1>/arcfarms expedition</color><color:#f2fff7>. Right-click to enter.</color>'
+    route-idle: '<color:#f2fff7>No expeditions are open. Choose the mine in /arcfarms.</color>'
+    route-expired: '<color:#f2fff7>The portal has closed. Open /arcfarms for shifts.</color>'
+    route-arrived: '<color:#f2fff7>Right-click the portal to join the expedition.</color>'
+    route-invite: '<color:#f2fff7>Expedition “<name>” is open.</color>'
+    route-join: '<color:#86dcf1>Go to portal ›</color>'
     exit: '<color:#f2fff7>Right-click · return to the mine</color>'
     carry: '<color:#f2fff7>Carry the load to the glowing receiver and right-click</color>'
     turn: '<color:#f2fff7>Walk around the crank to turn the mechanism</color>'
@@ -1442,8 +1453,12 @@ mine:
       crane-console: '<color:#f2fff7>Crane</color>'
       crane-grab: '<color:#f2fff7>Lift the casting and switch on the required direction</color>'
       crane-lift: '<color:#f2fff7>Lift</color>'
+      crane-steer: '<color:#f2fff7>Press the highlighted arrow</color>'
+      crane-stop: '<color:#ffc857>Press the arrow again to brake</color>'
+      crane-coast: '<color:#f2fff7>Wait for the load to stop</color>'
+      crane-aligned: '<color:#55d98b>Load aligned. Press Lower.</color>'
       crane-lower: '<color:#f2fff7>Lower</color>'
-      crane-move: '<color:#f2fff7>Press the same direction to cut power · allow for braking distance</color>'
+      crane-move: '<color:#f2fff7>Wait for the brake signal</color>'
       crane-left: '<color:#f2fff7>Left</color>'
       crane-right: '<color:#f2fff7>Right</color>'
       crane-forward: '<color:#f2fff7>Forward</color>'
@@ -1531,19 +1546,25 @@ mine:
     inventory-full: '<red>Free an inventory slot: there is no room for the service item.</red>'
     needs-kit: '<yellow>Take the required service item before starting this stage.</yellow>'
     next-section: '<color:#f2fff7>Continue to the next section of the working.</color>'
-    drive-controls: '<color:#f2fff7>Right-click — mount · W/S — drill forward/reverse · A/D — turn · Reach the glowing diamonds · Shift — dismount.</color>'
+    drive-board: '<color:#f2fff7>Right-click the drill rig to take control</color>'
+    rail-board: '<color:#f2fff7>Right-click the track layer to take control</color>'
+    drive-occupied: '<color:#ffc857>Another miner is operating the machine</color>'
+    drive-controls: '<color:#f2fff7>Reach the diamonds · W/S drive · A/D turn · Shift exit</color>'
     drive-blocked: '<color:#ffc857>Unbreakable rock. Reverse and steer around it.</color>'
     drive-boundary: '<color:#ffc857>Edge of the working. Turn or reverse — drilling stops at this boundary.</color>'
     drive-save-failed: '<red>The drill stopped because progress could not be saved. Contact an administrator.</red>'
     drive-complete: '<color:#55d98b>Breakthrough! The tunnel is ready and its lights are installed.</color>'
     rail-controls: '<color:#f2fff7>Lay tracks to the diamonds · W/S — drive · A/D — turn · Shift — dismount</color>'
     rail-complete: '<color:#55d98b>Track complete! The chamber is connected to the mine.</color>'
-    rail-jammed: '<color:#ffc857>A sleeper jammed the feeder. Dismount and free it.</color>'
-    rail-empty: '<color:#ffc857>Out of rails. Insert a spare cassette into the feeder.</color>'
+    rail-pry: '<color:#f2fff7>Right-click the jammed sleeper · <done>/3</color>'
+    rail-take: '<color:#f2fff7>Right-click the rail cassette</color>'
+    rail-wait: '<color:#f2fff7>Another miner is carrying the cassette</color>'
+    rail-jammed: '<color:#ffc857>Sleeper jammed. Shift to exit, then right-click it</color>'
+    rail-empty: '<color:#ffc857>Out of rails. Shift to exit and replace the cassette</color>'
     rail-service-jam-target: '<color:#ffc857>Jammed sleeper</color>'
     rail-service-cassette-target: '<color:#ffc857>Rail cassette</color>'
     rail-service-feeder-target: '<color:#ffc857>Cassette feeder</color>'
-    rail-cassette-carried: '<color:#f2fff7>Insert the cassette into the glowing feeder.</color>'
+    rail-cassette-carried: '<color:#f2fff7>Right-click the highlighted feeder</color>'
     rail-service-done: '<color:#55d98b>Feeder ready. Continue laying tracks.</color>'
     heat-wait: '<color:#ffc857>The billet is heating. Wait <seconds> sec., then right-click the furnace during the cooling window.</color>'
     heat-ready: '<color:#55d98b>The billet is ready. Right-click the furnace within <seconds> sec. to quench it.</color>'
@@ -1571,7 +1592,7 @@ mine:
       excavate: '<color:#d8a56d>Excavate</color>'
       support: '<color:#f2fff7>Right-click the marker: take supports and install the braces</color>'
       clear_track: '<color:#f2fff7>Use the pickaxe to clear the stones from the track</color>'
-      lay_track: '<color:#f2fff7>Right-click the marker: take rail sections and lay them in order</color>'
+      lay_track: '<color:#f2fff7>Right-click the marker for rails, then again to lay them</color>'
       test_track: '<color:#f2fff7>Escort the cart while walking beside it</color>'
       load: '<color:#f2fff7>Pick up the ore and carry it to the crusher • batch <batch>/<batches></color>'
       crush: '<color:#f2fff7>Switch the highlighted levers: feed, drive, release</color>'
@@ -1584,16 +1605,16 @@ mine:
       release: '<color:#f2fff7>Right-click the right lever · send the crushed ore to the furnace</color>'
     workshop:
       load-pickup: '<color:#f2fff7>Pick up ore · <batch>/<batches></color>'
-      load-deliver: '<color:#f2fff7>Right-click the feed</color>'
+      load-deliver: '<color:#f2fff7>Right-click the crusher feed</color>'
       drive: '<color:#f2fff7>Right-click the drive lever</color>'
       crushing: '<color:#f2fff7>Crushing · <progress>%</color>'
       conveying: '<color:#f2fff7>Belt · <progress>%</color>'
       heat-start: '<color:#f2fff7>Right-click · start furnace</color>'
-      heat-progress: '<color:#ffc857><progress>%</color>'
+      heat-progress: '<color:#ffc857>Heating · <progress>%</color>'
       heat-rise: '<color:#ffc857><progress>%</color>'
       heat-fall: '<color:#f2fff7>Right-click · start furnace</color>'
-      heat-ready: '<color:#55d98b><progress>%</color>'
-      pouring: '<color:#ffc857><progress>%</color>'
+      heat-ready: '<color:#55d98b><progress>% · right-click the release lever</color>'
+      pouring: '<color:#ffc857>Casting · <progress>%</color>'
       collect: '<color:#55d98b>Right-click the billet · <batch>/<batches></color>'
     marker:
       entry: '<color:#d8a56d>Side working entrance</color>'
@@ -1604,9 +1625,9 @@ mine:
       shipping: '<color:#55d98b>Shipping point</color>'
   floorwork:
     winch:
-      travel: "<color:#ffc857>Go to the freight gantry on the middle level</color>"
+      travel: '<color:#ffc857>The freight gantry is on the middle level</color>'
       hook: "<color:#ffc857>Right-click the cargo latch to secure the slings</color>"
-      rope: <color:#f2fff7>Stand in front of the drum and right-click its grip</color>
+      rope: '<color:#f2fff7>Stand at the copper path · right-click the grip</color>'
       pull: <color:#ffc857>Walk backwards along the copper lane · tension <percent>%</color>
       swing: "<color:#f2fff7>Right-click the console lever to transfer the cargo</color>"
       swinging: "<color:#ffc857>The trolley is placing the cargo onto the roller line</color>"
@@ -1618,11 +1639,14 @@ mine:
       socket: <color:#f2fff7>Carry the pipe to the gap and right-click</color>
       handle: "<color:#f2fff7>Stand in the lane in front of the pump and right-click its grip</color>"
       stroke: <color:#45c8f5>Hold Shift for half a second, then release · strokes <strokes>/4</color>
+      release: '<color:#45c8f5>Release Shift · strokes <strokes>/4</color>'
+      retry: '<color:#ffc857>Release Shift and retry · strokes <strokes>/4</color>'
+      too-fast: '<color:#ffc857>Too fast. Hold Shift for half a second</color>'
       valve: <color:#55d98b>Pressure ready · right-click the red valve</color>
       draining: "<color:#45c8f5>The pump is draining the sump</color>"
       busy: "<color:#f2fff7>Another miner is working at the drainage station</color>"
   crystal:
-    charging: <color:#e4bdff>Charge all four crystals · <done>/4</color>
+    charging: '<color:#e4bdff>Right-click the crystals · <done>/4</color>'
     charged: <color:#e4bdff>Crystal charged · <done>/4</color>
     converging: <color:#ead2ff>Crystals are focusing one beam</color>
     drilling: <color:#efdfff>The beam is drilling the ore wall</color>
@@ -1811,6 +1835,12 @@ phase:
     cooldown: '<gray>cooldown</gray>'
 
 dialog:
+  expedition:
+    idle: '<color:#e8dfd2>Mine ore for the order. An </color><color:#86dcf1>expedition</color><color:#e8dfd2> may open during the shift.</color>'
+    preparing: '<color:#e8dfd2>Expedition “<name>”</color> <color:#f4d87a>· portal opening</color>'
+    ready: '<color:#e8dfd2>Expedition “<name>”</color> <color:#9bd48d>· portal open</color>'
+    travel: 'Go to portal'
+    tooltip: '<color:#e8dfd2>Travel to the entrance of “<name>”.</color>'
   buy-food: 'Buy food'
   buy-perk: "<color:#92bed8>Buy upgrade"
   close: '<color:#969696>Close'

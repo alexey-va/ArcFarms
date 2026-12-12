@@ -19,6 +19,13 @@ data class FarmMenuContent(
     val elements: Map<MenuElementId, FarmMenuEntry> = emptyMap(),
     val regions: Map<MenuRegionId, List<FarmMenuEntry>> = emptyMap(),
     val summary: List<Pair<Component, Component>> = emptyList(),
+    val expedition: FarmExpeditionNotice? = null,
+)
+
+data class FarmExpeditionNotice(
+    val status: Component,
+    val tooltip: Component = Component.empty(),
+    val travel: (() -> Unit)? = null,
 )
 
 enum class FarmMenuCategory { DEFAULT, PERK, PREMIUM_PERK, FOOD }

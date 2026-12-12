@@ -259,6 +259,10 @@ class MineOreWorkshopControllerMockBukkitTest : FunSpec({
     }
 
     test("furnace air control starts one automatic run, latches ready, and starts the pour") {
+        val created = mutableMapOf<String, MineWorkshopMachines.Machine>()
+        every { anyConstructed<MineWorkshopMachines>().create(any(), any()) } answers {
+            fixtureMachine(firstArg<String>(), secondArg<Location>()).also { created[firstArg<String>()] = it }
+        }
         val world = paper.server.addSimpleWorld("workshop_heat")
         val plugin = paper.createSimplePlugin("MineOreWorkshopHeatTest")
         val runtime = activeRuntime(world, MineWorkingStage.HEAT)
@@ -297,8 +301,11 @@ class MineOreWorkshopControllerMockBukkitTest : FunSpec({
         controller.tick(runtime, listOf(player), now.get())
         runtime.state.incident!!.working!!.stage shouldBe MineWorkingStage.HEAT
         roleEntity(world, "furnace_tap").interactionHeight shouldBe .85f
+        val furnace = created.getValue("furnace")
+        verify(exactly = 0) { furnace.pulse("furnace_tap", any()) }
 
         clickControl("furnace_tap")
+        verify(exactly = 1) { furnace.pulse("furnace_tap", now.get()) }
         runtime.state.incident!!.working!!.stage shouldBe MineWorkingStage.SHIP
         calls shouldHaveSize 1
     }
@@ -536,5 +543,6 @@ private fun fixtureMachine(role: String, at: Location): MineWorkshopMachines.Mac
         every { machine.body } returns body
         every { machine.controls } returns controls
         every { machine.interactionCenter } returns null
+        every { machine.effectPoint() } returns null
     }
 }

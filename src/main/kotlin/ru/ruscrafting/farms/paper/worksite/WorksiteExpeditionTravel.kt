@@ -38,6 +38,7 @@ internal class WorksiteExpeditionTravel(
     private val teleports = ScopedTeleportAuthorizer()
 
     fun retains(player: Player): Boolean = sessions.containsKey(player.uniqueId) || pending.containsKey(player.uniqueId)
+    fun busy(player: Player): Boolean = retains(player) || recoveryInFlight.containsKey(player.uniqueId)
     fun record(player: Player): FarmBurrowReturn? = sessions[player.uniqueId]
     fun records(): Map<UUID, FarmBurrowReturn> = sessions.toMap()
     fun isAuthorized(player: Player, destination: Location?): Boolean =
@@ -50,7 +51,7 @@ internal class WorksiteExpeditionTravel(
 
     private fun enter(request: EntryRequest, teleport: Boolean, onEntered: () -> Unit, stillValid: () -> Boolean) {
         val player = request.player
-        if (!validEntry(request) || retains(player) || recoveryInFlight.containsKey(player.uniqueId) || !stillValid()) return
+        if (!validEntry(request) || busy(player) || !stillValid()) return
         val record = FarmBurrowReturn(
             player.uniqueId, request.zoneId, request.sequence,
             request.surface.world.name, request.surface.x, request.surface.y, request.surface.z,

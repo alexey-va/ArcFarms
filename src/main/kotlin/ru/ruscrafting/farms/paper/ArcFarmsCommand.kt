@@ -42,6 +42,8 @@ class ArcFarmsCommand(
             "status" -> sendStatus(sender)
             "top" -> sendTop(sender, args.getOrNull(1))
             "travel" -> travel(sender, args.getOrNull(1))
+            "expedition" -> if (sender is Player) service.travelToExpedition(sender)
+                else sender.sendMessage(locale.render(MessageKey.PLAYER_ONLY, sender))
             "reload" -> reload(sender)
             "admin" -> admin(sender, args.drop(1))
             "debug" -> debug(sender, args.drop(1))
@@ -736,7 +738,7 @@ class ArcFarmsCommand(
         val admin = sender.hasPermission("arcfarms.admin")
         val editor = FarmWorldAdminService.canEdit(sender)
         val candidates = when {
-            args.size == 1 -> listOf("status", "top", "travel") +
+            args.size == 1 -> listOf("status", "top", "travel", "expedition") +
                 if (admin) listOf("reload", "admin", "debug") else if (editor) listOf("admin") else emptyList()
             root == "top" || root == "travel" -> if (args.size == 2) listOf("farm", "lumber", "mine") else emptyList()
             root == "admin" && admin -> adminCompletions(args)

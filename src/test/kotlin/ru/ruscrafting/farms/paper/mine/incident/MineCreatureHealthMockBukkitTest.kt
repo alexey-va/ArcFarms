@@ -30,7 +30,7 @@ class MineCreatureHealthMockBukkitTest : FunSpec({
     lateinit var paper: MockBukkitTestRuntime
     beforeEach { paper = MockBukkitTestRuntime.open() }
     afterEach { paper.close() }
-    test("nest pests spawn at eight HP and reconciliation preserves wounds") {
+    test("only objective pests glow and guide players while reconciliation preserves wounds") {
         val world = paper.server.addSimpleWorld("world")
         val player = paper.server.addPlayer("Guard")
         val floors = (1..18).flatMap { x -> (1..8).map { z -> world.getBlockAt(x, 63, z).also { it.type = Material.STONE } } }
@@ -52,6 +52,24 @@ class MineCreatureHealthMockBukkitTest : FunSpec({
         pest.health = 4.0
         graph.creatureNest.reconcileChunk(runtime, pest.location.chunk)
         pest.health shouldBe 4.0
+        val pestId = effects.identity(pest)!!.targetId
+        pest.isGlowing shouldBe true
+        pest.teleport(Location(world, 7.5, 64.0, 6.5)) shouldBe true
+        graph.creatureNest.guidancePosition(runtime, pestId) shouldBe pest.location
+
+        player.teleport(Location(world, 8.5, 64.0, 6.5))
+        player.gameMode = org.bukkit.GameMode.SPECTATOR
+        graph.creatureNest.tick(runtime, listOf(player), now = 11_001L)
+        player.gameMode = org.bukkit.GameMode.SURVIVAL
+        val brood = effects.ids(MineIncidentEntityKind.CREATURE).mapNotNull(effects::entity)
+            .single { "_brood_" in effects.identity(it)!!.targetId }
+        val broodId = effects.identity(brood)!!.targetId
+        brood.isGlowing shouldBe false
+        graph.creatureNest.reconcileChunk(runtime, brood.location.chunk)
+        brood.isGlowing shouldBe false
+        graph.creatureNest.guidancePosition(runtime, broodId) shouldBe null
+        graph.creatureNest.defeat(runtime, broodId, player) shouldBe true
+        runtime.state.incident!!.progress shouldBe 0
         effects.count(MineIncidentEntityKind.CREATURE_NEST_DISPLAY) shouldBe 2
         effects.count(MineIncidentEntityKind.CREATURE_NEST_HITBOX) shouldBe 2
         val targets = runtime.state.objective!!.targets
@@ -62,6 +80,7 @@ class MineCreatureHealthMockBukkitTest : FunSpec({
         val nests = targets.filter { it.role.value == "creature_nest" }
         val firstNestPositions = nests.map { it.position }.toSet()
         creatures.forEach { graph.creatureNest.defeat(runtime, it.id, player) shouldBe true }
+        graph.creatureNest.guidancePosition(runtime, pestId) shouldBe null
         runtime.state.phase shouldBe MinePhase.INCIDENT
         nests.forEach { graph.creatureNest.destroyNest(runtime, it.id, player) shouldBe true }
         runtime.state.phase shouldBe MinePhase.MINING

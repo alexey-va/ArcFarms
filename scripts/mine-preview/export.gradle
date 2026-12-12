@@ -30,21 +30,35 @@ allprojects {
      }
      def fixtureClass=cl.loadClass('ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionFurnishings')
      def blueprintClass=cl.loadClass('ru.ruscrafting.farms.paper.mine.expedition.MineDisplayBlueprints')
-     def fixtures=fixtureClass.getMethod('fixtures',plan.class).invoke(fixtureClass.getField('INSTANCE').get(null),plan)
-     // One preview-only loaded cart uses the exact runtime body; it is not permanent scenery.
-     if(kind.toString()=='DEAD_FACTORY') {
-      fixtures=new ArrayList(fixtures)
-      def pointClass=cl.loadClass('ru.ruscrafting.farms.domain.mine.expedition.ExpeditionPoint')
-      def point=pointClass.getConstructor(Integer.TYPE,Integer.TYPE,Integer.TYPE).newInstance(-14,5,20)
-      def fixtureType=cl.loadClass('ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionFurnishings$Fixture')
+     def fixtures=new ArrayList(fixtureClass.getMethod('fixtures',plan.class).invoke(fixtureClass.getField('INSTANCE').get(null),plan))
+     // These packet-only assemblies are not permanent blocks in the schematic.
+     def pointClass=cl.loadClass('ru.ruscrafting.farms.domain.mine.expedition.ExpeditionPoint')
+     def fixtureType=cl.loadClass('ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionFurnishings$Fixture')
+     def addFixture={ id, model, point ->
       fixtures.add(fixtureType.getConstructor(String.class,String.class,pointClass,Float.TYPE,Integer.TYPE)
-       .newInstance('preview_loaded_cart','cargo_cart_charge',point,1f,0))
+       .newInstance(id,model,point,1f,0))
      }
+     if(kind.toString()=='DEAD_FACTORY') {
+      def point=pointClass.getConstructor(Integer.TYPE,Integer.TYPE,Integer.TYPE).newInstance(-14,5,20)
+      addFixture('preview_loaded_cart','cargo_cart_charge',point)
+     }
+     if(kind.toString()=='DRILLING_ARK') addFixture('preview_ark','ark_rotor',machineCenter)
+     def portalPolicy=cl.loadClass('ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionPortalPolicy')
+     def policy=portalPolicy.getField('INSTANCE').get(null)
+     def portals=portalPolicy.getMethod('returnStationIds',plan.class).invoke(policy,plan)
+        .collectEntries { id -> [(id):plan.stations[id]] }
+     portals.putAll(portalPolicy.getMethod('landingReturns',plan.class).invoke(policy,plan))
+     portals.each { id, point -> addFixture("return_${id}".toString(),'expedition_return',point) }
+     def portalClass=cl.loadClass('ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionPortalModel')
+     def portalParts=portalClass.getMethod('parts',Boolean.TYPE,Boolean.TYPE).invoke(portalClass.getField('INSTANCE').get(null),true,true)
      def models=[:]
      fixtures.each { fixture ->
       if(!models.containsKey(fixture.model)) {
-       models[fixture.model]=blueprintClass.getMethod('model',String.class).invoke(blueprintClass.getField('INSTANCE').get(null),fixture.model).collect{part ->
+       def parts=fixture.model=='expedition_return' ? portalParts :
+          blueprintClass.getMethod('model',String.class).invoke(blueprintClass.getField('INSTANCE').get(null),fixture.model)
+       models[fixture.model]=parts.collect{part ->
         def block='minecraft:'+part.material.name().toLowerCase()
+        if(block=='minecraft:nether_portal') block+='[axis=x]'
         if(!keys.containsKey(block)) { def id='m'+keys.size();keys[block]=id;palette[id]=[block:block,color:'#858580',name:block] }
         [block:block,center:[part.center.x,part.center.y,part.center.z],size:[part.size.x,part.size.y,part.size.z],angle:part.angle,moving:part.moving,motion:part.motion,idleHidden:part.idleHidden,inspection:part.inspection,pivot:[part.pivot.x,part.pivot.y,part.pivot.z]]
        }
@@ -92,8 +106,18 @@ allprojects {
        [id:'section',label:'Вся пещера в разрезе',camera:[88,78,120],target:[33,32,30],cutZ:45,cutY:63]]]
      if(kind.toString()=='DRILLING_ARK') recipe.preview=[defaultView:'entry',views:[
        [id:'entry',label:'Буровой ковчег',camera:[44,8,16],target:[32,8,30],fov:72],
+       [id:'cutter',label:'Ротор ковчега',camera:[39.2,6.62,39.4],target:[34.5,6.5,34.8],fov:66],
+       [id:'boarding',label:'Подход от портала',camera:[30.5,6.62,19.5],target:[34.5,6.45,24.5],fov:76],
        [id:'service',label:'Ремонтная площадка',camera:[52,7,17],target:[58,7,26],fov:65],
        [id:'section',label:'Весь маршрут',camera:[110,70,130],target:[34,6,40],cutY:15]]]
+     portals.each { id, point ->
+       def (x,y,z)=xyz(point)
+       // The bottom landing has a fence and water to the north. Stand on the workshop floor.
+       def approach=(point.z < 0 || id=='bottom_landing') ? 3.8 : -3.8
+       def name=[entry:'вход',exit:'финиш',middle_landing:'средний ярус',bottom_landing:'нижний ярус'][id]
+       recipe.preview.views.add([id:"return_${id}",label:"Портал возврата · ${name}",
+         camera:[x+0.5,y+1.62,z+0.5+approach],target:[x+0.5,y+1.5,z+0.5],fov:64])
+     }
      new File(out,kind.toString().toLowerCase()+'.atelier.json').text=groovy.json.JsonOutput.toJson(recipe)
      println(kind.toString()+' '+plan.blocks.size()+' cells')
     }

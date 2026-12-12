@@ -198,6 +198,13 @@ internal class MineComponentGraph(
             expeditions.guidanceTargets(runtime, player) else if (runtime.state.incident?.type == ru.ruscrafting.farms.domain.MineIncidentType.ORE_WORKSHOP)
             workshop.guidanceTargets(runtime, player) else workings.guidanceTargets(runtime, player) },
         expeditions::participants, expeditions::runtimeFor, ru.ruscrafting.farms.paper.mine.presentation.MineOrderOreGuidance(index),
+        liveTarget = { runtime, id, role ->
+            when (role.value) {
+                "creature" -> creatureNest.guidancePosition(runtime, id)
+                "flood_pump" -> flooding.guidancePosition(runtime)
+                else -> null
+            }
+        },
     )
     private val guidancePresenter = WorksiteGuidancePresenter(ports.audience, ports.access, guidance)
     val prospecting = MineProspectingController(

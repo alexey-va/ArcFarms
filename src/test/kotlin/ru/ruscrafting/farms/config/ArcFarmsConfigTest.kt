@@ -725,11 +725,20 @@ class ArcFarmsConfigTest : FunSpec({
         ArcFarmsRedisBootstrap.load(root, settings).serverName shouldBe "spawn"
         ArcFarmsLocale.validateFiles(root, settings)
         listOf("lang/ru.yml", "lang/en.yml").forEach { path ->
-            listOf("classic", "classic_survival", "parkour").forEach { runtime ->
-                withClue("locale=$runtime/$path") {
-                    yamlValues(repositoryRoot.resolve("$runtime/plugins/ArcFarms/$path")) shouldBe
-                        yamlValues(root.resolve(path))
-                }
+            // Spawn hosts the games. The two relay profiles retain archived keys and use their
+            // own guidance copy (see PROFILE_SPECIFIC_LOCALE_KEYS in the ops arcfarms profile).
+            val spawn = repositoryRoot.resolve("classic/plugins/ArcFarms/$path")
+            val survival = repositoryRoot.resolve("classic_survival/plugins/ArcFarms/$path")
+            val parkour = repositoryRoot.resolve("parkour/plugins/ArcFarms/$path")
+            withClue("Spawn locale $path") { yamlValues(spawn) shouldBe yamlValues(root.resolve(path)) }
+            withClue("relay mirrors $path") { yamlValues(survival) shouldBe yamlValues(parkour) }
+            val bundled = YamlConfiguration().apply { load(root.resolve(path).toFile()) }
+            val relay = YamlConfiguration().apply { load(survival.toFile()) }
+            withClue("missing relay keys $path") {
+                (bundled.getKeys(true) - relay.getKeys(true)) shouldBe emptySet<String>()
+            }
+            ArcFarmsLocale.mineEventPaths.forEach { key ->
+                withClue("shared mine message $path/$key") { relay.getString(key) shouldBe bundled.getString(key) }
             }
         }
         val classicSettings = ArcFarmsConfig.inspect(repositoryRoot.resolve("classic/plugins/ArcFarms"))

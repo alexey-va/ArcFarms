@@ -117,6 +117,7 @@ internal class MineIncidentSet(
         lostMiner.reconcileMissing(runtime)
     }
 
+    val expeditionGates: ru.ruscrafting.farms.paper.navigation.MineExpeditionGates? get() = expeditions
     fun editExpeditionFurnishings(player: Player, action: String?) = expeditions?.editFurnishings(player,action)
     fun expeditionStock() = expeditions?.stockStatus().orEmpty()
     fun rebuildExpeditionStock(kind: ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionKind?) = expeditions?.rebuildStock(kind) ?: 0

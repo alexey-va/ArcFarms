@@ -6,6 +6,7 @@ import ru.ruscrafting.farms.domain.MineShiftEngine
 import ru.ruscrafting.farms.domain.MineShiftState
 import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionEngine
 import ru.ruscrafting.farms.paper.mine.MineRuntime
+import ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionWorld
 import ru.ruscrafting.farms.paper.mine.incident.cavein.MineCaveInIncident
 import ru.ruscrafting.farms.paper.mine.incident.creature.MineCreatureNestIncident
 import ru.ruscrafting.farms.paper.mine.incident.crystal.MineCrystalResonanceIncident
@@ -40,6 +41,7 @@ internal class MineIncidentScheduler(
         var retryAt = 0L
         var pending = false
         var nextAlternative = 0
+        var firstReserveFailureAt: Long? = null
     }
 
     private val attempts = mutableMapOf<String, ScheduledAttempt>()
@@ -66,9 +68,10 @@ internal class MineIncidentScheduler(
         val token = tasks?.lifecycleToken()
         attempt.retryAt = now + RETRY_MILLIS
         val selected = if (runtime.settings.miningOnly && current.phase == MinePhase.EXTRACTION &&
-            missingRequiredLocation(runtime, type)) {
+            (missingRequiredLocation(runtime, type) || reserveStillFailed(type, attempt, now))) {
             val alternatives = runtime.currentOrder()?.incidentTypes.orEmpty().filter { candidate ->
-                candidate in SUPPORTED_TYPES && candidate !in current.incidentSchedule && !missingRequiredLocation(runtime, candidate)
+                candidate in SUPPORTED_TYPES && candidate !in current.incidentSchedule && !missingRequiredLocation(runtime, candidate) &&
+                    (!MineExpeditionEngine.supports(candidate) || expeditions?.available(candidate) == true)
             }
             if (alternatives.isEmpty()) type else {
                 val index = attempt.nextAlternative % alternatives.size
@@ -93,6 +96,19 @@ internal class MineIncidentScheduler(
             if (token != null) tasks?.runSync(token, finish) else finish()
         }
         return runtime.state.incident?.type == selected
+    }
+
+    /** Give a failed reserve its normal retry window. A cold, busy or rebuilding scene is never a failure. */
+    private fun reserveStillFailed(type: MineIncidentType, attempt: ScheduledAttempt, now: Long): Boolean {
+        val kind = MineExpeditionEngine.kind(type) ?: return false
+        val stock = expeditions?.stockStatus()?.firstOrNull { it.kind == kind } ?: return false
+        if (stock.ready > 0) {
+            attempt.firstReserveFailureAt = null
+            return false
+        }
+        if (stock.failed <= 0 || stock.building > 0 || stock.retiring > 0) return false
+        val first = attempt.firstReserveFailureAt ?: now.also { attempt.firstReserveFailureAt = it }
+        return now - first >= MineExpeditionWorld.PREPARATION_RETRY_MILLIS
     }
 
     /** Missing authored stations are definitive. Searching for terrain or preparing a reserve is retryable. */

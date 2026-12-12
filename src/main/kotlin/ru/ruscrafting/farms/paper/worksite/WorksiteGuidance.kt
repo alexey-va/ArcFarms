@@ -49,4 +49,5 @@ internal data class WorksiteGuidanceView(
 internal interface WorksiteGuidanceSource {
     fun participants(): Collection<Player>
     fun view(playerId: UUID): WorksiteGuidanceView?
+    fun particleTargets(player: Player): List<WorksiteGuidanceTarget> = view(player.uniqueId)?.targets.orEmpty()
 }

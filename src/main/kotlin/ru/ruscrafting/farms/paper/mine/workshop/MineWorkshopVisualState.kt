@@ -1,5 +1,7 @@
 package ru.ruscrafting.farms.paper.mine.workshop
 
+import ru.ruscrafting.farms.paper.mine.workshop.MineWorkshopMachines.Animation
+
 /**
  * Runtime-only visual state for the authored workshop.  Process ownership and
  * persistence stay in the mine working domain; this DTO only carries the
@@ -26,4 +28,15 @@ internal data class MineWorkshopVisualState(
     val transferActive: Boolean get() = transfer >= 0f
     val pouringActive: Boolean get() = pouring >= 0f
     val heatVisible: Boolean get() = running && (temperature > 0f || heatReady || pouringActive)
+
+    /** Ambient feedback follows live material. A cold furnace and a waiting pickup are silent. */
+    val emitter: Animation? get() = when {
+        !running -> null
+        crushing -> Animation.FEED
+        transferActive && transfer < 1f -> Animation.CARGO
+        airOpen && heatVisible && !heatReady -> Animation.HEAT_CORE
+        MineWorkshopAnimation.hotVisible(pouring) -> Animation.MOLTEN
+        MineWorkshopAnimation.coolingVisible(pouring) && pouring < 1f -> Animation.COOLING
+        else -> null
+    }
 }

@@ -3,11 +3,24 @@ package ru.ruscrafting.farms.paper.mine.expedition
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.mockk.every
+import io.mockk.mockk
 import org.bukkit.Location
+import org.bukkit.Material
+import org.bukkit.World
+import org.bukkit.block.Block
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.domain.mine.expedition.ExpeditionBounds
 import ru.ruscrafting.farms.domain.mine.expedition.ExpeditionPoint
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionGenerator
 import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionKind
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionMachines
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionMotion
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionObjectives
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionPlacement
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionStage
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionState
 import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionPlan
 
 class MineExpeditionPortalPolicyTest : FunSpec({
@@ -40,8 +53,110 @@ class MineExpeditionPortalPolicyTest : FunSpec({
             entry.z shouldBe 24.5
             entry.yaw shouldBe 0f
             entry.pitch shouldBe 22f
+            val ark = MineExpeditionPortalPolicy.arrival(MineExpeditionKind.DRILLING_ARK, entry)
+            ark.z shouldBe 26.5
+            ark.yaw shouldBe 0f
         } finally {
             paper.close()
+        }
+    }
+
+    test("a returning miner reaches every live deck and has a clear return portal away from the workstations") {
+        val plan = MineExpeditionGenerator.plan(MineExpeditionKind.LAST_DESCENT, 71L)
+        val middle = ExpeditionPoint(0, 33, 4)
+        val bottom = ExpeditionPoint(0, 9, 4)
+        val landings = mapOf(
+            MineExpeditionStage.DESCENT_MIDDLE to ExpeditionPoint(0, 57, 22),
+            MineExpeditionStage.DESCENT_COUNTERWEIGHTS to middle,
+            MineExpeditionStage.DESCENT_POWER_CELLS to middle,
+            MineExpeditionStage.DESCENT_BOTTOM to middle,
+            MineExpeditionStage.DESCENT_CORE_VALVES to bottom,
+            MineExpeditionStage.DESCENT_ENGINE to bottom,
+        )
+        val placement = MineExpeditionPlacement("world", 0, 0, 0, 71L, 4)
+        val portals = MineExpeditionPortalPolicy.returnStationIds(plan).map { plan.stations.getValue(it) } +
+            MineExpeditionPortalPolicy.landingReturns(plan).values
+        portals.map { it.y }.sorted() shouldBe listOf(9, 33, 57)
+        val controls = plan.stations.filterKeys { it !in setOf("entry", "exit") && !it.startsWith("lift_") }
+        portals.forEach { portal ->
+            for (dx in -1..1) {
+                plan.blocks.getValue(portal.offset(dx, -1)) shouldNotBe "minecraft:air"
+                for (dy in 0..2) plan.blocks.getValue(portal.offset(dx, dy)) shouldBe "minecraft:air"
+            }
+            controls.values.filter { it.y == portal.y }.forEach { control ->
+                val dx = control.x - portal.x
+                val dz = control.z - portal.z
+                (dx * dx + dz * dz > 36) shouldBe true
+            }
+        }
+        landings.forEach { (stage, expected) ->
+            val state = MineExpeditionState(placement, stage)
+            val point = MineExpeditionPortalPolicy.descentArrival(plan, state, driving = false)
+            point shouldBe expected
+            plan.blocks.getValue(point.offset(dy = -1)) shouldNotBe "minecraft:air"
+            plan.blocks.getValue(point) shouldBe "minecraft:air"
+            plan.blocks.getValue(point.offset(dy = 1)) shouldBe "minecraft:air"
+        }
+
+        val cabin = MineExpeditionMachines.blocks(plan.kind)
+        cabin[ExpeditionPoint(0, -1, 0)] shouldBe "minecraft:spruce_planks"
+        cabin[ExpeditionPoint(0, 0, 0)] shouldBe null
+        cabin[ExpeditionPoint(0, 1, 0)] shouldBe null
+        mapOf(
+            MineExpeditionStage.DESCENT_MIDDLE to middle,
+            MineExpeditionStage.DESCENT_BOTTOM to bottom,
+            MineExpeditionStage.DESCENT_ENGINE to ExpeditionPoint(0, 57, 4),
+        ).forEach { (stage, next) ->
+            val start = MineExpeditionState(placement, stage)
+            for (step in 1 until MineExpeditionMotion.steps(plan, start)) {
+                val paused = start.copy(motionStep = step)
+                val deck = MineExpeditionMotion.position(plan, paused)
+                MineExpeditionPortalPolicy.descentArrival(plan, paused, driving = false) shouldBe deck
+                MineExpeditionObjectives.targets(plan, paused, deck).single().position shouldBe deck.offset(2, 0, -1)
+                MineExpeditionPortalPolicy.descentArrival(plan, paused, driving = true) shouldBe next
+            }
+        }
+    }
+
+    test("the previous layout retains its bottom return and mid-level players can leave too") {
+        val plan = MineExpeditionGenerator.plan(MineExpeditionKind.LAST_DESCENT, 71L, 3)
+        MineExpeditionPortalPolicy.returnStationIds(plan) shouldContainExactly listOf("entry", "exit")
+        MineExpeditionPortalPolicy.landingReturns(plan).values.single() shouldBe ExpeditionPoint(0, 15, 14)
+        val state = MineExpeditionState(MineExpeditionPlacement("world", 0, 0, 0, 71L, 3), MineExpeditionStage.DESCENT_ENGINE)
+        MineExpeditionPortalPolicy.descentArrival(plan, state, driving = false) shouldBe ExpeditionPoint(0, 5, 4)
+    }
+
+    test("a landing must stay dry, clear and supported until the teleport") {
+        MockBukkitTestRuntime.open().use {
+            val floor = mockk<Block>()
+            val feet = mockk<Block>()
+            val head = mockk<Block>()
+            val world = mockk<World>()
+            every { world.isChunkLoaded(0, 0) } returns true
+            every { world.minHeight } returns -64
+            every { world.maxHeight } returns 320
+            every { world.getBlockAt(any<Location>()) } returns feet
+            every { feet.getRelative(0, -1, 0) } returns floor
+            every { feet.getRelative(0, 1, 0) } returns head
+            every { floor.type } returns Material.SPRUCE_PLANKS
+            listOf(feet, head).forEach { block ->
+                every { block.type } returns Material.AIR
+                every { block.isPassable } returns true
+                every { block.isLiquid } returns false
+            }
+            val at = Location(world, 0.5, 64.0, 0.5)
+            MineExpeditionPortalPolicy.safeArrival(at) shouldBe true
+            every { head.isPassable } returns false
+            MineExpeditionPortalPolicy.safeArrival(at) shouldBe false
+            every { head.isPassable } returns true
+            every { feet.isLiquid } returns true
+            MineExpeditionPortalPolicy.safeArrival(at) shouldBe false
+            every { feet.isLiquid } returns false
+            every { floor.type } returns Material.AIR
+            MineExpeditionPortalPolicy.safeArrival(at) shouldBe false
+            every { floor.type } returns Material.SPRUCE_PLANKS
+            every { world.isChunkLoaded(0, 0) } returns false
+            MineExpeditionPortalPolicy.safeArrival(at) shouldBe false
         }
     }
 })

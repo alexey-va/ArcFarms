@@ -11,6 +11,7 @@ import org.joml.Quaternionf
 import org.joml.Vector3f
 import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PaperPacketDisplays
+import ru.ruscrafting.farms.domain.MineFloorActivity.PumpCue
 import ru.ruscrafting.farms.domain.MineIncidentType
 import kotlin.math.cos
 import kotlin.math.sin
@@ -26,6 +27,9 @@ internal class MineFloorActivityScene(
 ) {
     private val parts = linkedMapOf<String, PacketBlockDisplay>()
     val controls = linkedMapOf<String, Interaction>()
+    private var lastPose: MineFloorActivityGeometry.Pose? = null
+    private var lastControl: String? = null
+    private var lastCue: PumpCue? = null
 
     fun spawn() {
         try {
@@ -45,7 +49,9 @@ internal class MineFloorActivityScene(
         }
     }
 
-    fun render(pose: MineFloorActivityGeometry.Pose, activeControl: String?) {
+    fun render(pose: MineFloorActivityGeometry.Pose, activeControl: String?, pumpCue: PumpCue? = null) {
+        if (pose == lastPose && activeControl == lastControl && pumpCue == lastCue) return
+        val pulling = type == MineIncidentType.FREIGHT_WINCH && pose.progress == 1 && activeControl == null
         val yaw = Math.toRadians(-anchor.yaw.toDouble()).toFloat()
         val root = Quaternionf().rotationY(yaw)
         MineFloorActivityGeometry.parts(type, pose).forEach { part ->
@@ -53,7 +59,7 @@ internal class MineFloorActivityScene(
                 renderer.spawnBlock(anchor, part.material.createBlockData()).apply {
                     viewRange = 2f
                     interpolationDuration = 2
-                    glowColorOverride = Color.fromRGB(255, 191, 78)
+                    glowColorOverride = AMBER
                 }
             }
             val rotation = Quaternionf(root).mul(part.rotation)
@@ -65,11 +71,23 @@ internal class MineFloorActivityScene(
                 display.transformation = transform
             }
             display.isVisibleByDefault = part.visible
-            display.isGlowing = activeControl != null && part.control == activeControl
+            // While held the grip is a signal only. Never reactivate its click target.
+            val grip = part.control == "handle" && pumpCue != null
+            if (part.control == "handle") display.glowColorOverride = when (pumpCue) {
+                PumpCue.RELEASE -> GREEN
+                PumpCue.RETRY -> RED
+                else -> AMBER
+            }
+            display.isGlowing = grip || (activeControl != null && part.control == activeControl) ||
+                (pulling && (part.control == "rope" || part.id.startsWith("pull_lane_")))
         }
         controls.forEach { (role, hitbox) ->
-            hitbox.interactionWidth = if (role == activeControl) 1.15f else 0f
+            if (lastPose == null || lastControl != activeControl)
+                hitbox.interactionWidth = if (role == activeControl) 1.15f else 0f
         }
+        lastPose = pose
+        lastControl = activeControl
+        lastCue = pumpCue
     }
 
     fun role(entityId: java.util.UUID): String? = controls.entries.firstOrNull { it.value.uniqueId == entityId }?.key
@@ -79,10 +97,14 @@ internal class MineFloorActivityScene(
         parts.values.forEach(PacketBlockDisplay::remove)
         controls.clear()
         parts.clear()
+        lastPose = null
     }
 
     companion object {
         const val OWNER_KEY = "mine_floor_activity"
+        private val AMBER = Color.fromRGB(255, 191, 78)
+        private val GREEN = Color.fromRGB(85, 217, 139)
+        private val RED = Color.fromRGB(255, 95, 109)
 
         fun at(anchor: Location, local: Vector3f): Location {
             val yaw = Math.toRadians(anchor.yaw.toDouble())

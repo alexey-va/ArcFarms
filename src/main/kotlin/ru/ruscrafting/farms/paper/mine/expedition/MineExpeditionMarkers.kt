@@ -27,7 +27,7 @@ internal class MineExpeditionMarkers(
         val editBase: ru.ruscrafting.farms.domain.mine.expedition.ExpeditionPoint? = null,
         val interactive: Boolean = true)
     private data class Marker(val displays: List<PacketBlockDisplay>, val hitbox: Interaction,
-        val label: PacketTextDisplay, var target: Target, val parts: List<MineDisplayBlueprints.Part>,
+        val label: PacketTextDisplay, var target: Target, var parts: List<MineDisplayBlueprints.Part>,
         var phase: Float = 0f, var signal: Material = Material.AIR,
         var offset: Vector = Vector(),
         val hiddenMotionUntil: MutableMap<String, Long> = mutableMapOf())
@@ -43,6 +43,8 @@ internal class MineExpeditionMarkers(
     }
     fun editable(entity: Entity): Target? = identity(entity)?.let { markers[it]?.target }?.takeIf { it.editKey != null }
     private fun portal(t: Target) = t.id == "enter" || t.id.startsWith("return_")
+    private fun portalParts(target: Target) =
+        MineExpeditionPortalModel.parts(returning = target.id != "enter", ready = target.glowing)
 
     fun reconcile(scope: String, targets: List<Target>) {
         val expected = targets.mapTo(hashSetOf()) { "$scope/${it.id}" }
@@ -59,9 +61,16 @@ internal class MineExpeditionMarkers(
             } else {
                 if (old.target.label != target.label) old.label.text(target.label)
                 if (old.target.glowing != target.glowing) {
+                    val parts = if (portal(target)) portalParts(target) else old.parts
                     old.displays.forEachIndexed { index, display ->
-                        display.isGlowing = glowFor(target, old.parts, index)
+                        if (parts !== old.parts && parts[index].material != old.parts[index].material) {
+                            val material = parts[index].material
+                            display.blockData = material.createBlockData()
+                            display.brightness = MineDisplayLighting.brightness(material, MineExpeditionPortalModel.illuminated(material))
+                        }
+                        display.isGlowing = glowFor(target, parts, index)
                     }
+                    old.parts = parts
                 }
                 old.target = target
             }
@@ -72,6 +81,10 @@ internal class MineExpeditionMarkers(
         .filter { it.key.startsWith("$scope/") && it.value.target.location.world === location.world }
         .map { it.value.target }.filter { it.location.distanceSquared(location) <= 9.0 }
         .minByOrNull { it.location.distanceSquared(location) }
+
+    /** World position of the moving marker, including its current local translation. */
+    fun displayedAt(scope: String, id: String): Location? =
+        markers["$scope/$id"]?.let { it.target.location.clone().add(it.offset) }
 
     fun at(scope:String,id:String,x:Double=0.0,y:Double=0.0,z:Double=0.0):Location? {
         val target=markers["$scope/$id"]?.target ?: return null
@@ -122,7 +135,7 @@ internal class MineExpeditionMarkers(
         if (portal(marker.target) || marker.target.block) return
         if (marker.parts.isEmpty()) return
         marker.phase = radians.toFloat()
-        positionParts(marker.displays,marker.parts,marker.target.yaw,marker.phase,marker.target.modelScale,onlyMoving=true)
+        positionParts(marker.displays,marker.parts,marker.target.yaw,marker.phase,marker.target.modelScale)
     }
 
     /** Move a small control and its exact hitbox without reconciling a new entity each frame. */
@@ -150,8 +163,7 @@ internal class MineExpeditionMarkers(
         if (matching.all { marker.displays[it.index].isVisibleByDefault == visible }) return
         matching.forEach { marker.displays[it.index].interpolationDuration = 0 }
         matching.forEach { marker.displays[it.index].isVisibleByDefault = visible }
-        positionParts(marker.displays, marker.parts, marker.target.yaw, marker.phase, marker.target.modelScale,
-            onlyMoving=true, motion=motion)
+        positionParts(marker.displays, marker.parts, marker.target.yaw, marker.phase, marker.target.modelScale, motion=motion)
         if (visible) matching.forEach { marker.displays[it.index].interpolationDuration = DISPLAY_INTERPOLATION_TICKS }
     }
 
@@ -161,8 +173,7 @@ internal class MineExpeditionMarkers(
         val matching = marker.parts.withIndex().filter { it.value.motion == motion }
         if (matching.isEmpty()) return
         matching.forEach { marker.displays[it.index].interpolationDuration = 0 }
-        positionParts(marker.displays, marker.parts, marker.target.yaw, marker.phase, marker.target.modelScale,
-            onlyMoving=true, motion=motion)
+        positionParts(marker.displays, marker.parts, marker.target.yaw, marker.phase, marker.target.modelScale, motion=motion)
     }
 
     /**
@@ -195,7 +206,7 @@ internal class MineExpeditionMarkers(
         }
         if (wrapped.isNotEmpty()) {
             positionParts(marker.displays, marker.parts, marker.target.yaw, currentPhase.toFloat(),
-                marker.target.modelScale, onlyMoving=true, motion=motion)
+                marker.target.modelScale, motion=motion)
         }
     }
 
@@ -227,18 +238,20 @@ internal class MineExpeditionMarkers(
     }
 
     private fun positionParts(displays: List<PacketBlockDisplay>, parts: List<MineDisplayBlueprints.Part>, yaw: Int,
-        phase: Float, scale: Float, onlyMoving: Boolean = false, motion: String? = null) {
+        phase: Float, scale: Float, initial: Boolean = false, motion: String? = null) {
         val worldRotation=Quaternionf().rotateY(Math.toRadians(yaw.toDouble()).toFloat())
         displays.zip(parts).forEach { (display,part) ->
-            if(onlyMoving && !part.moving) return@forEach
+            if(!initial && !part.moving) return@forEach
             if(motion != null && part.motion != motion) return@forEach
             val rotation=Quaternionf(worldRotation).mul(MineDisplayBlueprints.rotation(part,phase))
-            val continuousRotation = MineExpeditionMarkerGeometry.continuousRotation(rotation, display.transformation.leftRotation)
+            // Only already visible parts have a previous pose to interpolate from.
+            val previous = if (initial) null else display.transformation
+            val continuousRotation = previous?.let { MineExpeditionMarkerGeometry.continuousRotation(rotation, it.leftRotation) } ?: rotation
             val center=worldRotation.transform(MineDisplayBlueprints.center(part,phase).mul(scale))
             val corner=Vector3f(part.size).mul(-.5f*scale)
             continuousRotation.transform(corner).add(center)
             val desired=Transformation(corner,continuousRotation,Vector3f(part.size).mul(scale),Quaternionf())
-            if (display.transformation != desired) {
+            if (previous != desired) {
                 display.interpolationDelay=0
                 display.transformation=desired
             }
@@ -252,14 +265,20 @@ internal class MineExpeditionMarkers(
 
     private fun spawn(id: String, target: Target): Marker {
         val visuals = mutableListOf<PacketBlockDisplay>()
+        val isPortal = portal(target)
+        val blueprint = if (isPortal) portalParts(target) else target.model?.let(MineDisplayBlueprints::model).orEmpty()
         fun part(material: Material, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float, glow: Boolean = target.glowing): PacketBlockDisplay {
             return renderer().spawnBlock(target.location, material.createBlockData()).apply {
-                transformation = Transformation(Vector3f(x,y,z), Quaternionf(), Vector3f(sx,sy,sz), Quaternionf())
-                brightness = MineDisplayLighting.brightness(material); viewRange = 3f; isGlowing = glow
-                glowColorOverride = Color.fromRGB(255,187,77); interpolationDuration = DISPLAY_INTERPOLATION_TICKS
+                if (blueprint.isEmpty()) {
+                    transformation = Transformation(Vector3f(x,y,z), Quaternionf(), Vector3f(sx,sy,sz), Quaternionf())
+                }
+                brightness = MineDisplayLighting.brightness(material, isPortal && MineExpeditionPortalModel.illuminated(material))
+                viewRange = 3f
+                isGlowing = glow
+                glowColorOverride = if (target.id == "enter") Color.fromRGB(104, 238, 234) else Color.fromRGB(255, 187, 77)
+                interpolationDuration = DISPLAY_INTERPOLATION_TICKS
             }.also { visuals += it }
         }
-        val blueprint=target.model?.let(MineDisplayBlueprints::model).orEmpty()
         when {
             blueprint.isNotEmpty() -> {
                 blueprint.forEachIndexed { index, it ->
@@ -270,14 +289,7 @@ internal class MineExpeditionMarkers(
                         if(it.motion=="lever" || target.model in setOf("valve","pipe_valve")) interpolationDuration=5
                     }
                 }
-                positionParts(visuals,blueprint,target.yaw,0f,target.modelScale)
-            }
-            portal(target) -> {
-                part(Material.POLISHED_DEEPSLATE, -1.35f,0f,-.25f,.35f,2.8f,.5f)
-                part(Material.POLISHED_DEEPSLATE, 1f,0f,-.25f,.35f,2.8f,.5f)
-                part(Material.CHISELED_COPPER,-1.35f,2.6f,-.25f,2.7f,.4f,.5f)
-                part(Material.SEA_LANTERN,-1.05f,.15f,-.08f,2.1f,2.35f,.08f,false)
-                part(Material.CYAN_STAINED_GLASS,-1.05f,.15f,-.18f,2.1f,2.35f,.08f)
+                positionParts(visuals, blueprint, target.yaw, 0f, target.modelScale, initial = true)
             }
             target.material == Material.AIR -> Unit // Hitbox and caption over an existing physical furnishing.
             target.block -> part(target.material,-.505f,-.005f,-.505f,1.01f,1.01f,1.01f)
@@ -295,7 +307,7 @@ internal class MineExpeditionMarkers(
                 }
             }
         }
-        val hitboxBounds = if (blueprint.isNotEmpty())
+        val hitboxBounds = if (!isPortal && blueprint.isNotEmpty())
             MineExpeditionMarkerGeometry.hitbox(blueprint, target.yaw, target.modelScale)
         else null
         val clickAt = target.location.clone().add(
@@ -306,13 +318,13 @@ internal class MineExpeditionMarkers(
         val hitbox = target.location.world.spawn(clickAt, Interaction::class.java) {
             it.interactionWidth = when {
                 !target.interactive -> 0f
-                portal(target) -> 2.7f
+                isPortal -> MineExpeditionPortalModel.WIDTH
                 hitboxBounds != null -> hitboxBounds.width
                 else -> 1.8f
             }
             it.interactionHeight = when {
                 !target.interactive -> 0f
-                portal(target) -> 3f
+                isPortal -> MineExpeditionPortalModel.HEIGHT
                 hitboxBounds != null -> hitboxBounds.height
                 else -> 2f
             }
@@ -320,7 +332,7 @@ internal class MineExpeditionMarkers(
             it.persistentDataContainer.set(key, PersistentDataType.STRING, id)
         }
         val labelHeight = when {
-            portal(target) -> 3.25
+            isPortal -> MineExpeditionPortalModel.HEIGHT + .25
             target.model in setOf("finished_gear","return_miner", "factory_product_plate", "factory_product_rod") -> 2.1
             target.model in setOf("crane_console", "furnace_console", "furnace_air_console", "machine_console", "mounted_console") -> 2.3
             target.model?.startsWith("factory_") == true && (target.id.startsWith("fx_") || target.id.startsWith("factory_experiment_") || target.model.startsWith("factory_crane_")) ->
@@ -339,7 +351,8 @@ internal class MineExpeditionMarkers(
         val label = renderer().spawnText(labelAt, target.label).apply {
             billboard = if (buttonCaption) Display.Billboard.FIXED else Display.Billboard.CENTER
             brightness = Display.Brightness(15,15); viewRange = .65f
-            backgroundColor = Color.fromARGB(100,12,18,24); isShadowed = true; isSeeThrough = !buttonCaption
+            backgroundColor = Color.fromARGB(if (isPortal) 185 else 100, 12, 18, 24)
+            isShadowed = true; isSeeThrough = !buttonCaption
             lineWidth = 180
             transformation = Transformation(Vector3f(), Quaternionf(), Vector3f(if (buttonCaption) .6f else .75f), Quaternionf())
         }
@@ -357,6 +370,7 @@ internal class MineExpeditionMarkers(
     }
 
     private fun glowFor(target: Target, parts: List<MineDisplayBlueprints.Part>, index: Int): Boolean {
+        if (portal(target)) return target.glowing && parts[index].material == Material.NETHER_PORTAL
         return target.glowing && MineExpeditionMarkerGeometry.glows(parts, index)
     }
 }

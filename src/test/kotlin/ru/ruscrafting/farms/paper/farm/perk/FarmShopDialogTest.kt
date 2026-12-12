@@ -102,6 +102,7 @@ class FarmShopDialogTest : FunSpec({
                 every { canNavigate(any()) } returns true
                 every { canAccess(any(), any()) } returns true
                 every { isAvailable(any()) } returns true
+                every { mineExpedition(any()) } returns null
             }
             ArcFarmsMenu(menus, service, locale) { settings }.open(player)
             exportShopScreen("main", capture.last!!)

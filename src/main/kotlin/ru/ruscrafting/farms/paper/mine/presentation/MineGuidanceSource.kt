@@ -33,6 +33,7 @@ internal class MineGuidanceSource(
     private val expeditionParticipants: () -> Collection<Player> = { emptyList() },
     private val expeditionRuntime: (Player) -> MineRuntime? = { null },
     private val oreGuidance: MineOrderOreGuidance? = null,
+    private val liveTarget: (MineRuntime, String, ObjectiveTargetRole) -> Location? = { _, _, _ -> null },
 ) : WorksiteGuidanceSource {
     override fun participants(): Collection<Player> = registry.snapshot().flatMap { runtime ->
         runtime.region.world.players.filter { runtimeFor(it) === runtime }
@@ -47,38 +48,62 @@ internal class MineGuidanceSource(
     internal fun view(player: Player, runtime: MineRuntime): WorksiteGuidanceView {
         val (done, total) = progress(runtime)
         val action = actionKey(runtime)
-        val resource = resourceSummary(runtime, player)
+        val incident = runtime.state.incident
+        val resource = if (runtime.state.phase == MinePhase.MINING) resourceSummary(runtime, player) else Component.empty()
         val cooldownValues = if (runtime.state.phase == MinePhase.COOLDOWN) {
             mapOf("seconds" to text(WorksiteCooldownTimer.remainingSeconds(runtime.state.cooldownEndsAt, clock())))
         } else {
             emptyMap()
         }
         val resourceValues = mapOf("resource" to resource)
-        val hint = workingHint(runtime, player, clock())
+        val hint = workingHint(runtime, player, clock()) ?: render("mine.guidance.$action", player, resourceValues + cooldownValues)
+        val targets = targets(player, runtime)
         val values = resourceValues + cooldownValues + mapOf(
             "done" to text(done), "total" to text(total),
-            "action" to (hint ?: render("mine.guidance.$action", player, resourceValues + cooldownValues)),
+            "action" to hint,
         )
         return WorksiteGuidanceView(
             "mine:${runtime.settings.id}", progressVersion(runtime),
-            render("mine.guidance.title", player, values),
-            hint ?: render("mine.guidance.$action", player, values),
+            if (incident != null) render("mine.incident-name.$action", player) else render("mine.guidance.title", player, values),
+            hint,
             render("mine.guidance.bar", player, values),
             barProgress(runtime, done, total),
             when (runtime.state.phase) {
-                MinePhase.INCIDENT -> BossBar.Color.RED
+                MinePhase.INCIDENT -> when {
+                    incident?.expedition != null -> BossBar.Color.PURPLE
+                    incident?.working != null -> BossBar.Color.YELLOW
+                    else -> BossBar.Color.RED
+                }
                 MinePhase.COOLDOWN -> BossBar.Color.YELLOW
                 else -> BossBar.Color.BLUE
             },
-            targets(player, runtime),
+            targets,
             quietProgress = runtime.settings.miningOnly,
             screenTitles = runtime.state.phase != MinePhase.INCIDENT,
-            sidebarRows = listOf(
-                render("route.mine.${runtime.settings.id}", player),
-                hint ?: render("mine.guidance.$action", player, values),
-                render("scoreboard.progress", player, values),
-            ) + resourceRows(runtime, player),
+            sidebarRows = buildList {
+                add(render("route.mine.${runtime.settings.id}", player))
+                add(hint)
+                if (incident != null) bearing(player, targets)?.let(::add)
+                add(render("scoreboard.progress", player, values))
+                addAll(resourceRows(runtime, player))
+            },
         )
+    }
+
+    override fun particleTargets(player: Player): List<WorksiteGuidanceTarget> =
+        runtimeFor(player)?.let { targets(player, it) }.orEmpty()
+
+    private fun bearing(player: Player, targets: List<WorksiteGuidanceTarget>): Component? {
+        val target = MineTargetBearing.nearest(player.location, targets) ?: return null
+        if (target.distance <= 2 && target.elevation.absoluteValue <= 1) return render("mine.guidance.nearby", player)
+        val direction = render("mine.guidance.bearing", player, mapOf(
+            "arrow" to text(target.arrow), "distance" to text(target.distance),
+        ))
+        if (target.elevation.absoluteValue < 3) return direction
+        val key = if (target.elevation > 0) "above" else "below"
+        return direction.appendSpace().append(render("mine.guidance.$key", player, mapOf(
+            "height" to text(target.elevation.absoluteValue),
+        )))
     }
 
     private fun resourceSummary(runtime: MineRuntime, player: Player): Component {
@@ -112,7 +137,13 @@ internal class MineGuidanceSource(
         val objective = runtime.state.objective?.targets.orEmpty().filter { target ->
             target.status != ObjectiveTargetStatus.COMPLETED &&
                 (target.status != ObjectiveTargetStatus.LEASED || target.leasedBy == playerId)
-        }.mapNotNull { target -> target.position.guidance(target.id, target.role) }
+        }.mapNotNull { target ->
+            val at = liveTarget(runtime, target.id, target.role)
+            if (at == null) target.position.guidance(target.id, target.role)
+            else WorksiteGuidanceTarget(target.id, target.role, at, color(target.role),
+                at.world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4),
+                particleSize = 1.65f, columnParticles = 18, columnStep = 0.45)
+        }
         if (objective.isNotEmpty()) return objective
         runtime.state.incident?.crystal?.cuts?.firstOrNull()?.position?.let { cut ->
             return listOfNotNull(cut.guidance("crystal_wall", ObjectiveTargetRole("crystal_node")))
@@ -168,13 +199,23 @@ internal class MineGuidanceSource(
             done.toFloat() / total.coerceAtLeast(1)
         }
 
-    private fun progressVersion(runtime: MineRuntime): Long = (listOf(
-        runtime.state.sequence, runtime.state.phase.ordinal.toLong(), runtime.state.prospected.toLong(),
-        runtime.state.mined.toLong(), runtime.state.loaded.toLong(), runtime.state.routeIndex.toLong(),
-        runtime.state.incident?.progress?.toLong() ?: 0L, runtime.state.incidentCursor.toLong(),
-    ) + runtime.state.minedByMaterial.toSortedMap().flatMap { (material, count) ->
-        listOf(material.hashCode().toLong(), count.toLong())
-    }).fold(17L) { hash, value -> hash * 31L + value }.and(Long.MAX_VALUE)
+    /** A change detector only. Map.hashCode is order-independent and needs no sorted copy. */
+    private fun progressVersion(runtime: MineRuntime): Long {
+        val state = runtime.state
+        val incident = state.incident
+        var hash = 17L * 31 + state.sequence
+        hash = hash * 31 + state.phase.ordinal
+        hash = hash * 31 + state.prospected
+        hash = hash * 31 + state.mined
+        hash = hash * 31 + state.loaded
+        hash = hash * 31 + state.routeIndex
+        hash = hash * 31 + state.incidentCursor
+        hash = hash * 31 + (incident?.type?.ordinal ?: -1)
+        hash = hash * 31 + (incident?.objectiveNonce ?: 0L)
+        hash = hash * 31 + (incident?.expedition?.stage?.ordinal ?: -1)
+        hash = hash * 31 + (incident?.progress ?: 0)
+        return (hash * 31 + state.minedByMaterial.hashCode()).and(Long.MAX_VALUE)
+    }
 
     private fun color(role: ObjectiveTargetRole): Color = COLORS[role.value] ?: run {
         val hash = role.value.hashCode().absoluteValue

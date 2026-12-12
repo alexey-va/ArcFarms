@@ -25,7 +25,12 @@ import ru.ruscrafting.farms.paper.mine.expedition.MineDisplayLighting
 /** Native carrier owns rider motion. Client-only body parts follow its observed pose. */
 internal class MineDriveRig(private val plugin: Plugin, private val tasks: WorksiteTaskPort? = null) {
     data class Rig(val cart: Minecart, val body: List<PacketBlockDisplay>, var heading: Float,
-        var phase: Float = 0f, var effectAt: Long = 0, var hintAt: Long = 0, val hitbox: Interaction? = null, var speed: Double = 0.0, var soundAt: Long = 0, var railSoundAt: Long = 0, val rail: Boolean = false, var maintenance: Boolean = false)
+        var phase: Float = 0f, var effectAt: Long = 0, var hintAt: Long = 0, val hitbox: Interaction? = null, var speed: Double = 0.0, var soundAt: Long = 0, var railSoundAt: Long = 0, val rail: Boolean = false, var maintenance: Boolean = false) {
+        var renderedAt: Location? = null
+        var renderedHeading: Float = 0f
+        var renderedPhase: Float = 0f
+        var renderedGlow: Boolean = false
+    }
     private val generationKey = NamespacedKey(plugin, "minedriverig_generation")
     private var generation = java.util.UUID.randomUUID().toString()
     private val tag = NamespacedKey(plugin, "mine_drive_carrier")
@@ -83,10 +88,15 @@ internal class MineDriveRig(private val plugin: Plugin, private val tasks: Works
 
     fun render(rig: Rig, running: Boolean) {
         if (running) rig.phase += .32f
-        val rotation = Quaternionf().rotateY(-Math.toRadians(rig.heading.toDouble()).toFloat())
-        val at = rig.cart.location.clone().also { it.yaw = 0f; it.pitch = 0f }
+        val at = rig.cart.location.also { it.yaw = 0f; it.pitch = 0f }
         rig.hitbox?.takeIf { it.location != at }?.teleport(at)
-        rig.body.zip(if(rig.rail) MineRailDriveModel.parts else MineDriveModel.parts).forEach { (display, part) ->
+        val glow = !rig.maintenance && rig.cart.passengers.isEmpty()
+        if (at == rig.renderedAt && rig.heading == rig.renderedHeading &&
+            rig.phase == rig.renderedPhase && glow == rig.renderedGlow) return
+        val rotation = Quaternionf().rotateY(-Math.toRadians(rig.heading.toDouble()).toFloat())
+        val parts = if (rig.rail) MineRailDriveModel.parts else MineDriveModel.parts
+        rig.body.forEachIndexed { index, display ->
+            val part = parts[index]
             val local = MineDisplayBlueprints.rotation(part, rig.phase)
             val rotated = Quaternionf(rotation).mul(local)
             val center = rotation.transform(MineDisplayBlueprints.center(part, rig.phase))
@@ -94,8 +104,12 @@ internal class MineDriveRig(private val plugin: Plugin, private val tasks: Works
             val pose = Transformation(corner, rotated, Vector3f(part.size), Quaternionf())
             if (display.transformation != pose) { display.interpolationDelay = 0; display.transformation = pose }
             if (display.location != at) display.teleport(at)
-            display.isGlowing = !rig.maintenance && rig.cart.passengers.isEmpty()
+            display.isGlowing = glow
         }
+        rig.renderedAt = at
+        rig.renderedHeading = rig.heading
+        rig.renderedPhase = rig.phase
+        rig.renderedGlow = glow
     }
 
     fun release(player: Player) {

@@ -144,7 +144,12 @@ internal object FarmDialogScreens {
                     .copy(width = 200), columns = 1,
             )
         }
-        val body = mutableListOf(PaperDialogBody(restyle(text(session.player, "intro.${session.menuId.value}")), 468))
+        val notice = content.expedition
+        val intro = if (notice == null) PaperDialogBody(restyle(text(session.player, "intro.${session.menuId.value}")), 468)
+        else DialogTables.filledBody(
+            rows = listOf(listOf(nativeBody(notice.status))), headers = null, width = 320, columnWeights = listOf(1),
+        )
+        val body = mutableListOf(intro)
         val farmShop = session.menuId == ArcFarmsMenuPlatform.FARM_PERKS
         if (content.summary.isNotEmpty()) body += DialogTables.filledBody(
             rows = nativeRows(content.summary).map { (label, value) -> listOf(label, value) },
@@ -160,6 +165,10 @@ internal object FarmDialogScreens {
             width = FARM_SHOP_TABLE_WIDTH, columns = DialogTables.Columns.LABEL_WIDE,
         )
         val buttons = mutableListOf<PaperDialogButton>()
+        notice?.travel?.let { travel ->
+            buttons += button("expedition", text(session.player, "expedition.travel"), nativeBody(notice.tooltip),
+                LabelStyle(TELEPORT, chevron = true), travel)
+        }
         var back: PaperDialogButton? = null
         rows.forEach { row ->
             val item = session.feedback[row.slot] ?: row.entry.item

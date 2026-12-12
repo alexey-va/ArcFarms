@@ -13,7 +13,17 @@ object MineFloorActivity {
     const val PUMP_STROKES = 4
 
     data class Pull(val x: Double, val z: Double, val distance: Double = 0.0)
-    data class Pump(val downAt: Long? = null, val nextStrokeAt: Long = 0L)
+    enum class PumpCue { HOLD, RELEASE, RETRY }
+
+    data class Pump(val downAt: Long? = null, val nextStrokeAt: Long = 0L) {
+        /** The grip and hint must signal the same release window as the input filter. */
+        fun cue(now: Long): PumpCue = when {
+            downAt == null -> PumpCue.HOLD
+            now - downAt > 1_800L -> PumpCue.RETRY
+            now - downAt >= 350L && now >= nextStrokeAt -> PumpCue.RELEASE
+            else -> PumpCue.HOLD
+        }
+    }
     data class Stroke(val state: Pump, val accepted: Boolean)
 
     /** A real, bounded walk in the pull lane; side-steps and position jumps do not raise cargo. */
@@ -29,7 +39,7 @@ object MineFloorActivity {
     fun pump(previous: Pump, sneaking: Boolean, now: Long): Stroke = when {
         sneaking && previous.downAt == null -> Stroke(previous.copy(downAt = now), false)
         !sneaking && previous.downAt != null -> {
-            val accepted = now >= previous.nextStrokeAt && now - previous.downAt in 350L..1_800L
+            val accepted = previous.cue(now) == PumpCue.RELEASE
             Stroke(Pump(nextStrokeAt = if (accepted) now + 450L else previous.nextStrokeAt), accepted)
         }
         else -> Stroke(previous, false)

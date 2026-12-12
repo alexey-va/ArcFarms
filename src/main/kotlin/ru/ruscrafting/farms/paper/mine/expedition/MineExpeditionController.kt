@@ -1,6 +1,7 @@
 package ru.ruscrafting.farms.paper.mine.expedition
 
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
 import ru.ruscrafting.farms.paper.worksite.captureLoadedEntities
 import org.bukkit.Bukkit
 import org.bukkit.Chunk
@@ -29,8 +30,12 @@ import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
+import ru.ruscrafting.farms.paper.navigation.MineExpeditionGate
+import ru.ruscrafting.farms.paper.navigation.MineExpeditionGates
+import ru.ruscrafting.farms.paper.navigation.MineExpeditionRoute
 import ru.ruscrafting.farms.paper.worksite.*
-import java.util.UUID
+
+internal const val MOTION_STEP_MILLIS = 400L
 
 /** Off-site incidents share travel, journals, HUD and domain checkpoints with ordinary mine work. */
 internal class MineExpeditionController(
@@ -45,8 +50,8 @@ internal class MineExpeditionController(
     private val locale: ArcFarmsLocale?,
     private val clock: () -> Long,
     private val tasks: WorksiteTaskPort? = null,
-) {
-    private data class Driver(val playerId: UUID, val stage: MineExpeditionStage, var nextStepAt: Long, var started: Boolean = false)
+) : MineExpeditionGates {
+    private val announced = mutableMapOf<String, String>()
     private val markers = MineExpeditionMarkers(plugin)
     private val factoryPresentation=MineFactoryPresentation(plugin,markers)
     private val editor = tasks?.let { MineFurnishingEditor(plugin,it,locale,world::allScenes,markers) }
@@ -56,11 +61,46 @@ internal class MineExpeditionController(
     private val machinery = MineExpeditionMachinery(plugin, { scene, changes -> world.project(scene, changes) }) { scene,id,p ->
         editor?.position(scene,id,p) ?: p
     }
-    private val drivers = mutableMapOf<String, Driver>()
+    private val drivers = MineExpeditionDrivers(machinery)
     private val projectedStage = mutableMapOf<String, MineExpeditionStage>()
     private data class FactoryResult(val until: Long, val model: String)
     private val factoryResults = mutableMapOf<Long, FactoryResult>()
     private var lastRetentionTick = 0L
+
+    override fun gateFor(player: Player): MineExpeditionGate? {
+        if (travel.busy(player)) return null
+        return registry.snapshot().mapNotNull { runtime ->
+            val incident = runtime.state.incident ?: return@mapNotNull null
+            val kind = MineExpeditionEngine.kind(incident.type) ?: return@mapNotNull null
+            if (!access.hasAccess(player, runtime.settings.permission)) return@mapNotNull null
+            val surface = surfacePoint(runtime)?.takeIf(runtime.region::contains) ?: return@mapNotNull null
+            val scene = world.scene(runtime)
+            if (scene != null && scene.contains(player.location)) return@mapNotNull null
+            val ready = portalReady(runtime, scene)
+            val route = MineExpeditionRoute(runtime.settings.id, runtime.state.sequence, incident.objectiveNonce, kind, ready)
+            MineExpeditionGate(route, surface, runtime.region)
+        }.maxByOrNull { it.route.ready }
+    }
+
+    private fun portalReady(runtime: MineRuntime, scene: MineExpeditionScene?): Boolean {
+        val current = runtime.state.incident?.expedition ?: return false
+        return scene != null && scene.ready && scene.placement.geometryVersion >= 2 &&
+            scene.world === runtime.region.world && scene.completedAt == 0L && current.stage != MineExpeditionStage.COMPLETE
+    }
+
+    /** One local invitation per opening. Late arrivals have the same shortcut in their guidance and menu. */
+    private fun invite(runtime: MineRuntime, scene: MineExpeditionScene) {
+        val messages = locale ?: return
+        val identity = scope(scene)
+        if (announced.put(runtime.settings.id, identity) == identity) return
+        for (player in runtime.region.world.players) {
+            if (!runtime.region.contains(player.location) || player.gameMode == GameMode.SPECTATOR ||
+                access.isAdminEditing(player) || !access.hasAccess(player, runtime.settings.permission)) continue
+            val name = messages.renderPath("mine.incident-name.${scene.kind.name.lowercase()}", player)
+            val go = render("route-join", player).clickEvent(ClickEvent.runCommand("/arcfarms expedition"))
+            player.sendMessage(render("route-invite", player, mapOf("name" to name)).appendSpace().append(go))
+        }
+    }
 
     fun configured(runtime: MineRuntime): Boolean = surfacePoint(runtime) != null
     fun available(type: MineIncidentType): Boolean = world.available(type)
@@ -83,8 +123,10 @@ internal class MineExpeditionController(
             incidents.abort(runtime)
             return
         }
+        val ready = portalReady(runtime, scene)
         markers.reconcile(gatewayScope(runtime), listOf(MineExpeditionMarkers.Target("enter", surface,
-            Material.LODESTONE, render(if (scene == null) "preparing" else "enter"))))
+            Material.LODESTONE, render(if (ready) "enter" else "preparing"), glowing = ready)))
+        if (ready && scene != null) invite(runtime, scene)
         if (scene?.ready == true) reconcileScene(runtime, scene, now)
     }
 
@@ -130,7 +172,9 @@ internal class MineExpeditionController(
             val id=if(current.stage==MineExpeditionStage.FACTORY_CRANE) "crane_control" else "assembly_socket"
             machinery.turn(scene,id,actions.operationPhase(scope,id,now))
         }
-        if (viewers.isNotEmpty()) machinery.animate(scene, current, now, actions.claimed(scope, current.stage, 0))
+        if (viewers.isNotEmpty() || scene.kind == MineExpeditionKind.DRILLING_ARK && scene.placement.geometryVersion >= 3) {
+            machinery.animate(scene, current, now, actions.claimed(scope, current.stage, 0), players)
+        }
         projectStage(scene, current)
         val targets = targets(scene, current)
         if (!pendingExperiment) actions.tick(scope, scene, current, targets, players, now,
@@ -148,19 +192,21 @@ internal class MineExpeditionController(
             val center = machinery.center(scene, current)
             if (player == null || center == null || player.location.distanceSquared(center) > 144.0 ||
                 (driver.started && !machinery.riding(scene, player))) {
-                drivers.remove(scope)
-                machinery.park(scene)
+                drivers.stop(scope)
             } else {
                 driver.nextStepAt = now + MOTION_STEP_MILLIS
                 val step = MineExpeditionEngine.advanceMotion(current, machinery.motionSteps(scene, current))
-                if (step.accepted) machinery.advance(scene, current, step.state, players).thenAccept { moved ->
-                    if (moved) {
-                        driver.started = true
-                        if (!commit(runtime, scene, player, current, step)) {
+                if (step.accepted) machinery.advance(scene, current, step.state, players, player).thenAccept { moved ->
+                    // A driver can disconnect while the next block projection is being journalled.
+                    if (drivers[scope] !== driver) {
+                        if (moved && world.scene(runtime) === scene && runtime.state.incident?.expedition == current)
                             machinery.rollback(scene, current)
-                            drivers.remove(scope)
-                        }
+                        return@thenAccept
                     }
+                    if (!moved) drivers.stop(scope)
+                    else if (!participant(runtime, scene, player) || !commit(runtime, scene, player, current, step)) {
+                        machinery.rollback(scene, current).thenRun { if (drivers[scope] === driver) drivers.stop(scope) }
+                    } else driver.started = true
                 }
             }
         }
@@ -175,10 +221,13 @@ internal class MineExpeditionController(
         }
         if (viewers.isEmpty()) return
         val activeTargets = (if (pendingExperiment) emptyList() else targets(scene, latest)).filterNot { target ->
-            target.target >= 0 && (
-                target.interaction == MineExpeditionInteraction.PICKUP && actions.claimed(scope, latest.stage, target.target) ||
-                (MineFactoryProgram.usesConnectedCrusherLine(scene.plan) || modernDescent(scene)) &&
-                    target.interaction == MineExpeditionInteraction.DELIVER && !actions.claimed(scope, latest.stage, target.target))
+            when (target.interaction) {
+                MineExpeditionInteraction.PICKUP -> actions.pickupIndex(scope, latest, target) == null
+                MineExpeditionInteraction.DELIVER -> target.target >= 0 &&
+                    (MineFactoryProgram.usesConnectedCrusherLine(scene.plan) || modernDescent(scene)) &&
+                    !actions.claimed(scope, latest.stage, target.target)
+                else -> false
+            }
         }
         val experimentTargets = experiments.targets(scene, latest, now)
         val visibleTargets = activeTargets.map { target -> marker(scene, latest, target, now) } + experimentTargets
@@ -271,9 +320,12 @@ internal class MineExpeditionController(
             interactive=target.interaction != MineExpeditionInteraction.BREAK)
     }
 
-    private fun exitMarkers(scene: MineExpeditionScene): List<MineExpeditionMarkers.Target> =
-        MineExpeditionPortalPolicy.returnStationIds(scene.plan).map { id -> MineExpeditionMarkers.Target("return_$id", scene.station(id),
-            Material.RECOVERY_COMPASS, render("exit"), glowing = scene.reserved || scene.completedAt != 0L) }
+    private fun exitMarkers(scene: MineExpeditionScene): List<MineExpeditionMarkers.Target> = buildList {
+        fun portal(id: String, at: Location) = MineExpeditionMarkers.Target("return_$id", at,
+            Material.RECOVERY_COMPASS, render("exit"), glowing = scene.reserved || scene.completedAt != 0L)
+        MineExpeditionPortalPolicy.returnStationIds(scene.plan).forEach { add(portal(it, scene.station(it))) }
+        MineExpeditionPortalPolicy.landingReturns(scene.plan).forEach { (id, point) -> add(portal(id, scene.at(point))) }
+    }
 
     fun onInteractEntity(event: PlayerInteractEntityEvent): Boolean {
         if (actions.owns(event.rightClicked)) { event.isCancelled = true; return true }
@@ -329,7 +381,10 @@ internal class MineExpeditionController(
         if (!near(player, scene.at(target.position), 5.0)) return
         actions.interact(scope(scene), scene, current, player, target, clock(),
             { step -> commit(runtime, scene, player, current, step) },
-            { drivers[scope(scene)] = Driver(player.uniqueId, current.stage, clock()) })
+            {
+                if (!drivers.start(scope(scene), scene, current, player, clock()))
+                    guidanceHint(runtime, player, clock())?.let { player.sendActionBar(it) }
+            })
     }
 
     fun onBreak(event: BlockBreakEvent): Boolean {
@@ -367,26 +422,44 @@ internal class MineExpeditionController(
 
     private fun enter(runtime: MineRuntime, player: Player) {
         val surface = surfacePoint(runtime) ?: return
-        val scene = world.scene(runtime)?.takeIf { it.ready && it.placement.geometryVersion >= 2 && it.world === runtime.region.world } ?: run {
-            player.sendActionBar(render("preparing", player)); return
-        }
-        if (!near(player, surface, 5.0) || !access.hasAccess(player, runtime.settings.permission)) return
-        val destination = MineExpeditionPortalPolicy.arrival(scene.kind, scene.station("entry"))
-        if (!destination.block.isPassable || !destination.clone().add(0.0, 1.0, 0.0).block.isPassable ||
-            !destination.clone().add(0.0, -1.0, 0.0).block.type.isSolid) {
+        if (!near(player, surface, 5.0) || !access.hasAccess(player, runtime.settings.permission) ||
+            player.gameMode == GameMode.SPECTATOR) return
+        val scene = world.scene(runtime)
+        val current = runtime.state.incident?.expedition
+        if (scene == null || current == null || !portalReady(runtime, scene)) {
             player.sendActionBar(render("preparing", player))
             return
         }
+        val destination = arrival(scene, current)
+        if (!scene.contains(destination) || !MineExpeditionPortalPolicy.safeArrival(destination)) {
+            player.sendActionBar(render("preparing", player))
+            return
+        }
+        val lease = scope(scene)
         travel.enter(WorksiteExpeditionTravel.EntryRequest(player, runtime.settings.id, runtime.state.sequence,
             runtime.settings.permission, surface, destination), stillValid = {
-                world.scene(runtime) === scene && scene.ready
+                // Both the scene and a parked lift can move or be reassigned during the durable return write.
+                val latest = runtime.state.incident?.expedition
+                world.scene(runtime) === scene && scope(scene) == lease && portalReady(runtime, scene) &&
+                    player.gameMode != GameMode.SPECTATOR && latest != null &&
+                    arrival(scene, latest) == destination && MineExpeditionPortalPolicy.safeArrival(destination)
             })
+    }
+
+    private fun arrival(scene: MineExpeditionScene, current: MineExpeditionState): Location {
+        if (scene.kind != MineExpeditionKind.LAST_DESCENT)
+            return MineExpeditionPortalPolicy.arrival(scene.kind, scene.station("entry"))
+        val driving = drivers[scope(scene)]?.stage == current.stage
+        val point = MineExpeditionPortalPolicy.descentArrival(scene.plan, current, driving)
+        return scene.at(point).apply {
+            yaw = if (MineExpeditionEngine.action(current) == MineExpeditionAction.MOTION) 180f else 90f
+        }
     }
 
     private fun exit(player: Player, scene: MineExpeditionScene) {
         actions.release(player)
         experiments.release(player)
-        machinery.release(player)
+        drivers.release(player)
         if (travel.retains(player)) travel.exit(player) else travel.evacuatePlayer(player, scene.surface)
     }
 
@@ -404,8 +477,7 @@ internal class MineExpeditionController(
             statePort.persistAsync()
         }
         if (step.state.stage != before.stage) {
-            drivers.remove(scope(scene))
-            machinery.park(scene)
+            drivers.stop(scope(scene))
             actions.clear(scope(scene))
             experiments.clear(scope(scene))
             machinery.sync(scene, step.state)
@@ -451,40 +523,36 @@ internal class MineExpeditionController(
         val incident = runtime.state.incident?.takeIf { MineExpeditionEngine.supports(it.type) } ?: return null
         val current = incident.expedition
         val scene = world.scene(runtime)
+        if (scene?.ready != true || current == null) return render("preparing", player)
+        if (!scene.contains(player.location)) return render("enter-hint", player)
+        val session = scope(scene)
+        experiments.hint(session, player, current, now)?.let { return it }
+        val connected = MineFactoryProgram.usesConnectedCrusherLine(scene.plan)
+        val lineHeat = connected && current.stage == MineExpeditionStage.FACTORY_HEAT
+        val heat = if (lineHeat) actions.factoryHeat(session) else null
+        if (heat?.ready == true) {
+            return locale?.renderPath("mine.expedition.factory-heat-ready", player, mapOf(
+                "progress" to Component.text((heat.progress * 100).toInt()),
+            )) ?: render("heat-ready", player)
+        }
+        actions.hint(session, player, now)?.let { return it }
         return when {
-            scene?.ready != true || current == null -> render("preparing", player)
-            !scene.contains(player.location) -> render("enter-hint", player)
-            experiments.hint(scope(scene), player, current, now) != null -> experiments.hint(scope(scene), player, current, now)
-            MineFactoryProgram.usesConnectedCrusherLine(scene.plan) &&
-                current.stage == MineExpeditionStage.FACTORY_HEAT && actions.factoryHeat(scope(scene))?.ready == true ->
-                locale?.renderPath("mine.expedition.factory-heat-ready", player, mapOf(
-                    "progress" to Component.text((actions.factoryHeat(scope(scene))!!.progress * 100).toInt()),
-                )) ?: render("heat-ready", player)
-            actions.hint(scope(scene), player, now) != null -> actions.hint(scope(scene), player, now)
-            MineFactoryProgram.usesConnectedCrusherLine(scene.plan) &&
-                MineFactoryProgram.chargeTransferPending(current) -> render("line.auto-feed", player)
-            MineFactoryProgram.usesConnectedCrusherLine(scene.plan) && current.stage in setOf(MineExpeditionStage.FACTORY_WATER,MineExpeditionStage.FACTORY_COAL) -> {
-                val checkpoint=targets(scene,current).firstOrNull()?.target?.coerceAtLeast(0) ?: 2
-                if (current.stage == MineExpeditionStage.FACTORY_WATER) return render("line.start", player)
-                val suffix=if(actions.carrying(player,scope(scene))) "-carry" else ""
-                val phase=if(current.stage==MineExpeditionStage.FACTORY_WATER) "commission" else "charge"
-                render("line.$phase-$checkpoint$suffix",player)
+            connected && MineFactoryProgram.chargeTransferPending(current) -> render("line.auto-feed", player)
+            connected && current.stage == MineExpeditionStage.FACTORY_WATER -> render("line.start", player)
+            connected && current.stage == MineExpeditionStage.FACTORY_COAL -> {
+                val checkpoint = targets(scene, current).firstOrNull()?.target?.coerceAtLeast(0) ?: 2
+                val suffix = if (actions.carrying(player, session)) "-carry" else ""
+                render("line.charge-$checkpoint$suffix", player)
             }
             MineFactoryProgram.pressTransferPending(scene.plan, current) -> render("line.auto-press", player)
-            actions.carrying(player, scope(scene)) -> render(if (current.stage == MineExpeditionStage.FACTORY_COAL) "fuel-carry" else if(current.stage == MineExpeditionStage.FACTORY_INSTALL) "iron-cart-carry" else "carry", player)
+            actions.carrying(player, session) -> render(if (current.stage == MineExpeditionStage.FACTORY_COAL) "fuel-carry" else if(current.stage == MineExpeditionStage.FACTORY_INSTALL) "iron-cart-carry" else "carry", player)
             current.stage == MineExpeditionStage.FACTORY_WATER -> render("program.${current.factoryProgram}", player)
             current.stage == MineExpeditionStage.FACTORY_COAL -> render("fuel-progress", player, progressValues(current, now))
-            current.stage == MineExpeditionStage.FACTORY_HEAT &&
-                MineFactoryProgram.usesConnectedCrusherLine(scene.plan) -> {
-                val heat = actions.factoryHeat(scope(scene)) ?: MineWorkshopHeat()
-                val key = when {
-                    heat.ready -> "heat-ready"
-                    heat.running -> "heat-progress"
-                    else -> "heat-start"
-                }
+            lineHeat -> {
+                val key = if (heat?.running == true) "heat-progress" else "heat-start"
+                val percent = Component.text(((heat?.progress ?: 0.0) * 100).toInt())
                 locale?.renderPath("mine.working.workshop.$key", player, mapOf(
-                    "progress" to Component.text((heat.progress * 100).toInt()),
-                    "temperature" to Component.text((heat.progress * 100).toInt()),
+                    "progress" to percent, "temperature" to percent,
                 )) ?: Component.text(key)
             }
             modernDescent(scene) -> render("stage.descent_v4_${current.stage.name.removePrefix("DESCENT_").lowercase()}", player)
@@ -497,15 +565,17 @@ internal class MineExpeditionController(
     fun guidanceTargets(runtime: MineRuntime, player: Player): List<WorksiteGuidanceTarget> {
         val scene = world.scene(runtime)
         val current = runtime.state.incident?.expedition
-        val positions = if (scene == null || current == null || !scene.contains(player.location)) {
+        val origin = player.location
+        val positions = if (scene == null || current == null || !scene.contains(origin)) {
             listOfNotNull(surfacePoint(runtime)?.let { "entry" to it })
         } else if (MineFactoryExperiments.pending(current).isNotEmpty()) {
             experiments.targets(scene, current, clock()).filter { it.glowing }
-                .sortedBy { it.location.distanceSquared(player.location) }.take(3).map { it.id to it.location }
-        } else targets(scene, current).filter { target ->
-            if (actions.carrying(player, scope(scene))) target.interaction == MineExpeditionInteraction.DELIVER
-            else target.interaction != MineExpeditionInteraction.DELIVER
-        }.sortedBy { scene.at(it.position).distanceSquared(player.location) }.take(3).map { it.id to scene.at(it.position) }
+                .sortedBy { it.location.distanceSquared(origin) }.take(3).map { it.id to it.location }
+        } else {
+            val session = scope(scene)
+            targets(scene, current).filter { actions.guides(session, current, player, it) }
+                .map { it.id to scene.at(it.position) }.sortedBy { it.second.distanceSquared(origin) }.take(3)
+        }
         return positions.map { (id, at) -> WorksiteGuidanceTarget("expedition_$id", ObjectiveTargetRole("expedition"),
             at, Color.fromRGB(255, 187, 77), columnParticles = 1, columnStep = 0.05) }
     }
@@ -600,8 +670,7 @@ internal class MineExpeditionController(
     fun rebuildStock(kind: ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionKind?): Int = world.rebuildStock(kind)
 
     fun releasePlayer(player: Player, reason: WorksitePlayerReleaseReason) {
-        actions.release(player); experiments.release(player); machinery.release(player)
-        drivers.entries.removeIf { it.value.playerId == player.uniqueId }
+        actions.release(player); experiments.release(player); drivers.release(player)
         when (reason) {
             WorksitePlayerReleaseReason.QUIT, WorksitePlayerReleaseReason.DEATH,
             WorksitePlayerReleaseReason.RELOAD, WorksitePlayerReleaseReason.SHUTDOWN -> travel.quit(player)
@@ -611,14 +680,17 @@ internal class MineExpeditionController(
 
     fun beforeReload() { cleanupVisuals(); world.beforeReload() }
     fun cleanup(shutdown: Boolean = false) { cleanupVisuals(); if (shutdown) { editor?.close(); world.close() } else world.beforeReload() }
-    private fun cleanupVisuals() { factoryResults.clear(); factoryPresentation.cleanup(); descentPresentation.cleanup(); editor?.cancelPreviews(); actions.cleanup(); experiments.cleanup(); markers.cleanup(); machinery.cleanup(); drivers.clear(); projectedStage.clear() }
+    private fun cleanupVisuals() { announced.clear(); factoryResults.clear(); factoryPresentation.cleanup(); descentPresentation.cleanup(); editor?.cancelPreviews(); actions.cleanup(); experiments.cleanup(); markers.cleanup(); machinery.cleanup(); drivers.clear(); projectedStage.clear() }
     private fun clearScene(scene: MineExpeditionScene) {
         markers.clear("result:${scene.journalSequence}")
         factoryPresentation.clear(scene)
         markers.clear(scope(scene)); descentPresentation.clear(scene); actions.clear(scope(scene)); experiments.clear(scope(scene)); machinery.clear(scene)
-        drivers.remove(scope(scene)); projectedStage.remove(scope(scene))
+        drivers.stop(scope(scene)); projectedStage.remove(scope(scene))
     }
-    private fun clearGateway(runtime: MineRuntime) = markers.clear(gatewayScope(runtime))
+    private fun clearGateway(runtime: MineRuntime) {
+        announced.remove(runtime.settings.id)
+        markers.clear(gatewayScope(runtime))
+    }
     private fun targets(scene: MineExpeditionScene, state: MineExpeditionState) =
         MineExpeditionObjectives.targets(scene.plan, state, machinery.localCenter(scene, state)).map { target ->
             if (target.interaction == MineExpeditionInteraction.BREAK || target.id=="drive") target
@@ -655,7 +727,6 @@ internal class MineExpeditionController(
     private fun gatewayScope(runtime: MineRuntime) = "gate:${runtime.settings.id}"
 
     private companion object {
-        const val MOTION_STEP_MILLIS = 400L
         const val MIN_RETAIN_MILLIS = 60_000L
         const val MAX_RETAIN_MILLIS = 300_000L
         const val WARNING_MILLIS = 15_000L

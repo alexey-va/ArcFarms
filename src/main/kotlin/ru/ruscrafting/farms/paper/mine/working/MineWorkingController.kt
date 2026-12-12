@@ -23,6 +23,8 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.logging.Level
 
+internal data class MineDriveCue(val key: String, val at: Location? = null, val done: Int = 0)
+
 /** Owns one foreground lateral-working journey; mining orders and rewards stay in their existing owners. */
 internal class MineWorkingController(
     private val registry: MineRuntimeRegistry,
@@ -295,7 +297,9 @@ internal class MineWorkingController(
             MineWorkingStage.LAY_TRACK -> {
                 val index = target.id.toIntOrNull() ?: return
                 if (!equipment.has(runtime, player, "rails")) {
-                    equipment.issue(runtime, player, "rails", Material.RAIL, cargo = false)
+                    if (equipment.issue(runtime, player, "rails", Material.RAIL, cargo = false)) {
+                        player.playSound(target.position.location(player.world), Sound.ITEM_ARMOR_EQUIP_IRON, 0.5f, 1.25f)
+                    }
                     return
                 }
                 advance(runtime, player, index, scene.plan.rails.size)
@@ -338,6 +342,12 @@ internal class MineWorkingController(
             }
         }
         if (!step.accepted || !pendingSaves.add(runtime.settings.id)) return
+        val trackPoint = when (working.stage) {
+            MineWorkingStage.CLEAR_TRACK -> world.scene(runtime)?.plan?.rubble?.getOrNull(target)
+            MineWorkingStage.LAY_TRACK -> world.scene(runtime)?.plan?.rails?.getOrNull(target)
+            MineWorkingStage.TEST_TRACK -> world.scene(runtime)?.plan?.cartRoute?.getOrNull(target)
+            else -> null
+        }
         if (step.finished || step.state.stage != working.stage) equipment.clear(runtime)
         val sequence = runtime.state.sequence
         val nonce = incident.objectiveNonce
@@ -362,8 +372,15 @@ internal class MineWorkingController(
                     return@runSync
                 }
                 if (!step.finished) world.scene(runtime)?.let { presentation.reconcile(runtime, it) }
-                player.playSound(player.location, if (working.stage == MineWorkingStage.HEAT) Sound.BLOCK_FIRE_EXTINGUISH
-                    else Sound.BLOCK_ANVIL_USE, 0.5f, 1.2f)
+                if (!player.isOnline || player.world !== runtime.region.world) return@runSync
+                val at = trackPoint?.location(player.world) ?: player.location
+                when (working.stage) {
+                    MineWorkingStage.CLEAR_TRACK -> player.playSound(at, Sound.BLOCK_STONE_BREAK, 0.6f, 1.05f)
+                    MineWorkingStage.LAY_TRACK -> player.playSound(at, Sound.BLOCK_METAL_PLACE, 0.5f, 1.15f)
+                    MineWorkingStage.TEST_TRACK -> player.playSound(at, Sound.BLOCK_TRIPWIRE_CLICK_ON, 0.3f, 0.9f)
+                    MineWorkingStage.HEAT -> player.playSound(at, Sound.BLOCK_FIRE_EXTINGUISH, 0.5f, 1.2f)
+                    else -> player.playSound(at, Sound.BLOCK_ANVIL_USE, 0.5f, 1.2f)
+                }
             }
         }
     }
@@ -436,13 +453,44 @@ internal class MineWorkingController(
             runtime.settings.id !in retiring && world.isReady(runtime) }
     }
 
-    fun guidanceHint(runtime: MineRuntime, player: Player, now: Long): net.kyori.adventure.text.Component? =
-        if (participant(runtime, player)) presentation.stageHint(runtime, player, now)
-        else presentation.entryHint(runtime, player)
+    /** Only the driver of an operable machine should be sent to the far diamond chamber. */
+    private fun driveCue(runtime: MineRuntime, player: Player): MineDriveCue? {
+        val zone = runtime.settings.id
+        val cart = drive.location(zone) ?: return MineDriveCue("preparing")
+        if (kotlin.math.abs(player.location.y - cart.y) > 4.0) return MineDriveCue("entry")
+        val incident = runtime.state.incident ?: return null
+        val service = incident.working?.drive?.rail?.service
+        val driver = drive.driver(zone)
+        if (driver == player) return when (service?.kind) {
+            MineRailServiceKind.JAM -> MineDriveCue("rail-jammed")
+            MineRailServiceKind.CASSETTE -> MineDriveCue("rail-empty")
+            null -> null
+        }
+        if (service != null) return railService?.guidance(runtime, player, service) ?: MineDriveCue("preparing")
+        if (driver != null) return MineDriveCue("drive-occupied")
+        val key = if (incident.type == MineIncidentType.RAIL_EXTENSION) "rail-board" else "drive-board"
+        return MineDriveCue(key, cart.add(0.0, .7, 0.0))
+    }
+
+    fun guidanceHint(runtime: MineRuntime, player: Player, now: Long): Component? {
+        if (!participant(runtime, player)) return presentation.entryHint(runtime, player)
+        if (isDrive(runtime)) driveCue(runtime, player)?.let { cue ->
+            if (cue.key == "entry") return presentation.entryHint(runtime, player)
+            return presentation.text(cue.key, player, mapOf("done" to Component.text(cue.done)))
+        }
+        return presentation.stageHint(runtime, player, now)
+    }
 
     fun guidanceTargets(runtime: MineRuntime, player: Player): List<WorksiteGuidanceTarget> {
         val scene = world.scene(runtime) ?: return emptyList()
-        val targets = if (participant(runtime, player)) presentation.targets(runtime, scene)
+        val participating = participant(runtime, player)
+        val cue = if (participating && isDrive(runtime)) driveCue(runtime, player) else null
+        if (cue != null && cue.key != "entry") {
+            val at = cue.at ?: return emptyList()
+            return listOf(WorksiteGuidanceTarget("working_${cue.key}", ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole("working"),
+                at, org.bukkit.Color.fromRGB(255, 183, 65)))
+        }
+        val targets = if (participating && cue == null) presentation.targets(runtime, scene)
             else listOf(MineWorkingTarget("entry", scene.plan.entrance.copy(y = scene.floor + 1), "entry"))
         return targets.take(3).map { target -> WorksiteGuidanceTarget(
             "working_${target.id}", ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole("working"),

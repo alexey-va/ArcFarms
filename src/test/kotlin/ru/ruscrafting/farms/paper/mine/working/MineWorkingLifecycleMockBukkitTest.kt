@@ -337,6 +337,25 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
             registry, placement, sceneWorld, incidents, equipment, presentation, travel, access, state, tasks, { 2_000L }, drive = drive, railService=railService,
         )
 
+        val zone = runtime.settings.id
+        val board = if (driveType == MineIncidentType.RAIL_EXTENSION) "rail-board" else "drive-board"
+        every { drive.location(zone) } answers { to.clone() }
+        every { drive.driver(zone) } returns null
+        every { presentation.targets(runtime, scene) } returns listOf(
+            MineWorkingTarget("drive-goal", WorksitePosition(world.name, 5, 65, 36), "drive_goal"))
+        controller.guidanceHint(runtime, player, 2_000L)
+        verify(exactly = 1) { presentation.text(board, player, any()) }
+        val seat = controller.guidanceTargets(runtime, player).single()
+        seat.id shouldBe "working_$board"
+        seat.position shouldBe to.clone().add(0.0, .7, 0.0)
+        every { drive.driver(zone) } returns paper.server.addPlayer("OtherMiner")
+        controller.guidanceTargets(runtime, player).shouldBeEmpty()
+        controller.guidanceHint(runtime, player, 2_000L)
+        verify(exactly = 1) { presentation.text("drive-occupied", player, any()) }
+        every { drive.driver(zone) } returns player
+        controller.guidanceTargets(runtime, player).single().id shouldBe "working_drive-goal"
+        every { drive.driver(zone) } returns null
+
         val event = PlayerMoveEvent(player, from, to)
         controller.guardMovement(event) shouldBe false
         event.isCancelled shouldBe false

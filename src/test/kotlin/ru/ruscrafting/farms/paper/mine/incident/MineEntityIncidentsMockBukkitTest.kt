@@ -130,9 +130,17 @@ class MineEntityIncidentsMockBukkitTest : FunSpec({
 
         graph.gasLeak.start(runtime, required = 2, now = 1_000L) shouldBe true
         val healthBeforeGas = player.health
-        graph.incidentSet.tick(runtime, 1_001L, listOf(player))
+        val vent = runtime.state.objective!!.targets.first().position
+        val edge = paper.server.addPlayer("Edge")
+        val outside = paper.server.addPlayer("Outside")
+        edge.teleport(Location(world, vent.x + .5, vent.y + 1.0, vent.z + .5 + 6.5))
+        outside.teleport(edge.location.clone().add(.0, .0, .1))
+        graph.incidentSet.tick(runtime, 1_001L, listOf(player, edge, outside))
         player.health shouldBe healthBeforeGas - 1.0
         player.hasPotionEffect(PotionEffectType.NAUSEA) shouldBe true
+        edge.health shouldBe healthBeforeGas - 1.0
+        outside.health shouldBe healthBeforeGas
+        outside.hasPotionEffect(PotionEffectType.NAUSEA) shouldBe false
         graph.incidentSet.tick(runtime, 1_500L, listOf(player))
         player.health shouldBe healthBeforeGas - 1.0
         effects.count(MineIncidentEntityKind.GAS_MARKER) shouldBe 4

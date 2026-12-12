@@ -699,11 +699,12 @@ internal class MineExpeditionWorld(
 
     private fun failPreparation(key: Long, failure: Throwable) {
         pending.remove(key)?.leases?.forEach { lease -> runCatching(lease::close) }
-        failures[key] = (System.currentTimeMillis() + 30_000L) to (failure.message ?: failure.javaClass.simpleName)
-        state.log(Level.WARNING, "Mine expedition preparation failed journal=$key retryInSeconds=30", failure)
+        failures[key] = (System.currentTimeMillis() + PREPARATION_RETRY_MILLIS) to (failure.message ?: failure.javaClass.simpleName)
+        state.log(Level.WARNING, "Mine expedition preparation failed journal=$key retryInSeconds=${PREPARATION_RETRY_MILLIS / 1_000L}", failure)
     }
 
     companion object {
+        const val PREPARATION_RETRY_MILLIS = 30_000L
         const val MAX_CHUNK_REQUESTS = 8
         const val FACTORY_STATIC_JOURNAL = 18L
         private const val FACTORY_FLOOR_BATCH = 128

@@ -2,6 +2,7 @@ package ru.ruscrafting.farms.paper.mine.incident.creature
 
 import net.kyori.adventure.text.Component
 import org.bukkit.Chunk
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Particle
 import org.bukkit.Sound
@@ -57,6 +58,15 @@ internal class MineCreatureNestIncident(
         }
         tick(runtime, emptyList(), now)
         return true
+    }
+
+    fun guidancePosition(runtime: MineRuntime, targetId: String): Location? {
+        if (!active(runtime)) return null
+        val target = runtime.state.objective?.target(targetId) ?: return null
+        if (target.role.value != CREATURE_ROLE || target.status == ObjectiveTargetStatus.COMPLETED) return null
+        val id = entities[key(runtime)]?.get(MineIncidentEntityKind.CREATURE)?.get(targetId) ?: return null
+        val creature = effects.entity(id)?.takeIf { it.isValid && !it.isDead } ?: return null
+        return creature.location.takeIf { it.world === runtime.region.world && runtime.region.contains(it) }
     }
 
     fun defeat(runtime: MineRuntime, targetId: String, player: Player): Boolean {
@@ -177,7 +187,7 @@ internal class MineCreatureNestIncident(
                     brood.points[id] = point
                     val entity = effects.spawn(runtime, MineIncidentEntityKind.CREATURE, id, point)
                     tracked(runtime, MineIncidentEntityKind.CREATURE)[id] = entity
-                    effects.entity(entity)?.let { applyPresentation(it, MineIncidentEntityKind.CREATURE) }
+                    effects.entity(entity)?.let { applyPresentation(it, MineIncidentEntityKind.CREATURE, isBrood = true) }
                 }
             }
         }
@@ -204,11 +214,16 @@ internal class MineCreatureNestIncident(
         val current = tracked(runtime, kind)
         current.entries.removeIf { (_, id) -> effects.entity(id) == null }
         current.putAll(effects.reconcileChunk(runtime, chunk, kind, expected))
-        current.values.mapNotNull(effects::entity).forEach { applyPresentation(it, kind) }
+        val brood = broods[key(runtime)]?.points.orEmpty()
+        current.forEach { (targetId, uuid) ->
+            effects.entity(uuid)?.let { applyPresentation(it, kind, isBrood = targetId in brood) }
+        }
     }
 
-    private fun applyPresentation(entity: Entity, kind: MineIncidentEntityKind) {
+    private fun applyPresentation(entity: Entity, kind: MineIncidentEntityKind, isBrood: Boolean) {
         if (kind == MineIncidentEntityKind.CREATURE && entity is org.bukkit.entity.LivingEntity) {
+            // Only the original pests count towards the objective.
+            entity.isGlowing = !isBrood
             // Two fully charged iron-pickaxe strikes. Reconciliation must never heal a wounded pest.
             entity.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH)?.baseValue = 8.0
             entity.health = minOf(entity.health, 8.0)
@@ -217,7 +232,7 @@ internal class MineCreatureNestIncident(
             entity.equipment?.armorContents = arrayOfNulls(4)
         }
         val path = when (kind) {
-            MineIncidentEntityKind.CREATURE -> "mine.creature-nest.creature-name"
+            MineIncidentEntityKind.CREATURE -> if (isBrood) "mine.creature-nest.brood-name" else "mine.creature-nest.creature-name"
             MineIncidentEntityKind.CREATURE_NEST_HITBOX -> "mine.creature-nest.nest-name"
             else -> return
         }

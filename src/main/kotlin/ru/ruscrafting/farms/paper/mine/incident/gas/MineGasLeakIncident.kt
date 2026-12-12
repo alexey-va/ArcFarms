@@ -1,6 +1,7 @@
 package ru.ruscrafting.farms.paper.mine.incident.gas
 
 import org.bukkit.GameMode
+import org.bukkit.Location
 import org.bukkit.Particle
 import org.bukkit.Sound
 import org.bukkit.entity.Player
@@ -51,42 +52,49 @@ internal class MineGasLeakIncident(
         val session = sessions[runtime.settings.id]
             ?.takeIf { it.sequence == runtime.state.sequence && it.nonce == runtime.state.incident?.objectiveNonce }
             ?: Session(runtime.state.sequence, runtime.state.incident!!.objectiveNonce).also { sessions[runtime.settings.id] = it }
+        val hazardDue = session.lastHazardAt?.let { now - it >= HAZARD_PERIOD_MILLIS } ?: true
+        val cloudDue = now - session.lastCloudAt >= CLOUD_PERIOD_MILLIS
+        if (!hazardDue && !cloudDue) return
+        if (hazardDue) session.lastHazardAt = now
+        val viewers = participants.mapNotNull { player ->
+            if (!player.isOnline || player.isDead || player.gameMode == GameMode.SPECTATOR ||
+                player.world !== runtime.region.world) null else player to player.location
+        }
+        if (viewers.isEmpty()) return
         val points = targets.map { target ->
-            org.bukkit.Location(runtime.region.world, target.position.x + 0.5, target.position.y + 1.0, target.position.z + 0.5)
+            Location(runtime.region.world, target.position.x + 0.5, target.position.y + 1.0, target.position.z + 0.5)
         }
-        val viewers = participants.filter { player ->
-            player.isOnline && !player.isDead && player.gameMode != GameMode.SPECTATOR &&
-                player.world === runtime.region.world
-        }
-        if (session.lastHazardAt?.let { now - it < HAZARD_PERIOD_MILLIS } == true) {
-            renderClouds(session, points, viewers, now)
-            return
-        }
-        session.lastHazardAt = now
-        viewers.forEach { player ->
-            val source = points.minByOrNull { it.distanceSquared(player.location) } ?: return@forEach
-            if (source.distanceSquared(player.location) > HAZARD_RADIUS_SQUARED) return@forEach
-            if (player.gameMode != GameMode.CREATIVE) {
+        if (hazardDue) viewers.forEach { (player, at) ->
+            if (player.gameMode != GameMode.CREATIVE && points.any { it.distanceSquared(at) <= HAZARD_RADIUS_SQUARED }) {
                 player.damage(HIT_DAMAGE)
                 player.addPotionEffect(PotionEffect(PotionEffectType.NAUSEA, NAUSEA_DURATION_TICKS, 0, true, false, true))
             }
         }
-        renderClouds(session, points, viewers, now)
+        if (cloudDue) {
+            session.lastCloudAt = now
+            renderClouds(points, viewers, now)
+        }
     }
 
-    private fun renderClouds(session: Session, points: Collection<org.bukkit.Location>, viewers: Collection<Player>, now: Long) {
-        if (viewers.isEmpty() || now - session.lastCloudAt < 250L) return
-        session.lastCloudAt = now
-        val lobes = MineGasCloudGeometry.sample(now)
+    private fun renderClouds(points: List<Location>, viewers: List<Pair<Player, Location>>, now: Long) {
+        val lobes by lazy(LazyThreadSafetyMode.NONE) {
+            MineGasCloudGeometry.sample(now).map { lobe ->
+                lobe to Particle.DustOptions(org.bukkit.Color.fromRGB(lobe.color), lobe.size)
+            }
+        }
         points.take(4).forEach { point ->
-            viewers.filter { it.location.distanceSquared(point) <= VIEW_RADIUS_SQUARED }.forEach { player ->
+            val nearby = viewers.mapNotNull { (player, at) -> player.takeIf { at.distanceSquared(point) <= VIEW_RADIUS_SQUARED } }
+            if (nearby.isEmpty()) return@forEach
+            val plume = point.clone().add(0.0, .35, 0.0)
+            nearby.forEach { player ->
                 // A narrow hissing source ties the rolling banks to the actual vent control.
                 player.spawnParticle(Particle.SMOKE, point, 8, .13, .2, .13, .025)
-                player.spawnParticle(Particle.CLOUD, point.clone().add(0.0, .35, 0.0), 4, .25, .2, .25, .018)
-                lobes.forEach { lobe ->
-                    val at = point.clone().add(lobe.x, lobe.y, lobe.z)
-                    player.spawnParticle(Particle.DUST, at, 5, lobe.spread, .24, lobe.spread, 0.0,
-                        Particle.DustOptions(org.bukkit.Color.fromRGB(lobe.color), lobe.size))
+                player.spawnParticle(Particle.CLOUD, plume, 4, .25, .2, .25, .018)
+            }
+            lobes.forEach { (lobe, dust) ->
+                val at = point.clone().add(lobe.x, lobe.y, lobe.z)
+                nearby.forEach { player ->
+                    player.spawnParticle(Particle.DUST, at, 5, lobe.spread, .24, lobe.spread, 0.0, dust)
                     player.spawnParticle(Particle.CLOUD, at, if (lobe.wisps) 2 else 1, .55, .25, .55, .008)
                 }
             }
@@ -98,6 +106,7 @@ internal class MineGasLeakIncident(
             runtime.state.incident?.type == MineIncidentType.GAS_LEAK
 
     private companion object {
+        const val CLOUD_PERIOD_MILLIS = 250L
         const val HAZARD_PERIOD_MILLIS = 1_000L
         const val HAZARD_RADIUS_SQUARED = 6.5 * 6.5
         const val VIEW_RADIUS_SQUARED = 40.0 * 40.0

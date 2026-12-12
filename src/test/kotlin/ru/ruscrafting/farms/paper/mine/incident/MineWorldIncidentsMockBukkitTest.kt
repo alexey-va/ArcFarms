@@ -123,7 +123,9 @@ class MineWorldIncidentsMockBukkitTest : FunSpec({
         initial.all { position -> world.getBlockAt(position.x, position.y - 1, position.z).type == Material.STONE } shouldBe true
         val source = initial.first()
         val sourceBlock = world.getBlockAt(source.x, source.y, source.z)
+        val sourceCenter = Location(world, source.x + .5, source.y + .5, source.z + .5)
         sourceBlock.type shouldBe Material.WATER
+        graph.flooding.guidancePosition(runtime) shouldBe sourceCenter
         sourceBlock.blockData.asString shouldBe "minecraft:water[level=0]"
         initial.drop(1).all { position -> world.getBlockAt(position.x, position.y, position.z).type == Material.AIR } shouldBe true
         graph.module.tick(31_000L)
@@ -131,11 +133,18 @@ class MineWorldIncidentsMockBukkitTest : FunSpec({
         sourceBlock.blockData.asString shouldBe "minecraft:water[level=0]"
 
         val persisted = runtime.state
+        // Simulate fluid ticks drying the breach before the original scooper can be credited.
+        sourceBlock.type = Material.AIR
+        graph.flooding.guidancePosition(runtime) shouldBe null
         val restartedPort = immediateMinePort()
         val restarted = worldGraph(paper, journal, items, "FloodB", persisted, restartedPort)
         val restartedRuntime = restarted.registry.byId("old_shafts")!!
         index(restarted, restartedRuntime, floors.map { MineIndexedTarget(it.position(), setOf(MineAnchorRole.NEST)) })
+        restarted.flooding.reconcile(restartedRuntime) shouldBe 0
         restarted.flooding.waterPositions(restartedRuntime) shouldContainExactlyInAnyOrder initial
+        initial.count { it.blockType() == Material.WATER } shouldBe 1
+        restarted.flooding.guidancePosition(restartedRuntime) shouldBe sourceCenter
+        restartedRuntime.state.incident!!.progress shouldBe 0
 
         val player = paper.server.addPlayer("PumpOperator")
         restarted.incidentSet.tick(restartedRuntime, 1_001L, emptyList())
@@ -157,6 +166,9 @@ class MineWorldIncidentsMockBukkitTest : FunSpec({
         restarted.incidentSet.onBucketFill(denied) shouldBe true
         denied.isCancelled shouldBe true
         restarted.flooding.waterPositions(restartedRuntime).toSet() shouldBe beforeScoops
+        val flow = beforeScoops.drop(1).first()
+        val flowing = world.getBlockAt(flow.x, flow.y, flow.z)
+        flowing.setType(Material.WATER, false)
         val firstEvent = PlayerInteractEvent(
             feedback, Action.RIGHT_CLICK_BLOCK, ItemStack(Material.BUCKET),
             world.getBlockAt(first.x, first.y, first.z), BlockFace.UP, EquipmentSlot.HAND,
@@ -167,6 +179,8 @@ class MineWorldIncidentsMockBukkitTest : FunSpec({
         verify(exactly = 1) { feedback.playSound(any<Location>(), Sound.BLOCK_WATER_AMBIENT, 0.75f, 1.15f) }
         restartedRuntime.state.phase shouldBe MinePhase.INCIDENT
         restarted.flooding.waterPositions(restartedRuntime).size shouldBe beforeScoops.size - 1
+        restarted.flooding.guidancePosition(restartedRuntime) shouldBe Location(world, flow.x + .5, flow.y + .5, flow.z + .5)
+        flowing.type = Material.AIR
         while (restartedRuntime.state.phase == MinePhase.INCIDENT) {
             val next = restarted.flooding.waterPositions(restartedRuntime).first()
             val water = world.getBlockAt(next.x, next.y, next.z)
@@ -186,6 +200,7 @@ class MineWorldIncidentsMockBukkitTest : FunSpec({
             restarted.flooding.waterPositions(restartedRuntime).size shouldBe before - 1
         }
         restartedRuntime.state.phase shouldBe MinePhase.MINING
+        restarted.flooding.guidancePosition(restartedRuntime) shouldBe null
         initial.all { world.getBlockAt(it.x, it.y, it.z).type == Material.AIR } shouldBe true
     }
 

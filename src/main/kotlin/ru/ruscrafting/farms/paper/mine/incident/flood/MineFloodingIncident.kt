@@ -1,12 +1,12 @@
 package ru.ruscrafting.farms.paper.mine.incident.flood
 
 import org.bukkit.Bukkit
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Sound
 import org.bukkit.entity.Player
 import org.bukkit.event.block.Action
 import org.bukkit.event.player.PlayerInteractEvent
-import org.bukkit.block.data.Levelled
 import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.MinePhase
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetCandidate
@@ -23,6 +23,7 @@ import ru.ruscrafting.farms.paper.mine.incident.blockType
 import ru.ruscrafting.farms.paper.mine.incident.floodFootprint
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
 import ru.ruscrafting.farms.paper.mine.recovery.MineIncidentBlockJournal
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Level
 import kotlin.math.absoluteValue
@@ -39,10 +40,14 @@ internal class MineFloodingIncident(
     private val candidateStock: ru.ruscrafting.farms.paper.mine.incident.MineIncidentCandidateStock? = null,
 ) {
     private val pendingScoops = mutableSetOf<String>()
-    private val drainedPositions = mutableMapOf<String, MutableSet<WorksitePosition>>()
     private val pendingPreparations = ConcurrentHashMap.newKeySet<String>()
 
-    private val lastScoopers = mutableMapOf<String, java.util.UUID>()
+    private class Session {
+        var lastScooper: UUID? = null
+        var water: WorksitePosition? = null
+    }
+
+    private val sessions = mutableMapOf<String, Session>()
 
     fun ensureKit(runtime: MineRuntime, player: Player) {
         if (!active(runtime) || access.isAdminEditing(player) || !access.hasAccess(player, runtime.settings.permission) ||
@@ -84,7 +89,7 @@ internal class MineFloodingIncident(
         // Flooding is one local obstruction, like cave-in, rather than several remote water rooms.
         if (!incidents.start(runtime, type, 1, now, listOf(candidate))) return false
         stock.discardFloodCandidate(runtime, position)
-        clearDrained(runtime)
+        clearSession(runtime)
         reconcile(runtime)
         return true
     }
@@ -98,15 +103,11 @@ internal class MineFloodingIncident(
             ?: event.clickedBlock ?: return false
         val runtime = registry.at(clicked.location) ?: return false
         if (!active(runtime)) return false
+        if (clicked.type != Material.WATER) return false
         val position = WorksitePosition(clicked.world.name, clicked.x, clicked.y, clicked.z)
-        val target = runtime.state.objective?.targets?.firstOrNull {
-            it.status != ObjectiveTargetStatus.COMPLETED &&
-                (it.position == position || position in runtime.floodFootprint(it.position))
-        } ?: return false
-        if (event.item?.type != Material.BUCKET || clicked.type != Material.WATER) return false
+        if (position !in waterPositions(runtime)) return false
         event.isCancelled = true
-        val drained = drainAt(runtime, target.id, position, event.player)
-        if (!drained) return true
+        drainAt(runtime, position, event.player)
         return true
     }
 
@@ -115,44 +116,56 @@ internal class MineFloodingIncident(
         val runtime = registry.at(block.location) ?: return false
         if (!active(runtime) || event.bucket != Material.BUCKET) return false
         val position = WorksitePosition(block.world.name, block.x, block.y, block.z)
-        val target = runtime.state.objective?.targets?.firstOrNull {
-            it.status != ObjectiveTargetStatus.COMPLETED && position in runtime.floodFootprint(it.position)
-        } ?: return false
+        if (position !in waterPositions(runtime)) return false
         event.isCancelled = true
         if (event.player.world === block.world && event.player.location.distanceSquared(block.location) <= 36.0) {
-            drainAt(runtime, target.id, position, event.player)
+            drainAt(runtime, position, event.player)
         }
         return true
     }
 
     fun reconcile(runtime: MineRuntime): Int {
         if (!active(runtime)) {
-            clearDrained(runtime)
+            clearSession(runtime)
             return 0
         }
         val key = incidentKey(runtime)
         // Journal persistence completes before the recovery callback applies water.
         // Do not replay those records while that first mutation is still pending.
-        if (key in pendingPreparations) return 0
-        val existing = journal.positions(runtime, INCIDENT_ID).toSet()
-        val drained = drainedPositions.getOrPut(incidentKey(runtime), ::linkedSetOf)
-        val missing = mutableListOf<Pair<Int, WorksitePosition>>()
-        runtime.state.objective?.targets.orEmpty().mapIndexed { targetIndex, target -> targetIndex to target }
-            .filter { (_, target) -> target.status != ObjectiveTargetStatus.COMPLETED }
-            .flatMap { (targetIndex, target) ->
-                runtime.floodFootprint(target.position).mapIndexed { offsetIndex, position ->
-                    targetIndex * FLOOD_JOURNAL_STRIDE + offsetIndex to position
+        if (key in pendingPreparations || pendingScoops.any { it.startsWith("$key:") }) return 0
+        val target = runtime.state.objective?.targets?.singleOrNull()
+            ?.takeIf { it.status != ObjectiveTargetStatus.COMPLETED } ?: return 0
+        // The journal is the exact footprint of this one breach. Never expand it after a scoop.
+        val existing = waterPositions(runtime)
+        if (existing.isNotEmpty()) {
+            val session = sessions.getOrPut(key, ::Session)
+            session.water = null
+            var dry = true
+            for (position in existing) {
+                when (position.blockType()) {
+                    Material.AIR -> continue
+                    Material.WATER -> {
+                        session.water = position
+                        return 0
+                    }
+                    else -> dry = false // Unloaded or changed blocks are not proof that the water receded.
                 }
             }
-            .distinctBy { (_, position) -> position }.forEach { (ordinal, position) ->
-                if (position in existing) {
-                    // Flow levels and temporarily dry cells belong to vanilla fluid physics.
-                } else if (position.blockType() == Material.AIR && position !in drained && existing.isEmpty()) {
-                    missing += ordinal to position
-                } else if (position.blockType() == Material.AIR && existing.isNotEmpty()) {
-                    // A missing cell after a durable water record is a completed scoop.
-                    drained += position
+            if (dry) {
+                val player = session.lastScooper?.let { Bukkit.getPlayer(it) }
+                if (player != null) {
+                    incidents.completeTarget(runtime, target.id, player)
+                } else if (journal.ensureTemporary(existing.first(), Material.WATER)) {
+                    // A restart or disconnect can leave only dry flow cells and nobody to credit.
+                    // Replay just one owned source so the next miner can finish the job.
+                    session.lastScooper = null
+                    session.water = existing.first()
                 }
+            }
+            return 0
+        }
+        val missing = runtime.floodFootprint(target.position).mapIndexedNotNull { ordinal, position ->
+            if (position.blockType() == Material.AIR) ordinal to position else null
         }
         if (missing.isNotEmpty() && pendingPreparations.add(key)) journal.prepareAll(runtime, INCIDENT_ID, missing, Material.WATER).whenComplete { prepared, failure ->
             pendingPreparations.remove(key)
@@ -173,55 +186,55 @@ internal class MineFloodingIncident(
                 shapeWater(runtime)
             }
         }
-        if (missing.isEmpty() && existing.isNotEmpty() && existing.none { it.blockType() == Material.WATER } &&
-            lastScoopers[key] != null && pendingScoops.none { it.startsWith("${runtime.settings.id}:${runtime.state.sequence}:") }) {
-            Bukkit.getPlayer(lastScoopers.getValue(key))?.let { player ->
-                runtime.state.objective?.targets?.firstOrNull { it.status != ObjectiveTargetStatus.COMPLETED }?.let {
-                    incidents.completeTarget(runtime, it.id, player)
-                }
-            }
-        }
         return missing.size
     }
 
     fun waterPositions(runtime: MineRuntime): List<WorksitePosition> = journal.positions(runtime, INCIDENT_ID)
+
+    fun guidancePosition(runtime: MineRuntime): Location? {
+        if (!active(runtime)) return null
+        val water = sessions[incidentKey(runtime)]?.water ?: return null
+        if (water.blockType() != Material.WATER) return null
+        return Location(runtime.region.world, water.x + 0.5, water.y + 0.5, water.z + 0.5)
+    }
 
     fun protects(location: org.bukkit.Location): Boolean {
         val runtime = registry.at(location) ?: return false
         return WorksitePosition(location.world.name, location.blockX, location.blockY, location.blockZ) in journal.positions(runtime, INCIDENT_ID)
     }
 
-    private fun drainAt(runtime: MineRuntime, targetId: String, clicked: WorksitePosition, player: Player): Boolean {
+    private fun drainAt(runtime: MineRuntime, clicked: WorksitePosition, player: Player) {
         if (access.isAdminEditing(player) || !access.hasAccess(player, runtime.settings.permission) ||
-            player.gameMode == org.bukkit.GameMode.SPECTATOR) return false
-        val objective = runtime.state.objective ?: return false
-        val target = objective.target(targetId)?.takeIf { it.status != ObjectiveTargetStatus.COMPLETED } ?: return false
-        if (clicked !in runtime.floodFootprint(target.position) || clicked !in journal.positions(runtime, INCIDENT_ID) ||
-            clicked.blockType() != Material.WATER) return false
-        val key = "${runtime.settings.id}:${runtime.state.sequence}:$targetId:${clicked.x}:${clicked.y}:${clicked.z}"
-        if (!pendingScoops.add(key)) return false
+            player.gameMode == org.bukkit.GameMode.SPECTATOR || clicked.blockType() != Material.WATER) return
+        val target = runtime.state.objective?.targets?.singleOrNull()
+            ?.takeIf { it.status != ObjectiveTargetStatus.COMPLETED } ?: return
+        val scope = incidentKey(runtime)
+        val key = "$scope:${clicked.x}:${clicked.y}:${clicked.z}"
+        if (!pendingScoops.add(key)) return
         journal.restoreNow(clicked).whenComplete { restored, failure ->
             pendingScoops.remove(key)
-            if (failure != null || restored != true || !active(runtime)) return@whenComplete
-            lastScoopers[incidentKey(runtime)] = player.uniqueId
-            drainedPositions.getOrPut(incidentKey(runtime), ::linkedSetOf).add(clicked)
-            val remaining = runtime.floodFootprint(target.position).any { it in journal.positions(runtime, INCIDENT_ID) }
-            if (!remaining) {
-                val completed = incidents.completeTarget(runtime, targetId, player).accepted
-                if (completed && !active(runtime)) journal.restore(runtime, INCIDENT_ID)
+            if (failure != null || restored != true || !active(runtime) || incidentKey(runtime) != scope) return@whenComplete
+            val session = sessions.getOrPut(scope, ::Session)
+            session.lastScooper = player.uniqueId
+            val remaining = waterPositions(runtime)
+            session.water = remaining.firstOrNull { it.blockType() == Material.WATER }
+            if (remaining.isEmpty()) {
+                incidents.completeTarget(runtime, target.id, player)
+            } else if (locale != null && session.water != null &&
+                access.allowInteraction("mine-flood-scoop:${player.uniqueId}", 750L)) {
+                player.sendActionBar(locale.renderPath("mine.flood-scooped", player))
             }
             player.playSound(player.location, Sound.BLOCK_WATER_AMBIENT, 0.75f, 1.15f)
         }
-        return true
     }
 
     private fun incidentKey(runtime: MineRuntime): String =
         "${runtime.settings.id}:${runtime.state.sequence}:$INCIDENT_ID:${runtime.state.incident?.objectiveNonce ?: -1L}"
 
-    private fun clearDrained(runtime: MineRuntime) {
-        val prefix = "${runtime.settings.id}:${runtime.state.sequence}:$INCIDENT_ID:"
-        drainedPositions.keys.removeIf { it.startsWith(prefix) }
-        lastScoopers.keys.removeIf { it.startsWith(prefix) }
+    private fun clearSession(runtime: MineRuntime) {
+        if (sessions.isEmpty()) return
+        val prefix = "${runtime.settings.id}:"
+        sessions.keys.removeIf { it.startsWith(prefix) }
     }
 
     private fun active(runtime: MineRuntime): Boolean =
@@ -239,11 +252,11 @@ internal class MineFloodingIncident(
         Bukkit.getWorld(source.world)?.getBlockAt(source.x, source.y, source.z)?.let { block ->
             block.setType(Material.AIR, false)
             block.setType(Material.WATER, true)
+            sessions.getOrPut(incidentKey(runtime), ::Session).water = source
         }
     }
 
     private companion object {
         const val INCIDENT_ID = "flooding"
-        const val FLOOD_JOURNAL_STRIDE = 100
     }
 }

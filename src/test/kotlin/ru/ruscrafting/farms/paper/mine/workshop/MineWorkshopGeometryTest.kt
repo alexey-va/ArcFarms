@@ -8,8 +8,30 @@ import io.kotest.matchers.shouldNotBe
 import org.bukkit.Location
 import org.joml.Vector3f
 import ru.ruscrafting.farms.domain.MineLocations
+import ru.ruscrafting.farms.paper.mine.workshop.MineWorkshopMachines.Animation
 
 class MineWorkshopGeometryTest : FunSpec({
+    test("workshop feedback follows the material from the crusher to the rack and stops while waiting") {
+        val cold = MineWorkshopVisualState(running = true)
+        cold.emitter shouldBe null
+        cold.copy(crushing = true).emitter shouldBe Animation.FEED
+        cold.copy(transfer = .45f).emitter shouldBe Animation.CARGO
+        cold.copy(transfer = 1f).emitter shouldBe null
+        cold.copy(airOpen = true, temperature = .05f).emitter shouldBe Animation.HEAT_CORE
+        cold.copy(heatReady = true, temperature = 1f).emitter shouldBe null
+        cold.copy(pouring = .39f).emitter shouldBe Animation.MOLTEN
+        cold.copy(pouring = .4f).emitter shouldBe Animation.COOLING
+        cold.copy(pouring = 1f).emitter shouldBe null
+        mapOf(
+            "crusher" to listOf(Animation.FEED, Animation.CARGO),
+            "furnace" to listOf(Animation.HEAT_CORE),
+            "output" to listOf(Animation.MOLTEN, Animation.COOLING),
+        ).forEach { (role, emitters) ->
+            val visuals = MineWorkshopMachines.previewVisuals(role)
+            emitters.all { emitter -> visuals.any { it.animation == emitter } } shouldBe true
+        }
+    }
+
     test("authored station anchors stay aligned with the compact map fixture") {
         val stream = requireNotNull(
             MineWorkshopGeometry::class.java.classLoader

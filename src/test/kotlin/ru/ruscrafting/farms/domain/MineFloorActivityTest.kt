@@ -6,6 +6,23 @@ import io.kotest.matchers.shouldBe
 import java.util.UUID
 
 class MineFloorActivityTest : FunSpec({
+    test("grip and release hint match the exact stroke interval, including cooldown and overhold") {
+        val pump = MineFloorActivity.Pump(downAt = 1_000L)
+        val timings = mapOf(
+            1_349L to MineFloorActivity.PumpCue.HOLD,
+            1_350L to MineFloorActivity.PumpCue.RELEASE,
+            2_800L to MineFloorActivity.PumpCue.RELEASE,
+            2_801L to MineFloorActivity.PumpCue.RETRY,
+        )
+        timings.forEach { (now, cue) ->
+            pump.cue(now) shouldBe cue
+            MineFloorActivity.pump(pump, false, now).accepted shouldBe (cue == MineFloorActivity.PumpCue.RELEASE)
+        }
+        pump.copy(nextStrokeAt = 1_450L).cue(1_400L) shouldBe MineFloorActivity.PumpCue.HOLD
+        pump.copy(nextStrokeAt = 1_450L).cue(1_450L) shouldBe MineFloorActivity.PumpCue.RELEASE
+        MineFloorActivity.Pump().cue(2_000L) shouldBe MineFloorActivity.PumpCue.HOLD
+    }
+
     test("winch only accepts bounded walking in its safe pull lane") {
         var pull = MineFloorActivity.Pull(MineFloorActivity.PULL_X, MineFloorActivity.PULL_START_Z)
         repeat(7) { step ->

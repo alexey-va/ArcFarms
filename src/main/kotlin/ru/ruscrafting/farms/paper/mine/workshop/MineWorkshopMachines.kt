@@ -58,6 +58,11 @@ internal class MineWorkshopMachines(private val plugin: Plugin) {
         private var captionLabel: PacketTextDisplay? = null
         private var captionControl: String? = null
         private val hiddenUntil = mutableMapOf<PacketBlockDisplay, Long>()
+        private var emitterPose: MineWorkshopVisualPose.Pose? = null
+
+        fun effectPoint(): Location? = emitterPose?.let { pose ->
+            body.location.clone().add(pose.center.x.toDouble(), pose.center.y + pose.size.y * .5, pose.center.z.toDouble())
+        }
 
         fun remove() {
             captionLabel?.remove()
@@ -103,7 +108,8 @@ internal class MineWorkshopMachines(private val plugin: Plugin) {
         /** Only the next actionable part glows; a ready tap uses green. */
         fun highlight(active: Boolean, control: String? = null) {
             val precise = controls.isNotEmpty()
-            displays.zip(visuals).forEach { (display, visual) ->
+            visuals.forEachIndexed { index, visual ->
+                val display = displays[index]
                 val part = visual.part
                 val glowing = if (precise) {
                     active && visual.control == control &&
@@ -158,8 +164,10 @@ internal class MineWorkshopMachines(private val plugin: Plugin) {
         }
 
         private fun renderProcess(state: MineWorkshopVisualState, now: Long, legacyPhase: Float) {
-            displays.zip(visuals).forEach { (display, visual) ->
-                val part = visual.part
+            emitterPose = null
+            val emitter = state.emitter
+            visuals.forEachIndexed { index, visual ->
+                val display = displays[index]
                 val wantsVisible = isVisible(visual, state, now)
                 if (!wantsVisible) {
                     hiddenUntil[display] = maxOf(
@@ -176,6 +184,10 @@ internal class MineWorkshopMachines(private val plugin: Plugin) {
                 ) else state
                 val phase = phaseFor(visual, poseState, now, legacyPhase)
                 val pose = MineWorkshopVisualPose.pose(visual, phase, poseState)
+                if (visible && visual.animation == emitter &&
+                    (emitterPose == null || (emitter == Animation.FEED && pose.center.y < emitterPose!!.center.y))) {
+                    emitterPose = pose
+                }
                 val continuous = MineExpeditionMarkerGeometry.continuousRotation(
                     pose.rotation,
                     display.transformation.leftRotation,

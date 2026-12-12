@@ -56,7 +56,13 @@ class MineGuidanceAdminRewardMockBukkitTest : FunSpec({
                 incident = MineIncidentState(type, required = 2),
             )
             withClue("next action for $type without an optional locale override") {
-                plain.serialize(graph.guidance.view(player, runtime).subtitle).length shouldBeGreaterThan 0
+                val view = graph.guidance.view(player, runtime)
+                plain.serialize(view.title) shouldBe type.name.lowercase().replace('_', ' ')
+                plain.serialize(view.subtitle).length shouldBeGreaterThan 0
+                view.screenTitles shouldBe false
+                val incident = requireNotNull(runtime.state.incident)
+                runtime.state = runtime.state.copy(incident = incident.copy(objectiveNonce = incident.objectiveNonce + 1))
+                (graph.guidance.view(player, runtime).progressVersion != view.progressVersion) shouldBe true
             }
         }
     }

@@ -12,6 +12,7 @@ import org.bukkit.Material
 import org.bukkit.entity.Minecart
 import org.bukkit.entity.Player
 import org.bukkit.util.Vector
+import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.domain.*
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
@@ -161,6 +162,57 @@ class MineDriveControllerMockBukkitTest : FunSpec({
             (f.cart.velocity.z>0) shouldBe true
         } finally { paper.close() }
     }
+    test("stationary drive skips repeated display work but refreshes on boarding, repair and movement") {
+        val paper = MockBukkitTestRuntime.open()
+        try {
+            val owner = MineDriveRig(paper.createSimplePlugin("DriveRenderTest"))
+            val at = Location(paper.server.addSimpleWorld("render"), 2.0, 64.0, 3.0)
+            val cart = mockk<Minecart>()
+            every { cart.location } answers { at.clone() }
+            every { cart.passengers } returns emptyList()
+            val display = mockk<PacketBlockDisplay>(relaxed = true)
+            val rig = MineDriveRig.Rig(cart, listOf(display), 0f)
+            repeat(20) { owner.render(rig, false) }
+            verify(exactly = 1) { display.isGlowing = true }
+            every { cart.passengers } returns listOf(paper.server.addPlayer("Driver"))
+            owner.render(rig, false)
+            verify(exactly = 1) { display.isGlowing = false }
+            every { cart.passengers } returns emptyList()
+            rig.maintenance = true
+            owner.render(rig, false)
+            verify(exactly = 1) { display.isGlowing = true }
+            rig.maintenance = false
+            owner.render(rig, false)
+            at.add(1.0, 0.0, 0.0)
+            owner.render(rig, false)
+            owner.render(rig, true)
+            verify(exactly = 4) { display.isGlowing = true }
+        } finally { paper.close() }
+    }
+
+    test("manual service directs a miner to each pry and reserves insertion for the cassette carrier") {
+        val paper = MockBukkitTestRuntime.open()
+        try {
+            val f = driveFixture(paper, type = MineIncidentType.RAIL_EXTENSION, prepared = true)
+            val equipment = mockk<MineWorkingEquipment>()
+            val service = MineRailDriveService(paper.createSimplePlugin("DriveGuideTest"), equipment,
+                mockk(relaxed = true), f.controller, immediateMinePort())
+            f.controller.driver(f.runtime.settings.id) shouldBe f.player
+            every { f.cart.passengers } returns emptyList()
+            f.controller.driver(f.runtime.settings.id) shouldBe null
+            for (step in 0..2) {
+                val jam = MineRailService(0, MineRailServiceKind.JAM, step)
+                service.guidance(f.runtime, f.player, jam) shouldBe MineDriveCue("rail-pry", done = step)
+            }
+            val cassette = MineRailService(1, MineRailServiceKind.CASSETTE)
+            service.guidance(f.runtime, f.player, cassette).key shouldBe "rail-take"
+            every { equipment.has(f.runtime, f.player, "rail_cassette") } returns false
+            service.guidance(f.runtime, f.player, cassette.copy(step = 1)) shouldBe MineDriveCue("rail-wait")
+            every { equipment.has(f.runtime, f.player, "rail_cassette") } returns true
+            service.guidance(f.runtime, f.player, cassette.copy(step = 1)).key shouldBe "rail-cassette-carried"
+        } finally { paper.close() }
+    }
+
     test("rail maintenance owns the carrier until repair is committed") {
         val paper=MockBukkitTestRuntime.open()
         try {

@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.string.shouldContain
 import io.mockk.clearMocks
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
@@ -23,6 +24,13 @@ import ru.arc.menu.MenuElementId
 import ru.arc.paper.menu.PaperDialogClickContext
 import ru.arc.paper.menu.PaperDialogScreen
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.ruscrafting.farms.config.ArcFarmsConfig
+import ru.ruscrafting.farms.config.ArcFarmsLocale
+import ru.ruscrafting.farms.domain.ActivityKind
+import ru.ruscrafting.farms.domain.PlayerActivityStats
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionKind
+import ru.ruscrafting.farms.network.WorkdayState
+import ru.ruscrafting.farms.paper.navigation.MineExpeditionRoute
 import java.nio.file.Files
 
 class FarmDialogScreensTest : FunSpec({
@@ -73,6 +81,89 @@ class FarmDialogScreensTest : FunSpec({
                 )))
             }
         } finally { paper.close() }
+    }
+
+    test("only the current ready expedition adds a portal shortcut beside normal mine travel") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("FarmExpeditionDialog")
+            copyConfig(plugin)
+            val root = plugin.dataFolder.toPath()
+            Files.createDirectories(root.resolve("lang"))
+            for (file in listOf("lang/ru.yml", "lang/en.yml")) {
+                requireNotNull(javaClass.classLoader.getResourceAsStream(file)).use { Files.copy(it, root.resolve(file)) }
+            }
+            val settings = ArcFarmsConfig.load(root)
+            val locale = ArcFarmsLocale(root) { settings }
+            val capture = CapturingDialog()
+            val player = paper.addPlayer("PortalReader")
+            val plain = PlainTextComponentSerializer.plainText()
+            val context = mockk<PaperDialogClickContext>(relaxed = true)
+            var route: MineExpeditionRoute? = null
+            var allowed = true
+            val service = mockk<ArcFarmsService>(relaxed = true) {
+                every { playerStats(any()) } returns PlayerActivityStats(mapOf(ActivityKind.MINE to 710L))
+                every { workday() } returns WorkdayState(completed = setOf(ActivityKind.FARM))
+                every { canNavigate(any()) } returns true
+                every { canAccess(any(), any()) } answers { allowed || secondArg<ActivityKind>() != ActivityKind.MINE }
+                every { isAvailable(any()) } returns true
+                every { mineExpedition(player) } answers { route }
+            }
+            ArcFarmsMenuPlatform(plugin, capture).use { menus ->
+                val menu = ArcFarmsMenu(menus, service, locale) { settings }
+                fun screen() = requireNotNull(capture.last)
+                fun portal() = screen().buttons.firstOrNull { it.id.value == "expedition" }
+                fun status() = plain.serialize(screen().body.first().text)
+                menu.open(player)
+                val normal = screen().buttons.map { it.id.value }
+                normal shouldBe listOf("farm", "lumber", "mine", "companies")
+                status().lowercase() shouldContain "экспедиц"
+                exportExpedition("idle", screen())
+
+                val ready = MineExpeditionRoute("old_shafts", 4L, 7L, MineExpeditionKind.DRILLING_ARK, true)
+                route = ready.copy(ready = false)
+                menu.open(player)
+                status() shouldContain "Буровой ковчег"
+                portal() shouldBe null
+                exportExpedition("preparing", screen())
+
+                route = ready
+                menu.open(player)
+                screen().buttons.map { it.id.value } shouldBe listOf("expedition") + normal
+                val stale = requireNotNull(portal())
+                plain.serialize(stale.label) shouldBe "К порталу ›"
+                plain.serialize(stale.tooltip) shouldContain "Буровой ковчег"
+                exportExpedition("ready", screen())
+
+                route = ready.copy(nonce = 8L)
+                stale.onClick.handle(context)
+                verify(exactly = 0) { service.travelToExpedition(any(), any()) }
+                allowed = false
+                requireNotNull(portal()).onClick.handle(context)
+                portal() shouldBe null
+                status().contains("Буровой ковчег") shouldBe false
+                verify(exactly = 0) { service.travelToExpedition(any(), any()) }
+
+                allowed = true
+                menu.open(player)
+                val current = requireNotNull(portal())
+                repeat(2) { current.onClick.handle(context) }
+                menus.session(player) shouldBe null
+                verify(exactly = 1) { service.travelToExpedition(player, ready.copy(nonce = 8L)) }
+                menu.open(player)
+                screen().buttons.single { it.id.value == "mine" }.onClick.handle(context)
+                verify(exactly = 1) { service.travel(player, ActivityKind.MINE) }
+
+                val english = mockk<ArcFarmsConfig> {
+                    every { defaultLocale } returns "en"
+                    every { useClientLocale } returns false
+                }
+                route = ready.copy(kind = MineExpeditionKind.DEAD_FACTORY)
+                ArcFarmsMenu(menus, service, ArcFarmsLocale(root) { english }) { settings }.open(player)
+                plain.serialize(requireNotNull(portal()).label) shouldBe "Go to portal ›"
+                status() shouldContain "The Dead Factory"
+                exportExpedition("english", screen())
+            }
+        }
     }
 
     test("menu templates and unnamed native item labels resolve Minecraft names in Russian") {
@@ -438,6 +529,20 @@ private class CapturingDialog : FarmDialogDisplay {
 }
 
 private fun PaperDialogScreen.bodyText(): String = body.joinToString(" ") { it.text.toString() }
+
+private fun exportExpedition(state: String, screen: PaperDialogScreen) {
+    val directory = System.getenv("DIALOGUE_HIERARCHY_PREVIEW_OUT") ?: return
+    val out = java.nio.file.Path.of(directory).resolve("farms-expedition-$state.json")
+    Files.createDirectories(out.parent)
+    val serializer = net.kyori.adventure.text.serializer.gson.GsonComponentSerializer.gson()
+    val content = mapOf(
+        "title" to serializer.serializeToTree(screen.title), "columns" to screen.columns,
+        "body" to screen.body.map { mapOf("width" to it.width, "text" to serializer.serializeToTree(it.text)) },
+        "buttons" to screen.buttons.map { mapOf("id" to it.id.value, "width" to it.width,
+            "text" to serializer.serializeToTree(it.label), "tooltip" to serializer.serializeToTree(it.tooltip)) },
+    )
+    Files.writeString(out, com.google.gson.GsonBuilder().disableHtmlEscaping().create().toJson(content))
+}
 
 private fun copyConfig(plugin: org.bukkit.plugin.Plugin) {
     val source = requireNotNull(FarmDialogScreensTest::class.java.classLoader.getResourceAsStream("config.yml"))
