@@ -172,7 +172,8 @@ internal class MineExpeditionController(
             val id=if(current.stage==MineExpeditionStage.FACTORY_CRANE) "crane_control" else "assembly_socket"
             machinery.turn(scene,id,actions.operationPhase(scope,id,now))
         }
-        if (viewers.isNotEmpty() || scene.kind == MineExpeditionKind.DRILLING_ARK && scene.placement.geometryVersion >= 3) {
+        if (viewers.isNotEmpty() || modernDescent(scene) ||
+            scene.kind == MineExpeditionKind.DRILLING_ARK && scene.placement.geometryVersion >= 3) {
             machinery.animate(scene, current, now, actions.claimed(scope, current.stage, 0), players)
         }
         projectStage(scene, current)
@@ -451,9 +452,15 @@ internal class MineExpeditionController(
             return MineExpeditionPortalPolicy.arrival(scene.kind, scene.station("entry"))
         val driving = drivers[scope(scene)]?.stage == current.stage
         val point = MineExpeditionPortalPolicy.descentArrival(scene.plan, current, driving)
-        return scene.at(point).apply {
-            yaw = if (MineExpeditionEngine.action(current) == MineExpeditionAction.MOTION) 180f else 90f
+        val at = scene.at(point)
+        if (!driving && current.motionStep > 0 && modernDescent(scene) &&
+            MineExpeditionEngine.action(current) == MineExpeditionAction.MOTION) {
+            val control = targets(scene, current).single { it.id == "drive" }
+            MineExpeditionPortalPolicy.faceLiftControl(at, scene.at(control.position))
+        } else {
+            at.yaw = if (MineExpeditionEngine.action(current) == MineExpeditionAction.MOTION) 180f else 90f
         }
+        return at
     }
 
     private fun exit(player: Player, scene: MineExpeditionScene) {

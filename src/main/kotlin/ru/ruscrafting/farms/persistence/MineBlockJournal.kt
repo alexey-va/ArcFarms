@@ -39,7 +39,7 @@ class MineBlockJournal(dataRoot: Path) : MineRecoveryJournal, AutoCloseable {
     )
     private val writer = CoalescingAsyncWriter(store::saveAsync)
     private val lock = Any()
-    private var records: PersistentMap<String, PendingMineBlock> = store.load().records.toPersistentMap()
+    private var records: PersistentMap<String, PendingMineBlock> = store.loadForJournal().records.toPersistentMap()
     private val idsByPosition: MutableMap<String, String> = records.values.associateTo(mutableMapOf()) {
         it.positionKey to it.id
     }

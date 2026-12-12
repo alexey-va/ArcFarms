@@ -17,7 +17,7 @@ class FixedFarmCropJournal(dataRoot: Path) : AutoCloseable {
     )
     private val writer = CoalescingAsyncWriter(store::saveAsync)
     private val lock = Any()
-    private var records = store.load().records.toPersistentMap()
+    private var records = store.loadForJournal().records.toPersistentMap()
     private var chunks = records.values.groupBy(::chunkKey).mapValues { (_, values) ->
         values.associateBy(PendingFixedFarmCrop::positionKey).toPersistentMap()
     }.toPersistentMap()

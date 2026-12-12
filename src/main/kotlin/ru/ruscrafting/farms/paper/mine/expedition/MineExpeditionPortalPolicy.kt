@@ -52,7 +52,11 @@ internal object MineExpeditionPortalPolicy {
         val lift = plan.routes.getValue("lift")
         if (MineExpeditionEngine.action(state) == MineExpeditionAction.MOTION) {
             if (driving) return MineExpeditionMotion.points(plan, state).last().offset(dz = 4)
-            if (state.motionStep > 0) return MineExpeditionMotion.position(plan, state)
+            if (state.motionStep > 0) {
+                val deck = MineExpeditionMotion.position(plan, state)
+                // One step back keeps both the console and the labelled lever in view.
+                return if (MineExpeditionEngine.isModernLastDescent(state)) deck.offset(dz = 1) else deck
+            }
         }
         return when (state.stage) {
             MineExpeditionStage.DESCENT_MIDDLE -> plan.spawn.offset(dz = -3)
@@ -61,6 +65,11 @@ internal object MineExpeditionPortalPolicy {
             MineExpeditionStage.DESCENT_CORE_VALVES, MineExpeditionStage.DESCENT_ENGINE -> lift.last().offset(dz = 4)
             else -> error("No active descent landing for ${state.stage}")
         }
+    }
+
+    /** Aim from standing eye height at the middle of the two-block control hitbox. */
+    fun faceLiftControl(at: Location, control: Location) {
+        at.direction = control.toVector().subtract(at.toVector()).add(org.bukkit.util.Vector(0.0, 1.0 - 1.62, 0.0))
     }
 
     fun safeArrival(destination: Location): Boolean {

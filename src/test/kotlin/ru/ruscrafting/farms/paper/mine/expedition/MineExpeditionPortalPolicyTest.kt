@@ -102,6 +102,9 @@ class MineExpeditionPortalPolicyTest : FunSpec({
         cabin[ExpeditionPoint(0, -1, 0)] shouldBe "minecraft:spruce_planks"
         cabin[ExpeditionPoint(0, 0, 0)] shouldBe null
         cabin[ExpeditionPoint(0, 1, 0)] shouldBe null
+        cabin[ExpeditionPoint(0, -1, 1)] shouldBe "minecraft:spruce_planks"
+        cabin[ExpeditionPoint(0, 0, 1)] shouldBe null
+        cabin[ExpeditionPoint(0, 1, 1)] shouldBe null
         mapOf(
             MineExpeditionStage.DESCENT_MIDDLE to middle,
             MineExpeditionStage.DESCENT_BOTTOM to bottom,
@@ -111,8 +114,17 @@ class MineExpeditionPortalPolicyTest : FunSpec({
             for (step in 1 until MineExpeditionMotion.steps(plan, start)) {
                 val paused = start.copy(motionStep = step)
                 val deck = MineExpeditionMotion.position(plan, paused)
-                MineExpeditionPortalPolicy.descentArrival(plan, paused, driving = false) shouldBe deck
-                MineExpeditionObjectives.targets(plan, paused, deck).single().position shouldBe deck.offset(2, 0, -1)
+                val arrival = MineExpeditionPortalPolicy.descentArrival(plan, paused, driving = false)
+                arrival shouldBe deck.offset(dz = 1)
+                val control = MineExpeditionObjectives.targets(plan, paused, deck).single().position
+                control shouldBe deck.offset(2, 0, -1)
+                val at = Location(null, arrival.x.toDouble(), arrival.y.toDouble(), arrival.z.toDouble())
+                val target = Location(null, control.x.toDouble(), control.y.toDouble(), control.z.toDouble())
+                MineExpeditionPortalPolicy.faceLiftControl(at, target)
+                val eye = at.toVector().setY(at.y + 1.62)
+                val hit = target.toVector().setY(target.y + 1.0)
+                (eye.distance(hit) < 3.0) shouldBe true
+                (at.direction.dot(hit.subtract(eye).normalize()) > 0.999) shouldBe true
                 MineExpeditionPortalPolicy.descentArrival(plan, paused, driving = true) shouldBe next
             }
         }

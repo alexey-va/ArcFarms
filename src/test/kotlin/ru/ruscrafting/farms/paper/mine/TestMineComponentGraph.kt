@@ -1,6 +1,7 @@
 package ru.ruscrafting.farms.paper.mine
 
 import org.bukkit.plugin.Plugin
+import org.mockbukkit.mockbukkit.plugin.PluginMock
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.paper.MineBlockEffects
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
@@ -14,7 +15,11 @@ import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityEffects
 import ru.ruscrafting.farms.paper.mine.incident.entity.PaperMineIncidentEntityEffects
 import ru.ruscrafting.farms.paper.worksite.WorksiteRewardGrantService
 import ru.ruscrafting.farms.paper.worksite.WorksiteServiceItems
+import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import ru.ruscrafting.farms.persistence.MineRecoveryJournal
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.random.RandomGenerator
 
 internal fun testMineComponentGraph(
@@ -35,7 +40,7 @@ internal fun testMineComponentGraph(
     plugin,
     "spawn",
     regions,
-    port.asWorksitePorts(),
+    port.asWorksitePorts().copy(tasks = mineTestTasks(port)),
     clock,
     journal,
     debug,
@@ -59,6 +64,23 @@ internal fun testMineComponentGraph(
     },
     blockDataDecoder = ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmBlockDataDecoder,
 )
+
+/** Standalone graphs have no ArcFarmsPlugin to drain their writers. Reload tests can own several graphs. */
+private fun mineTestTasks(port: WorksiteRuntimePort): WorksiteTaskPort {
+    val storage = mutableListOf<() -> CompletableFuture<Unit>>()
+    PluginMock.builder()
+        .withPluginName("MineStorage${UUID.randomUUID()}")
+        .withOnDisable(Runnable {
+            val drains = storage.map { close -> close() }
+            CompletableFuture.allOf(*drains.toTypedArray()).get(10, TimeUnit.SECONDS)
+        })
+        .build()
+    return object : WorksiteTaskPort by port {
+        override fun ownStorage(close: () -> CompletableFuture<Unit>) {
+            storage += close
+        }
+    }
+}
 
 internal fun MineComponentGraph.prewarmIncidentCandidates(runtime: MineRuntime, now: Long = 1_000L) {
     repeat(100) { candidateStock.prewarm(runtime, now) }

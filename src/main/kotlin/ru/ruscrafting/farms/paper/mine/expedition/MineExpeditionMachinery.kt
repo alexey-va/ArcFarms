@@ -49,6 +49,7 @@ internal class MineExpeditionMachinery(
         val seats: MutableMap<UUID, Interaction> = linkedMapOf(),
         val displays: MutableMap<String, BlockDisplay> = linkedMapOf(),
         var ark: MineArkPresentation? = null,
+        var lift: MineLiftPanel? = null,
         var projectedCenter: ExpeditionPoint? = null,
         var center: ExpeditionPoint? = null,
         var lastParticleAt: Long = 0L,
@@ -228,6 +229,16 @@ internal class MineExpeditionMachinery(
         if (!scene.ready) return
         val local = localCenter(scene, state)
         val runtime = runtime(scene, state, local) ?: return
+        if (scene.kind == MineExpeditionKind.LAST_DESCENT && scene.placement.geometryVersion >= 4) {
+            if (players.isEmpty()) {
+                runtime.lift?.close()
+                runtime.lift = null
+            } else {
+                val lift = runtime.lift ?: MineLiftPanel(plugin, scene.plan).also { runtime.lift = it }
+                lift.move(scene, local)
+            }
+            return
+        }
         if (scene.kind == MineExpeditionKind.DRILLING_ARK && scene.placement.geometryVersion >= 3) {
             if (players.isEmpty()) {
                 runtime.ark?.close()
@@ -350,20 +361,6 @@ internal class MineExpeditionMachinery(
         displayAnchors(scene, local).forEach { (role, anchor) ->
             val display = runtime.displays[role] ?: return@forEach
             if (!display.isValid) return@forEach
-            if (scene.kind == MineExpeditionKind.LAST_DESCENT && scene.placement.geometryVersion >= 4 &&
-                role.startsWith("lift_chain_")) {
-                val bottom = local.y + 2
-                val top = scene.plan.stations["lift_top"]?.y?.plus(6) ?: 63
-                val length = (top - bottom).coerceAtLeast(1)
-                display.teleport(scene.at(ExpeditionPoint(
-                    if (role.endsWith("left")) local.x - 3 else local.x + 3,
-                    bottom, local.z - 2)))
-                display.transformation = display.transformation.also { transform ->
-                    transform.translation.set(-.09f, 0f, -.09f)
-                    transform.scale.set(.18f, length.toFloat(), .18f)
-                }
-                return@forEach
-            }
             val pivot = scene.at(anchor)
             val activeFactory = state.stage != MineExpeditionStage.FACTORY_WATER
             val crank = runtime.crankAngles["crane_control"] ?: 0.0
@@ -487,15 +484,11 @@ internal class MineExpeditionMachinery(
     }
 
     private fun displayAnchors(scene: MineExpeditionScene, center: ExpeditionPoint): Map<String, ExpeditionPoint> = when (scene.kind) {
-        MineExpeditionKind.LAST_DESCENT -> linkedMapOf<String, ExpeditionPoint>().apply {
-            put("drive", center.offset(0, 2, -2))
-            put("frame", center.offset(-2, 1, -2))
-            put("core", center.offset(2, 1, -2))
-            if (scene.placement.geometryVersion >= 4) {
-                put("lift_chain_left", center.offset(-3, 2, -2))
-                put("lift_chain_right", center.offset(3, 2, -2))
-            }
-        }
+        MineExpeditionKind.LAST_DESCENT -> if (scene.placement.geometryVersion >= 4) emptyMap() else linkedMapOf(
+            "drive" to center.offset(0, 2, -2),
+            "frame" to center.offset(-2, 1, -2),
+            "core" to center.offset(2, 1, -2),
+        )
         MineExpeditionKind.DRILLING_ARK -> if (scene.placement.geometryVersion >= 3) emptyMap() else linkedMapOf(
             "drive" to center.offset(0, 2, -4),
             "boiler" to center.offset(0, 1, -2),
@@ -518,7 +511,6 @@ internal class MineExpeditionMachinery(
             "drive" -> Material.REDSTONE_BLOCK
             "frame" -> Material.COPPER_BLOCK
             "core" -> Material.SEA_LANTERN
-            "lift_chain_left", "lift_chain_right" -> Material.IRON_CHAIN
             else -> null
         }
         MineExpeditionKind.DRILLING_ARK -> when (role) {
@@ -563,6 +555,7 @@ internal class MineExpeditionMachinery(
 
     private fun remove(runtime: Runtime) {
         runtime.ark?.close()
+        runtime.lift?.close()
         park(runtime)
         runtime.displays.values.forEach(Entity::remove)
         runtime.displays.clear()

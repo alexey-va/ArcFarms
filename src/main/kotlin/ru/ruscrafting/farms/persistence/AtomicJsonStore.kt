@@ -44,6 +44,14 @@ class AtomicJsonStore<T : Any>(
         }
     }
 
+    /** A failed journal constructor has no owner left to close the writer. */
+    internal fun loadForJournal(): T = try {
+        load()
+    } catch (failure: Exception) {
+        shutdown()
+        throw failure
+    }
+
     fun loadAsync(): CompletableFuture<T> = submit(::load)
 
     fun saveAsync(value: T): CompletableFuture<Unit> = submit {
