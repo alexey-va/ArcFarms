@@ -37,7 +37,9 @@ class ArcFarmsCompletionTest : FunSpec({
         val handler = ArcFarmsCommand(service, mockk<ArcFarmsLocale>(), mockk<ArcFarmsMenu>()) { java.util.concurrent.CompletableFuture.completedFuture(Unit) }
         val cases = listOf(
             emptyList<String>() to emptyList(),
-            listOf("") to listOf("status", "top", "travel", "reload", "admin", "debug"),
+            listOf("") to listOf("status", "top", "travel", "expedition", "reload", "admin", "debug"),
+            listOf("ExP") to listOf("expedition"),
+            listOf("expedition", "") to emptyList(),
             listOf("TrAvEl", "M") to listOf("mine"),
             listOf("top", "") to listOf("farm", "lumber", "mine"),
             listOf("unknown", "") to emptyList(),
@@ -90,7 +92,7 @@ class ArcFarmsCompletionTest : FunSpec({
         }
 
         every { sender.hasPermission("arcfarms.admin") } returns false
-        handler.onTabComplete(sender, command, "arcfarms", arrayOf("")) shouldBe listOf("status", "top", "travel")
+        handler.onTabComplete(sender, command, "arcfarms", arrayOf("")) shouldBe listOf("status", "top", "travel", "expedition")
         cases.filter { it.first.firstOrNull()?.lowercase() in setOf("admin", "debug") }.forEach { (args, _) ->
             withClue(args) { handler.onTabComplete(sender, command, "arcfarms", args.toTypedArray()) shouldBe emptyList() }
         }

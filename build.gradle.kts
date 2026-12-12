@@ -118,6 +118,8 @@ tasks {
         jvmArgs("-XX:+ExitOnOutOfMemoryError")
         // The mine fixtures alone can exhaust a 1536 MiB worker in a batch of 64 classes.
         forkEvery = 32
+        // MockBukkit owns a process-global server. Run independent JVMs, never concurrent worlds in one JVM.
+        maxParallelForks = 2
         systemProperty("arcfarms.projectDir", projectDir.absolutePath)
         providers.gradleProperty("ruscraftingOpsRoot")
             .orElse(providers.environmentVariable("RUSCRAFTING_OPS_ROOT"))
