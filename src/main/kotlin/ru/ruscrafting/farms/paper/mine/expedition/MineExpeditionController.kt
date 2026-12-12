@@ -50,6 +50,7 @@ internal class MineExpeditionController(
     private val locale: ArcFarmsLocale?,
     private val clock: () -> Long,
     private val tasks: WorksiteTaskPort? = null,
+    private val lift: ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess? = null,
 ) : MineExpeditionGates {
     private val announced = mutableMapOf<String, String>()
     private val markers = MineExpeditionMarkers(plugin)
@@ -67,13 +68,20 @@ internal class MineExpeditionController(
     private val factoryResults = mutableMapOf<Long, FactoryResult>()
     private var lastRetentionTick = 0L
 
+    private fun entrances(runtime: MineRuntime) = surfacePoint(runtime)?.let {
+        MineExpeditionPortalPolicy.entrances(it, runtime.region, lift?.floors().orEmpty())
+    }.orEmpty()
+
+    private fun nearestGate(runtime: MineRuntime, origin: Location) =
+        MineExpeditionPortalPolicy.nearest(entrances(runtime), runtime.region, origin)?.at
+
     override fun gateFor(player: Player): MineExpeditionGate? {
         if (travel.busy(player)) return null
         return registry.snapshot().mapNotNull { runtime ->
             val incident = runtime.state.incident ?: return@mapNotNull null
             val kind = MineExpeditionEngine.kind(incident.type) ?: return@mapNotNull null
             if (!access.hasAccess(player, runtime.settings.permission)) return@mapNotNull null
-            val surface = surfacePoint(runtime)?.takeIf(runtime.region::contains) ?: return@mapNotNull null
+            val surface = nearestGate(runtime, player.location) ?: return@mapNotNull null
             val scene = world.scene(runtime)
             if (scene != null && scene.contains(player.location)) return@mapNotNull null
             val ready = portalReady(runtime, scene)
@@ -124,8 +132,10 @@ internal class MineExpeditionController(
             return
         }
         val ready = portalReady(runtime, scene)
-        markers.reconcile(gatewayScope(runtime), listOf(MineExpeditionMarkers.Target("enter", surface,
-            Material.LODESTONE, render(if (ready) "enter" else "preparing"), glowing = ready)))
+        val label = render(if (ready) "enter" else "preparing")
+        markers.reconcile(gatewayScope(runtime), entrances(runtime).map {
+            MineExpeditionMarkers.Target(it.id, it.at, Material.LODESTONE, label, glowing = ready)
+        })
         if (ready && scene != null) invite(runtime, scene)
         if (scene?.ready == true) reconcileScene(runtime, scene, now)
     }
@@ -322,7 +332,7 @@ internal class MineExpeditionController(
     }
 
     private fun exitMarkers(scene: MineExpeditionScene): List<MineExpeditionMarkers.Target> = buildList {
-        fun portal(id: String, at: Location) = MineExpeditionMarkers.Target("return_$id", at,
+        fun portal(id: String, at: Location) = MineExpeditionMarkers.Target("return_$id", MineExpeditionPortalPolicy.faceDescentLift(scene, at),
             Material.RECOVERY_COMPASS, render("exit"), glowing = scene.reserved || scene.completedAt != 0L)
         MineExpeditionPortalPolicy.returnStationIds(scene.plan).forEach { add(portal(it, scene.station(it))) }
         MineExpeditionPortalPolicy.landingReturns(scene.plan).forEach { (id, point) -> add(portal(id, scene.at(point))) }
@@ -341,7 +351,7 @@ internal class MineExpeditionController(
             return true
         }
         registry.snapshot().firstOrNull { gatewayScope(it) == scope }?.let { runtime ->
-            if (id == "enter") enter(runtime, event.player)
+            enter(runtime, event.player, id)
             return true
         }
         world.retainedScenes().firstOrNull { scope(it) == scope }?.let { scene ->
@@ -421,9 +431,9 @@ internal class MineExpeditionController(
         }
     }
 
-    private fun enter(runtime: MineRuntime, player: Player) {
-        val surface = surfacePoint(runtime) ?: return
-        if (!near(player, surface, 5.0) || !access.hasAccess(player, runtime.settings.permission) ||
+    private fun enter(runtime: MineRuntime, player: Player, id: String) {
+        val gate = entrances(runtime).firstOrNull { it.id == id } ?: return
+        if (!near(player, gate.at, 5.0) || !access.hasAccess(player, runtime.settings.permission) ||
             player.gameMode == GameMode.SPECTATOR) return
         val scene = world.scene(runtime)
         val current = runtime.state.incident?.expedition
@@ -432,17 +442,20 @@ internal class MineExpeditionController(
             return
         }
         val destination = arrival(scene, current)
-        if (!scene.contains(destination) || !MineExpeditionPortalPolicy.safeArrival(destination)) {
+        if (!scene.contains(destination) || !MineExpeditionPortalPolicy.safeArrival(destination) ||
+            !MineExpeditionPortalPolicy.safeArrival(gate.returnAt)) {
             player.sendActionBar(render("preparing", player))
             return
         }
         val lease = scope(scene)
         travel.enter(WorksiteExpeditionTravel.EntryRequest(player, runtime.settings.id, runtime.state.sequence,
-            runtime.settings.permission, surface, destination), stillValid = {
+            runtime.settings.permission, gate.returnAt, destination), stillValid = {
                 // Both the scene and a parked lift can move or be reassigned during the durable return write.
                 val latest = runtime.state.incident?.expedition
                 world.scene(runtime) === scene && scope(scene) == lease && portalReady(runtime, scene) &&
                     player.gameMode != GameMode.SPECTATOR && latest != null &&
+                    near(player, gate.at, 5.0) && gate in entrances(runtime) &&
+                    MineExpeditionPortalPolicy.safeArrival(gate.returnAt) &&
                     arrival(scene, latest) == destination && MineExpeditionPortalPolicy.safeArrival(destination)
             })
     }
@@ -574,7 +587,7 @@ internal class MineExpeditionController(
         val current = runtime.state.incident?.expedition
         val origin = player.location
         val positions = if (scene == null || current == null || !scene.contains(origin)) {
-            listOfNotNull(surfacePoint(runtime)?.let { "entry" to it })
+            listOfNotNull(nearestGate(runtime, origin)?.let { "entry" to it })
         } else if (MineFactoryExperiments.pending(current).isNotEmpty()) {
             experiments.targets(scene, current, clock()).filter { it.glowing }
                 .sortedBy { it.location.distanceSquared(origin) }.take(3).map { it.id to it.location }

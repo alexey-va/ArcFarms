@@ -10,6 +10,10 @@ import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.World
 import org.bukkit.block.Block
+import ru.ruscrafting.farms.config.CuboidBounds
+import ru.ruscrafting.farms.paper.CuboidActivityRegion
+import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
+import ru.ruscrafting.farms.paper.navigation.MineExpeditionNavigation
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.domain.mine.expedition.ExpeditionBounds
 import ru.ruscrafting.farms.domain.mine.expedition.ExpeditionPoint
@@ -24,6 +28,50 @@ import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionState
 import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionPlan
 
 class MineExpeditionPortalPolicyTest : FunSpec({
+    test("three public landings face the lift, preserve their exits and route back to the clicked level") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val world = paper.server.addSimpleWorld("compact_mine")
+            val region = CuboidActivityRegion(world, "mine", CuboidBounds(0, 64, 0, 87, 139, 87))
+            val point = Location(world, 29.0, 111.0, 47.5)
+            val floors = listOf("middle" to 97.0, "bottom" to 83.0, "top" to 111.0).map { (id, y) ->
+                MineLiftAccess.FloorSnapshot(id, y, Location(world, 28.5, y, 43.5, -90f, 0f))
+            }
+            val gates = MineExpeditionPortalPolicy.entrances(point, region, floors)
+            gates.map { it.id } shouldBe listOf("enter_top", "enter_middle", "enter_bottom")
+            for (floor in floors) {
+                val player = Location(world, 21.5, floor.y + 0.1, 43.5)
+                val gate = requireNotNull(MineExpeditionPortalPolicy.nearest(gates, region, player))
+                gate.at shouldBe Location(world, 30.5, floor.y, 43.5, 90f, 0f)
+                gate.returnAt shouldBe Location(world, 28.5, floor.y, 43.5, 90f, 0f)
+                floor.exit.yaw shouldBe -90f
+                val approach = MineExpeditionNavigation.candidates(gate.at).first()
+                approach.x shouldBe 27.5
+                approach.z shouldBe 43.5
+                approach.y shouldBe floor.y
+                (approach.direction.x > .99) shouldBe true
+            }
+            val outside = Location(paper.server.addSimpleWorld("spawn"), 21.5, 83.0, 43.5)
+            MineExpeditionPortalPolicy.nearest(gates, region, outside) shouldBe gates.first()
+            MineExpeditionPortalPolicy.entrances(point, region, emptyList()).single().at shouldBe point
+            val remote = Location(world, 70.0, 111.0, 49.0)
+            MineExpeditionPortalPolicy.entrances(remote, region, floors).single().at shouldBe remote
+            MineExpeditionPortalPolicy.entrances(outside, region, floors) shouldBe emptyList()
+        }
+    }
+
+    test("the return frame on the diagonal bottom landing faces the lift, not the wall") {
+        val scene = mockk<MineExpeditionScene> {
+            every { plan } returns MineExpeditionGenerator.plan(MineExpeditionKind.LAST_DESCENT, 71L)
+            every { at(any()) } answers {
+                val p = firstArg<ExpeditionPoint>()
+                Location(null, p.x.toDouble(), p.y.toDouble(), p.z.toDouble())
+            }
+        }
+        val at = MineExpeditionPortalPolicy.faceDescentLift(scene, Location(null, 6.0, 9.0, 7.0))
+        val towardLift = org.bukkit.util.Vector(-6.0, 0.0, -7.0).normalize()
+        (at.direction.dot(towardLift) > .99999) shouldBe true
+    }
+
     test("co-located factory entry and exit render one return portal") {
         val point = ExpeditionPoint(0, 5, 24)
 

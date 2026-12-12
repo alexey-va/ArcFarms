@@ -42,9 +42,10 @@ internal class MineExpeditionMarkers(
         markers[id]?.hitbox?.uniqueId == entity.uniqueId
     }
     fun editable(entity: Entity): Target? = identity(entity)?.let { markers[it]?.target }?.takeIf { it.editKey != null }
-    private fun portal(t: Target) = t.id == "enter" || t.id.startsWith("return_")
+    private fun entrance(t: Target) = t.id == "enter" || t.id.startsWith("enter_")
+    private fun portal(t: Target) = entrance(t) || t.id.startsWith("return_")
     private fun portalParts(target: Target) =
-        MineExpeditionPortalModel.parts(returning = target.id != "enter", ready = target.glowing)
+        MineExpeditionPortalModel.parts(returning = !entrance(target), ready = target.glowing)
 
     fun reconcile(scope: String, targets: List<Target>) {
         val expected = targets.mapTo(hashSetOf()) { "$scope/${it.id}" }
@@ -275,7 +276,7 @@ internal class MineExpeditionMarkers(
                 brightness = MineDisplayLighting.brightness(material, isPortal && MineExpeditionPortalModel.illuminated(material))
                 viewRange = 3f
                 isGlowing = glow
-                glowColorOverride = if (target.id == "enter") Color.fromRGB(104, 238, 234) else Color.fromRGB(255, 187, 77)
+                glowColorOverride = if (entrance(target)) Color.fromRGB(104, 238, 234) else Color.fromRGB(255, 187, 77)
                 interpolationDuration = DISPLAY_INTERPOLATION_TICKS
             }.also { visuals += it }
         }

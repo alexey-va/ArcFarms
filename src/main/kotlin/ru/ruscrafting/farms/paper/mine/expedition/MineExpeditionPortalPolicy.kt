@@ -2,6 +2,9 @@ package ru.ruscrafting.farms.paper.mine.expedition
 
 import org.bukkit.Location
 import org.bukkit.Material
+import ru.ruscrafting.farms.paper.ActivityRegion
+import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
+import kotlin.math.abs
 import ru.ruscrafting.farms.domain.mine.expedition.ExpeditionPoint
 import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionAction
 import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionEngine
@@ -13,6 +16,37 @@ import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionState
 
 /** Geometry only. WorksiteExpeditionTravel owns the return record and both teleports. */
 internal object MineExpeditionPortalPolicy {
+    data class Entrance(val id: String, val at: Location, val returnAt: Location)
+
+    /** At the rail opposite each door, leaving the lift exit and the crosswalk clear. */
+    fun entrances(surface: Location, region: ActivityRegion, floors: List<MineLiftAccess.FloorSnapshot>): List<Entrance> {
+        if (!region.contains(surface)) return emptyList()
+        val landings = floors.mapNotNull { floor ->
+            if (!region.contains(floor.exit)) return@mapNotNull null
+            val exit = floor.exit.clone().apply { pitch = 0f }
+            val at = exit.clone().add(exit.direction.multiply(2.0))
+            if (!region.contains(at)) return@mapNotNull null
+            exit.yaw = Location.normalizeYaw(exit.yaw + 180f)
+            at.yaw = exit.yaw
+            Entrance("enter_" + floor.id, at, exit)
+        }
+        // Keep authored gates independent of a distant lift or a different mine.
+        if (landings.none { it.returnAt.distanceSquared(surface) <= 64.0 })
+            return listOf(Entrance("enter", surface, surface))
+        return landings.sortedByDescending { it.at.y }
+    }
+
+    fun nearest(entrances: List<Entrance>, region: ActivityRegion, player: Location): Entrance? =
+        if (region.contains(player)) entrances.minByOrNull { abs(it.at.y - player.y) } else entrances.firstOrNull()
+
+    fun faceDescentLift(scene: MineExpeditionScene, at: Location): Location {
+        if (scene.plan.kind != MineExpeditionKind.LAST_DESCENT) return at
+        val stop = scene.plan.routes.getValue("lift").minBy { abs(scene.at(it).y - at.y) }
+        val direction = scene.at(stop).toVector().subtract(at.toVector()).setY(0)
+        if (direction.lengthSquared() > 0) at.direction = direction
+        return at
+    }
+
     fun returnStationIds(plan: MineExpeditionPlan): List<String> = when (plan.kind) {
         // The factory has one authored doorway, even if a legacy plan has a separate exit.
         MineExpeditionKind.DEAD_FACTORY -> listOf("entry")

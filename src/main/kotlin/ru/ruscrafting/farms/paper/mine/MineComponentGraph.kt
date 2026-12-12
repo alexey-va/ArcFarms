@@ -179,7 +179,7 @@ internal class MineComponentGraph(
             org.bukkit.Bukkit.getWorld(point.world)?.let { world ->
                 org.bukkit.Location(world, point.x, point.y, point.z, point.yaw, 0f)
             }
-        } }, ports.access, ports.state, locale, clock, ports.tasks,
+        } }, ports.access, ports.state, locale, clock, ports.tasks, lift,
     )
     val incidentScheduler = MineIncidentScheduler(
         caveIn, gasLeak, flooding, trackDamage, crystalResonance, creatureNest, powerFailure, lostMiner,
