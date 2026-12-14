@@ -76,6 +76,59 @@ class MineBlockIndexMockBukkitTest : FunSpec({
         flood.asSequence().toList() shouldBe listOf(position(4), position(23))
     }
 
+    test("nearby wall and ore queries preserve order and follow edits, chunk loads and zone replacement") {
+        val world = paper.server.addSimpleWorld("world")
+        val chunks = listOf(0, 1).map { x -> world.getChunkAt(x, 0).also { it.load() } }
+        val definition = MineIndexDefinition("old_shafts", CuboidActivityRegion(world, "test",
+            CuboidBounds(0, 60, 0, 31, 80, 15)), setOf(Material.STONE))
+        val index = MineBlockIndex(paper.createSimplePlugin("MineNearby"))
+        val wall = MineAnchorRole.SUPPORT
+        val ore = MineAnchorRole.MINEABLE
+        val at = org.bukkit.Location(world, 8.5, 65.5, 5.5)
+        fun point(x: Int, y: Int = 65) = WorksitePosition(world.name, x, y, 5)
+        fun target(p: WorksitePosition) = MineIndexedTarget(p, setOf(wall, ore))
+        fun nearby(role: MineAnchorRole, radius: Int = 10) = index.nearbyTargets(definition.zoneId, role, at, radius)
+        fun change(x: Int, material: Material) {
+            val block = world.getBlockAt(x, 65, 5).also { it.type = material }
+            world.getBlockAt(x, 66, 5).type = Material.AIR
+            index.refreshBlock(definition, block)
+        }
+
+        val first = point(7)
+        val second = point(2, 69)
+        val boundary = point(18)
+        index.replaceZone(definition, chunks, listOf(first, point(3, 70), second, boundary, point(19)).map(::target))
+        repeat(2) {
+            nearby(wall) shouldBe listOf(first, second, boundary)
+            nearby(ore, 9) shouldBe listOf(first, second)
+            nearby(MineAnchorRole.VENT) shouldBe emptyList()
+        }
+        val pending = index.incidentTargets(definition.zoneId, ore)
+        change(7, Material.COBBLESTONE)
+        nearby(ore) shouldBe listOf(second, boundary)
+        nearby(wall) shouldBe listOf(first, second, boundary)
+        change(7, Material.AIR)
+        nearby(wall) shouldBe listOf(second, boundary)
+        change(7, Material.STONE)
+        nearby(wall) shouldBe listOf(second, first, boundary)
+        nearby(ore) shouldBe listOf(second, first, boundary)
+        pending.asSequence().filterNotNull().toList() shouldBe listOf(first, point(3, 70), second, boundary, point(19))
+        index.flushChunk(chunks[1])
+        world.unloadChunk(1, 0)
+        nearby(wall) shouldBe listOf(second, first)
+        world.isChunkLoaded(1, 0) shouldBe false
+        world.getChunkAt(1, 0).load()
+        nearby(wall) shouldBe listOf(second, first, boundary)
+        index.replaceZone(definition, chunks, listOf(target(point(4))))
+        nearby(wall) shouldBe listOf(point(4))
+        nearby(ore) shouldBe listOf(point(4))
+        index.flushDirty(Int.MAX_VALUE)
+        world.getBlockAt(4, 65, 5).type = Material.AIR
+        index.reconcileChunk(definition, chunks[0])
+        nearby(wall) shouldBe emptyList()
+        nearby(ore) shouldBe emptyList()
+    }
+
     test("rail material filter keeps the legacy default and only gates walkable floors") {
         val world = paper.server.addSimpleWorld("world")
         world.getChunkAt(0, 0).load()
