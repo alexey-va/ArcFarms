@@ -16,6 +16,15 @@ internal data class MineLostMinerMazeLayout(
 ) {
     val width: Int = cells * 2 + 1
     val height: Int = width
+
+    /** Same first-seen order as walking every block in the footprint, including negative coordinates. */
+    inline fun forEachChunk(anchor: WorksitePosition, visit: (Int, Int) -> Unit) {
+        val x = anchor.x - start.x
+        val z = anchor.z - start.z
+        for (cx in (x shr 4)..((x + width - 1) shr 4)) {
+            for (cz in (z shr 4)..((z + height - 1) shr 4)) visit(cx, cz)
+        }
+    }
 }
 
 /**

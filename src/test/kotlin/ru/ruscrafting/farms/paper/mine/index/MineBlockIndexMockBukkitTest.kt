@@ -163,6 +163,42 @@ class MineBlockIndexMockBukkitTest : FunSpec({
         }
     }
 
+    test("an indexed incident role rechecks the live floor, ceiling, rail filter and height limit") {
+        val world = paper.server.addSimpleWorld("mine")
+        val chunk = world.getChunkAt(-1, 0).also { it.load() }
+        val index = MineBlockIndex(paper.createSimplePlugin("LiveFloor"))
+        val definition = MineIndexDefinition("test", CuboidActivityRegion(world, "test",
+            CuboidBounds(-16, 50, 0, -1, world.maxHeight - 1, 15)), setOf(Material.STONE))
+        val floor = WorksitePosition(world.name, -1, 64, 0)
+        val top = floor.copy(y = world.maxHeight - 2)
+        val roles = MineAnchorRole.entries.toSet()
+        index.replaceZone(definition, listOf(chunk), listOf(floor, top).map { MineIndexedTarget(it, roles) })
+        val rails = setOf(Material.POLISHED_ANDESITE)
+        fun checkRoles(point: WorksitePosition) {
+            val block = world.getBlockAt(point.x, point.y, point.z)
+            val expected = MineAnchorClassifier.classify(block, emptySet(), rails)
+            roles.filter { index.isLiveTarget("test", point, it, rails) }.toSet() shouldBe expected
+        }
+        for (material in listOf(Material.STONE, Material.POLISHED_ANDESITE, Material.AIR,
+            Material.WATER, Material.IRON_BARS, Material.AMETHYST_CLUSTER)) {
+            world.getBlockAt(-1, 64, 0).type = material
+            for (low in listOf(Material.AIR, Material.STONE)) for (high in listOf(Material.AIR, Material.STONE)) {
+                world.getBlockAt(-1, 65, 0).type = low
+                world.getBlockAt(-1, 66, 0).type = high
+                checkRoles(floor)
+            }
+        }
+        world.getBlockAt(-1, top.y, 0).type = Material.STONE
+        checkRoles(top)
+        index.isLiveTarget("test", top, MineAnchorRole.MINER) shouldBe false
+        world.getBlockAt(-1, 64, 0).type = Material.STONE
+        world.getBlockAt(-1, 65, 0).type = Material.AIR
+        world.getBlockAt(-1, 66, 0).type = Material.AIR
+        index.isLiveTarget("test", floor, MineAnchorRole.RAIL) shouldBe true
+        index.isLiveTarget("test", floor, MineAnchorRole.RAIL, rails) shouldBe false
+        index.isLiveTarget("test", floor, MineAnchorRole.MINER, rails) shouldBe true
+    }
+
     test("bounded reindex classifies reachable roles and loaded readers never reload a chunk") {
         val world = paper.server.addSimpleWorld("world")
         world.getChunkAt(0, 0).load()

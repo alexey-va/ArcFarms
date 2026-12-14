@@ -169,7 +169,11 @@ internal class MineLostMinerMazeWorld(
                 ru.ruscrafting.farms.domain.worksite.WorksiteDeterministicSeed.positionScore(seed(runtime, target),
                     ru.ruscrafting.farms.domain.placement.WorksitePlacementPoint(position.world, position.x.toDouble(), position.y.toDouble(), position.z.toDouble()))
             }
-        val candidateChunks = candidates.flatMapTo(linkedSetOf()) { candidateChunkKeys(runtime.region.world, it, layout) }
+        val candidateChunks = linkedSetOf<ChunkKey>()
+        val worldName = runtime.region.world.name
+        for (anchor in candidates) {
+            layout.forEachChunk(anchor) { x, z -> candidateChunks.add(ChunkKey(worldName, x, z)) }
+        }
         if (!requestChunks(runtime.region.world, candidateChunks)) {
             return MineLostMinerMazeEnsureResult.BUILDING to null
         }
@@ -519,20 +523,6 @@ internal class MineLostMinerMazeWorld(
         )
     private fun anchorPoint(layout: MineLostMinerMazeLayout, anchor: WorksitePosition) =
         MineLostMinerMazePoint(anchor.x, anchor.z)
-
-    private fun candidateChunkKeys(
-        world: World,
-        anchor: WorksitePosition,
-        layout: MineLostMinerMazeLayout,
-    ): Set<ChunkKey> {
-        val originX = anchor.x - layout.start.x
-        val originZ = anchor.z - layout.start.z
-        return buildSet {
-            for (x in originX until originX + layout.width) for (z in originZ until originZ + layout.height) {
-                add(ChunkKey(world.name, x shr 4, z shr 4))
-            }
-        }
-    }
 
     /** Requests only the bounded deterministic candidate footprints; never scans all loaded chunks. */
     private fun requestChunks(world: World, chunks: Collection<ChunkKey>): Boolean {

@@ -294,7 +294,7 @@ internal class FarmPestIncident(
         if (!pendingDamagePlans.acquire(zoneId, sequence)) return
         val safety = runtime.settings.damageSafety
         val already = runtime.state.pestDamagedCrops.mapTo(hashSetOf(), FarmCropDamage::position)
-        val indexed = blockRegistry.beds(runtime.settings.id).toList()
+        val indexed = blockRegistry.beds(zoneId)
         val remaining = FarmDamageBudget.remaining(
             indexed.size, already.size, safety.maximumPercent, safety.minimumRemaining, safety.pestMaximum,
         )

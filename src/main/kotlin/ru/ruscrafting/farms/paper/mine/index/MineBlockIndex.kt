@@ -160,7 +160,7 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
         val world = Bukkit.getWorld(position.world) ?: return false
         if (!world.isChunkLoaded(position.x shr 4, position.z shr 4)) return false
         val block = world.getBlockAt(position.x, position.y, position.z)
-        return contains(zoneId, block, role) && role in MineAnchorClassifier.classify(block, emptySet(), railMaterials)
+        return contains(zoneId, block, role) && MineAnchorClassifier.matchesLiveRole(block, role, railMaterials)
     }
 
     fun reconcileChunk(definition: MineIndexDefinition, chunk: Chunk) {

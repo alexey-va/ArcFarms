@@ -9,6 +9,22 @@ import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 
 class MineLostMinerMazePlannerTest : FunSpec({
+    test("rescue chunk order matches the block walk on both sides of every chunk seam") {
+        for (cells in listOf(3, 6, 8, 15, 18)) {
+            val layout = MineLostMinerMazePlanner.plan(cells, 42L)
+            for (x in -17..16) for (z in -17..16) {
+                val anchor = WorksitePosition("mine", x + layout.start.x, 64, z + layout.start.z)
+                val expected = linkedSetOf<Pair<Int, Int>>()
+                for (bx in x until x + layout.width) for (bz in z until z + layout.height) {
+                    expected += (bx shr 4) to (bz shr 4)
+                }
+                val actual = mutableListOf<Pair<Int, Int>>()
+                layout.forEachChunk(anchor) { cx, cz -> actual += cx to cz }
+                actual shouldBe expected.toList()
+            }
+        }
+    }
+
     test("large rescues vary by seed and keep sparse separated lights") {
         val layouts = (1L..16L).map { seed ->
             val layout = MineLostMinerMazePlanner.plan(18, seed)
