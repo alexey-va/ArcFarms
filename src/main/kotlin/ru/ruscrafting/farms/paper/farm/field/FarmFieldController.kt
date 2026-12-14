@@ -132,7 +132,7 @@ internal class FarmFieldController(
         val source = runtime.state
         if (isPending(runtime) || source.phase != FarmPhase.CARE || source.careType != FarmCareType.SEEDER ||
             source.preparationPatch.isEmpty() || !source.preparationReleased ||
-            !source.plantedPlots.containsAll(source.preparationPatch) || hasPendingAutomaticQuota(runtime)
+            !source.patchFullyPlanted() || hasPendingAutomaticQuota(runtime)
         ) return false
         transitions.apply(runtime, EngineResult(source.copy(
             phase = FarmPhase.HARVESTING, seederStage = null, careTargets = emptyList(), careGoal = null,

@@ -94,6 +94,7 @@ internal class FarmWorldAdminService(
         return false
     }
     fun isInspecting(player: Player): Boolean = player.uniqueId in inspecting
+    val hasEditingSessions: Boolean get() = editing.isNotEmpty()
     fun anyEditing(): Boolean {
         editing.removeIf { Bukkit.getPlayer(it)?.let(::canEdit) != true }
         return editing.isNotEmpty()

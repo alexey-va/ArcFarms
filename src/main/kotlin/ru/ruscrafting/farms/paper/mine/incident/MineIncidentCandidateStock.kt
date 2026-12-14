@@ -10,7 +10,7 @@ import ru.ruscrafting.farms.paper.mine.incident.entity.hasMineObjectiveMarkerSpa
 
 /** Indexed candidates are validated ahead of requests, in small server-thread slices. */
 internal class MineIncidentCandidateStock(private val index: MineBlockIndex) {
-    private data class Pool(var source: List<WorksitePosition> = emptyList(), var cursor: Int = 0,
+    private class Pool(var source: Iterator<WorksitePosition?>? = null,
         var refreshAt: Long = 0, val ready: LinkedHashSet<WorksitePosition> = linkedSetOf(),
         var considered: Int = 0, var rejected: Int = 0)
     private val pools = mutableMapOf<Pair<String, MineIncidentType>, Pool>()
@@ -23,17 +23,21 @@ internal class MineIncidentCandidateStock(private val index: MineBlockIndex) {
         if (flooding && runtime.state.incident?.type == type) return
         val pool = pools.getOrPut(runtime.settings.id to type) { Pool() }
         if (flooding && pool.ready.size >= FLOOD_STOCK_LIMIT) return
-        if (pool.cursor >= pool.source.size) {
+        val deadline = System.nanoTime() + 1_000_000L
+        val source = pool.source ?: run {
             if (now < pool.refreshAt) return
-            pool.source = index.loadedTargets(runtime.settings.id, role(type)).toList()
-            pool.cursor = 0
             pool.refreshAt = now + 15_000
             pool.considered = 0; pool.rejected = 0
+            index.incidentTargets(runtime.settings.id, role(type), flooding).also { pool.source = it }
         }
-        val deadline = System.nanoTime() + 1_000_000L
-        repeat(32) {
-            if (pool.cursor == pool.source.size || System.nanoTime() >= deadline) return
-            val position = pool.source[pool.cursor++]
+        var checked = 0
+        while (checked < 32 && System.nanoTime() < deadline) {
+            if (!source.hasNext()) {
+                pool.source = null
+                return
+            }
+            val position = source.next() ?: continue
+            checked++
             pool.considered++
             if (valid(runtime, type, position)) {
                 pool.ready.add(position)

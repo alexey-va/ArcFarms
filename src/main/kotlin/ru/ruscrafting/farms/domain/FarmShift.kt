@@ -401,6 +401,9 @@ data class FarmShiftState(
         require(placementSequence in 0 until Long.MAX_VALUE) { "Farm placement sequence is invalid" }
     }
 
+    internal fun patchFullyPlanted(): Boolean =
+        plantedPlots.size >= preparationPatch.size && plantedPlots.containsAll(preparationPatch)
+
     fun completed(order: FarmOrder): Int = order.required.entries.sumOf { (crop, amount) ->
         (progress[crop] ?: 0).coerceAtMost(amount)
     }
@@ -698,18 +701,24 @@ object FarmShiftEngine {
             return EngineResult(current, false)
         }
         require(playerIds.isNotEmpty()) { "Seeder work must have at least one mounted participant" }
-        require(processed.all(current.preparationPatch::contains)) { "Seeder processed outside the preparation patch" }
+        require(current.preparationPatch.containsSeederBatch(processed)) { "Seeder processed outside the preparation patch" }
         val stage = requireNotNull(current.seederStage())
         if (stage == FarmSeederStage.PLANTING) {
             require(processed.all(current.tilledPlots::contains)) { "Seeder planted an untilled plot" }
         }
         val existing = if (stage == FarmSeederStage.TILLING) current.tilledPlots else current.plantedPlots
         val remaining = (current.preparationRequired - existing.size).coerceAtLeast(0)
-        val added = (processed - existing).sortedWith(FARM_PLOT_ORDER).take(remaining).toSet()
-        if (added.isEmpty()) return EngineResult(current, false)
-        val worked = existing + added
-        val complete = worked.size >= current.preparationRequired
-        val plots = if (complete) current.preparationPatch.toSet() else worked
+        val added = processed.filterNotTo(ArrayList(processed.size), existing::contains)
+        val credited = minOf(remaining, added.size)
+        if (credited == 0) return EngineResult(current, false)
+        val complete = credited == remaining
+        val plots = if (complete) {
+            // The final pass restores the entire patch, but credits only the outstanding quota.
+            current.preparationPatch.toSet()
+        } else {
+            added.sortWith(FARM_PLOT_ORDER)
+            existing + added
+        }
         val next = when (stage) {
             FarmSeederStage.TILLING -> current.copy(
                 tilledPlots = plots,
@@ -731,12 +740,22 @@ object FarmShiftEngine {
             else -> FarmShiftEvent.CARE_RESOLVED
         }
         return EngineResult(
-            next.copy(contributors = incrementContributions(current.contributors, playerIds, added.size)),
+            next.copy(contributors = incrementContributions(current.contributors, playerIds, credited)),
             true,
-            contribution = added.size,
+            contribution = credited,
             events = listOf(event),
-            contributionCredits = playerIds.associateWith { added.size },
+            contributionCredits = playerIds.associateWith { credited },
         )
+    }
+
+    private fun List<FarmPlotPosition>.containsSeederBatch(processed: Set<FarmPlotPosition>): Boolean {
+        if (processed.size <= 8) return containsAll(processed)
+        // Index only the small batch. The field can contain thousands of beds.
+        val missing = processed.toHashSet()
+        for (bed in this) {
+            if (missing.remove(bed) && missing.isEmpty()) return true
+        }
+        return false
     }
 
     private val FARM_PLOT_ORDER = compareBy<FarmPlotPosition> { it.x }

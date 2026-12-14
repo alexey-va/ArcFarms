@@ -158,8 +158,14 @@ internal class FarmPatchAutoFinisher(
     }
 
     fun hasPending(runtime: FarmRuntime, source: FarmShiftState = runtime.state): Boolean {
+        val zone = runtime.settings.id
+        val planted = plantedAction(source)
+        // A partial seeder can still require TILL in this same shift.
+        if (planted != null && !needsTilling(source) && ActionKey(zone, source.sequence, planted) in completedActions) {
+            return false
+        }
         val action = action(source) ?: return false
-        return ActionKey(runtime.settings.id, source.sequence, action) !in completedActions
+        return ActionKey(zone, source.sequence, action) !in completedActions
     }
 
     fun process(runtime: FarmRuntime, limit: Int): Int {
@@ -223,15 +229,21 @@ internal class FarmPatchAutoFinisher(
 
     private data class ActionKey(val zoneId: String, val sequence: Long, val action: Action)
 
-    private fun action(source: FarmShiftState): Action? = when {
-        source.mechanizedPreparation && source.plantedPlots.containsAll(source.preparationPatch) -> Action.RESTORE_RECORDED_CROP
-        (source.phase == FarmPhase.HARVESTING || source.phase == FarmPhase.CARE) &&
-            source.plantedPlots.containsAll(source.preparationPatch) -> Action.PLANT
-        source.phase == FarmPhase.PLANTING -> Action.TILL
-        source.phase == FarmPhase.CARE && source.careType == FarmCareType.SEEDER &&
-            source.seederStage == FarmSeederStage.PLANTING -> Action.TILL
+    private fun action(source: FarmShiftState): Action? {
+        val planted = plantedAction(source)
+        if (planted != null && source.patchFullyPlanted()) return planted
+        return if (needsTilling(source)) Action.TILL else null
+    }
+
+    private fun plantedAction(source: FarmShiftState): Action? = when {
+        source.mechanizedPreparation -> Action.RESTORE_RECORDED_CROP
+        source.phase == FarmPhase.HARVESTING || source.phase == FarmPhase.CARE -> Action.PLANT
         else -> null
     }
+
+    private fun needsTilling(source: FarmShiftState): Boolean = source.phase == FarmPhase.PLANTING ||
+        (source.phase == FarmPhase.CARE && source.careType == FarmCareType.SEEDER &&
+            source.seederStage == FarmSeederStage.PLANTING)
 
     private enum class Action {
         TILL,

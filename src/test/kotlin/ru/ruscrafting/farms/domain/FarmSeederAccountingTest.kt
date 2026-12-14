@@ -65,6 +65,22 @@ class FarmSeederAccountingTest : FunSpec({
             FarmShiftEngine.workSeeder(inactive, emptySet(), emptySet()) shouldBe EngineResult<FarmShiftState, FarmShiftEvent>(inactive, false)
         }
     }
+    test("a large seeder batch validates every bed, including the last one") {
+        val beds = List(MAX_FARM_PATCH_PLOTS) { FarmPlotPosition("world", it % 96, 64, it / 96) }
+        val before = state(FarmSeederStage.TILLING).copy(
+            preparationPatch = beds, preparationRequired = beds.size,
+            tilledPlots = emptySet(), preparationProgress = 0,
+        )
+        val batch = beds.takeLast(128).map { it.copy() }.toSet()
+        val result = FarmShiftEngine.workSeeder(before, batch, players)
+        result.state.tilledPlots shouldBe batch
+        result.state.tilledPlots.toList() shouldBe batch.sortedWith(compareBy({ it.x }, { it.z }, { it.y }))
+        result.contributionCredits shouldBe players.associateWith { 128 }
+        shouldThrow<IllegalArgumentException> {
+            FarmShiftEngine.workSeeder(before, batch + beds.last().copy(world = "elsewhere"), players)
+        }
+    }
+
     test("planting rejects untilled plots before awarding contributions") {
         val before = state(FarmSeederStage.PLANTING).copy(tilledPlots = setOf(patch[0]))
         shouldThrow<IllegalArgumentException> { FarmShiftEngine.workSeeder(before, setOf(patch[1]), players) }

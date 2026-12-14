@@ -1,5 +1,7 @@
 package ru.ruscrafting.farms.paper.mine.index
 
+import kotlinx.collections.immutable.PersistentMap
+import kotlinx.collections.immutable.persistentMapOf
 import org.bukkit.Bukkit
 import org.bukkit.Chunk
 import org.bukkit.Material
@@ -36,7 +38,7 @@ internal data class MineIndexedTarget(
 internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess? = null) {
     private data class ChunkKey(val world: String, val x: Int, val z: Int)
     private data class DirtyChunk(val zoneId: String, val chunk: ChunkKey)
-    private val targetsByZone = mutableMapOf<String, MutableMap<ChunkKey, MutableMap<Int, Int>>>()
+    private val targetsByZone = mutableMapOf<String, MutableMap<ChunkKey, PersistentMap.Builder<Int, Int>>>()
     private val dirtyChunks = linkedSetOf<DirtyChunk>()
 
     fun allowsEvent(position: WorksitePosition): Boolean {
@@ -48,6 +50,38 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
 
     fun loadedTargets(zoneId: String, role: MineAnchorRole): Set<WorksitePosition> = collectTargets(zoneId, role, true)
 
+    /**
+     * Snapshot loaded chunk order. A flood pass can pause indefinitely with a full reserve, so it
+     * pins only the current chunk and opens the others on demand. A null step yields to the clock.
+     */
+    fun incidentTargets(zoneId: String, role: MineAnchorRole, flooding: Boolean = false): Iterator<WorksitePosition?> {
+        val roots = targetsByZone[zoneId]?.mapNotNull { (chunk, entries) ->
+            if (entries.isEmpty() || Bukkit.getWorld(chunk.world)?.isChunkLoaded(chunk.x, chunk.z) != true) return@mapNotNull null
+            chunk to (if (flooding) null else entries.build())
+        }.orEmpty()
+        val mask = 1 shl role.ordinal
+        return iterator {
+            var skipped = 0
+            for ((chunk, snapshot) in roots) {
+                val entries = snapshot ?: targetsByZone[zoneId]?.get(chunk)?.build() ?: continue
+                for ((packed, roles) in entries) {
+                    if (roles and mask != 0) {
+                        val point = position(chunk, packed)
+                        if (allowsEvent(point)) {
+                            yield(point)
+                            skipped = 0
+                            continue
+                        }
+                    }
+                    if (++skipped == 32) {
+                        yield(null)
+                        skipped = 0
+                    }
+                }
+            }
+        }
+    }
+
     /** Restricts hot guidance queries to indexed chunks around the player. Never loads terrain. */
     fun nearbyTargets(zoneId: String, role: MineAnchorRole, at: org.bukkit.Location, radius: Int): List<WorksitePosition> {
         require(radius in 1..32)
@@ -58,13 +92,12 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
                 for (z in ((at.blockZ - radius) shr 4)..((at.blockZ + radius) shr 4)) {
                     if (!at.world.isChunkLoaded(x, z)) continue
                     val key = ChunkKey(at.world.name, x, z)
-                    chunks[key]?.forEach { (packed, roles) ->
-                        if (roles and mask != 0) {
-                            val point = position(key, packed)
-                            if (kotlin.math.abs(point.y - at.blockY) <= 4 &&
-                                (point.x + 0.5 - at.x) * (point.x + 0.5 - at.x) +
-                                (point.z + 0.5 - at.z) * (point.z + 0.5 - at.z) <= radius * radius) add(point)
-                        }
+                    val entries = chunks[key]?.build() ?: continue
+                    for ((packed, roles) in entries) {
+                        if (roles and mask == 0 || kotlin.math.abs((packed shr 8) - at.blockY) > 4) continue
+                        val dx = (x shl 4) + (packed and 15) + 0.5 - at.x
+                        val dz = (z shl 4) + ((packed ushr 4) and 15) + 0.5 - at.z
+                        if (dx * dx + dz * dz <= radius * radius) add(position(key, packed))
                     }
                 }
             }
@@ -75,9 +108,9 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
         val mask = 1 shl role.ordinal
         targetsByZone[zoneId]?.forEach { (chunk, entries) ->
             if (loadedOnly && Bukkit.getWorld(chunk.world)?.isChunkLoaded(chunk.x, chunk.z) != true) return@forEach
-            entries.forEach { (packed, roles) -> if (roles and mask != 0) {
+            entries.build().forEach { (packed, roles) -> if (roles and mask != 0) {
                 val p = position(chunk, packed)
-                if (role in setOf(MineAnchorRole.PROSPECT, MineAnchorRole.MINEABLE) || allowsEvent(p)) add(p)
+                if (role == MineAnchorRole.PROSPECT || role == MineAnchorRole.MINEABLE || allowsEvent(p)) add(p)
             } }
         }
     }
@@ -94,7 +127,7 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
         role: MineAnchorRole,
         railMaterials: Set<Material> = emptySet(),
     ): Boolean {
-        if (role !in setOf(MineAnchorRole.PROSPECT, MineAnchorRole.MINEABLE) && !allowsEvent(position)) return false
+        if (role != MineAnchorRole.PROSPECT && role != MineAnchorRole.MINEABLE && !allowsEvent(position)) return false
         val world = Bukkit.getWorld(position.world) ?: return false
         if (!world.isChunkLoaded(position.x shr 4, position.z shr 4)) return false
         val block = world.getBlockAt(position.x, position.y, position.z)
@@ -120,7 +153,7 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
             plugin.logger.log(Level.WARNING, "Invalid mine index zone=${definition.zoneId} chunk=${chunk.x},${chunk.z}; retained for repair", failure)
             return
         }
-        val entries = linkedMapOf<Int, Int>()
+        val entries = newChunk()
         decoded.forEach { target ->
             val p = target.position
             if ((p.x shr 4) != chunk.x || (p.z shr 4) != chunk.z ||
@@ -142,12 +175,12 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
         targets: Collection<MineIndexedTarget>,
     ) {
         require(targets.size <= MAX_TARGETS_PER_ZONE)
-        val replacement = linkedMapOf<ChunkKey, MutableMap<Int, Int>>()
-        chunks.forEach { replacement[ChunkKey(it.world.name, it.x, it.z)] = linkedMapOf() }
+        val replacement = linkedMapOf<ChunkKey, PersistentMap.Builder<Int, Int>>()
+        chunks.forEach { replacement[ChunkKey(it.world.name, it.x, it.z)] = newChunk() }
         targets.forEach { target ->
             val p = target.position
             val chunk = ChunkKey(p.world, p.x shr 4, p.z shr 4)
-            replacement.getOrPut(chunk, ::linkedMapOf)[packPosition(p.x, p.y, p.z)] = roleMask(target.roles)
+            replacement.getOrPut(chunk, ::newChunk)[packPosition(p.x, p.y, p.z)] = roleMask(target.roles)
         }
         targetsByZone[definition.zoneId] = replacement
         dirtyChunks.removeIf { it.zoneId == definition.zoneId }
@@ -157,7 +190,7 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
     fun refreshBlock(definition: MineIndexDefinition, block: org.bukkit.block.Block) {
         if (!definition.region.contains(block.location)) return
         val chunkKey = ChunkKey(block.world.name, block.x shr 4, block.z shr 4)
-        val entries = targetsByZone.getOrPut(definition.zoneId, ::linkedMapOf).getOrPut(chunkKey, ::linkedMapOf)
+        val entries = targetsByZone.getOrPut(definition.zoneId, ::linkedMapOf).getOrPut(chunkKey, ::newChunk)
         val packed = packPosition(block.x, block.y, block.z)
         val mask = roleMask(reconciledRoles(definition, block, rolesByMask[entries.getOrDefault(packed, 0)]))
         if (entries.getOrDefault(packed, 0) == mask) return
@@ -230,6 +263,7 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
 
     internal companion object {
         const val MAX_TARGETS_PER_ZONE = 250_000
+        private fun newChunk() = persistentMapOf<Int, Int>().builder()
         private val boundaryRoles = setOf(MineAnchorRole.SUPPORT, MineAnchorRole.LAMP, MineAnchorRole.POWER)
         private fun packPosition(x: Int, y: Int, z: Int) = (y shl 8) or ((z and 15) shl 4) or (x and 15)
         private fun roleMask(roles: Set<MineAnchorRole>) = roles.fold(0) { mask, role -> mask or (1 shl role.ordinal) }

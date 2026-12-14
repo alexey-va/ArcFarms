@@ -1011,6 +1011,21 @@ class ArcFarmsStateRepositoryTest : FunSpec({
         loaded.farmRewardMoneyDeliveries shouldBe emptyMap()
     }
 
+    test("duplicate beds are rejected even when the remaining plots belong to the patch") {
+        val bed = FarmPlotPosition("world", 10, 63, -3)
+        val farm = FarmShiftState(
+            phase = FarmPhase.PREPARATION, orderId = "order", preparationCrop = "WHEAT",
+            preparationPatch = listOf(bed, bed.copy()), tilledPlots = setOf(bed),
+            preparationProgress = 1, preparationRequired = 1,
+        )
+        ArcFarmsStateRepository(Files.createTempDirectory("arcfarms-duplicate-patch")).use { repository ->
+            val failure = shouldThrow<ExecutionException> {
+                repository.saveBlocking(ArcFarmsState(farms = mapOf("farm" to farm)))
+            }
+            failure.cause?.message shouldBe "Farm preparation patch is invalid"
+        }
+    }
+
     test("state persistence rejects progress outside the selected patch") {
         val root = Files.createTempDirectory("arcfarms-state-invalid-patch-test")
         val patch = FarmPlotPosition("world", 10, 63, -3)

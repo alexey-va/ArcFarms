@@ -5,6 +5,7 @@ import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.toPersistentList
 import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.domain.ArcFarmsState
+import ru.ruscrafting.farms.domain.DomainIdentifiers
 import ru.ruscrafting.farms.domain.FarmCropDamage
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareType
@@ -180,6 +181,7 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
         const val MAX_ZONE_CONTRIBUTORS = 10_000
         val ZONE_ID = Regex("[a-z0-9_-]{1,48}")
         val CONTENT_ID = Regex("[A-Z0-9_]{2,64}")
+        val INTRODUCTION_EVENT_ID = Regex("[a-zA-Z0-9_.:-]{1,160}")
 
         fun validateState(state: ArcFarmsState) {
             require(state.schemaVersion == ArcFarmsState.SCHEMA_VERSION) { "Unsupported ArcFarms state schema" }
@@ -258,16 +260,13 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
             }
             validateContributors(farm.contributors)
 
-            require(
-                farm.preparationPatch.size <= MAX_FARM_PATCH_PLOTS &&
-                    farm.preparationPatch.distinct().size == farm.preparationPatch.size,
-            ) {
-                "Farm preparation patch is invalid"
-            }
+            require(farm.preparationPatch.size <= MAX_FARM_PATCH_PLOTS) { "Farm preparation patch is invalid" }
+            val patch = farm.preparationPatch.toHashSet()
+            require(patch.size == farm.preparationPatch.size) { "Farm preparation patch is invalid" }
             farm.preparationPatch.forEach(::validatePlot)
             farm.tilledPlots.forEach(::validatePlot)
             farm.plantedPlots.forEach(::validatePlot)
-            require(farm.tilledPlots.all(farm.preparationPatch::contains)) { "Farm tilled plots escaped their patch" }
+            require(patch.containsAll(farm.tilledPlots)) { "Farm tilled plots escaped their patch" }
             require(farm.plantedPlots.all(farm.tilledPlots::contains)) { "Farm planted plots were not tilled" }
             require(farm.preparationProgress >= 0 && farm.plantingProgress >= 0 && farm.preparationRequired >= 0) {
                 "Farm preparation progress is negative"
@@ -519,7 +518,7 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
             }
             require(farm.rewardMoneyBonusPercent in 0..200) { "Farm reward money bonus is invalid" }
             farm.deliveryPosition?.let { position ->
-                require(position.world.matches(Regex("[A-Za-z0-9._-]{1,128}"))) { "Farm delivery world is invalid" }
+                require(DomainIdentifiers.isWorld(position.world)) { "Farm delivery world is invalid" }
                 require(listOf(position.x, position.y, position.z).all(Double::isFinite)) { "Farm delivery position is invalid" }
                 require(position.x in -30_000_000.0..30_000_000.0 && position.z in -30_000_000.0..30_000_000.0) {
                     "Farm delivery position is outside the world border"
@@ -646,7 +645,7 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
             }
             require(stats.contributions.values.all { it >= 0 }) { "Negative contribution" }
             require(stats.completedShifts.values.all { it >= 0 }) { "Negative completion count" }
-            require(stats.farmIntroductionEventId?.matches(Regex("[a-zA-Z0-9_.:-]{1,160}")) != false) { "Invalid farm introduction receipt" }
+            require(stats.farmIntroductionEventId?.matches(INTRODUCTION_EVENT_ID) != false) { "Invalid farm introduction receipt" }
             require(weekly.values.all { it.weekStartEpochDay in 0..4_000_000 && it.contribution >= 0 }) {
                 "Invalid weekly contribution"
             }
@@ -694,7 +693,7 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
         }
 
         private fun validatePlot(plot: FarmPlotPosition) {
-            require(plot.world.matches(Regex("[A-Za-z0-9._-]{1,128}"))) { "Farm plot world is invalid" }
+            require(DomainIdentifiers.isWorld(plot.world)) { "Farm plot world is invalid" }
             require(plot.x in -30_000_000..30_000_000 && plot.z in -30_000_000..30_000_000) {
                 "Farm plot position is outside the world border"
             }
@@ -702,7 +701,7 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
         }
 
         private fun validatePoint(point: FarmPointPosition) {
-            require(point.world.matches(Regex("[A-Za-z0-9._-]{1,128}"))) { "Farm point world is invalid" }
+            require(DomainIdentifiers.isWorld(point.world)) { "Farm point world is invalid" }
             require(listOf(point.x, point.y, point.z).all(Double::isFinite)) { "Farm point coordinates are invalid" }
             require(point.x in -30_000_000.0..30_000_000.0 && point.z in -30_000_000.0..30_000_000.0) {
                 "Farm point is outside the world border"

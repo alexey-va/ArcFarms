@@ -515,7 +515,8 @@ internal class FarmModule(
         },
     )
 
-    private fun isAdminEditing(runtime: FarmRuntime): Boolean = audience.players(runtime.region).any(worldAdmin::isEditing)
+    private fun isAdminEditing(runtime: FarmRuntime): Boolean =
+        worldAdmin.hasEditingSessions && audience.players(runtime.region).any(worldAdmin::isEditing)
 
     private fun currentOrder(runtime: FarmRuntime) = runtime.state.orderId?.let(runtime.orders::get)
 }

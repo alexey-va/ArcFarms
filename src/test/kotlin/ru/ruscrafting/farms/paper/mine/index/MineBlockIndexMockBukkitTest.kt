@@ -35,9 +35,45 @@ class MineBlockIndexMockBukkitTest : FunSpec({
         for(role in listOf(MineAnchorRole.MINER,MineAnchorRole.NEST)) {
             index.targets("old_shafts",role) shouldBe setOf(points.last())
             index.loadedTargets("old_shafts",role) shouldBe setOf(points.last())
+            index.incidentTargets("old_shafts", role).asSequence().filterNotNull().toList() shouldBe listOf(points.last())
             index.isLiveTarget("old_shafts",points.first(),role) shouldBe false
         }
         index.targets("old_shafts",MineAnchorRole.MINEABLE).size shouldBe 3
+    }
+
+    test("incident pass yields on sparse roles, preserves order across edits and rejects unloaded candidates") {
+        val world = paper.server.addSimpleWorld("world")
+        val chunks = listOf(0, 1).map { x -> world.getChunkAt(x, 0).also { it.load() } }
+        val definition = MineIndexDefinition("old_shafts", CuboidActivityRegion(world, "test",
+            CuboidBounds(0, 63, 0, 31, 80, 15)), setOf(Material.STONE))
+        val index = MineBlockIndex(paper.createSimplePlugin("MineIncidentCursor"))
+        fun position(x: Int) = WorksitePosition(world.name, x, 63, 5)
+        val anchors = listOf(7, 2, 20).map(::position)
+        anchors.forEach { world.getBlockAt(it.x, it.y, it.z).type = Material.STONE }
+        val other = (0 until 96).map {
+            MineIndexedTarget(WorksitePosition(world.name, it % 16, 70, it / 16), setOf(MineAnchorRole.MINEABLE))
+        }
+        val role = MineAnchorRole.NEST
+        index.replaceZone(definition, chunks, other + anchors.map { MineIndexedTarget(it, setOf(role)) })
+        fun scan() = index.incidentTargets(definition.zoneId, role)
+        val pending = scan()
+        pending.next() shouldBe null
+        index.refreshBlock(definition, world.getBlockAt(2, 63, 5).also { it.type = Material.AIR })
+        index.refreshBlock(definition, world.getBlockAt(4, 63, 5).also { it.type = Material.STONE })
+        world.unloadChunk(1, 0)
+
+        pending.asSequence().filterNotNull().toList() shouldBe anchors
+        index.isLiveTarget(definition.zoneId, anchors[1], role) shouldBe false
+        index.isLiveTarget(definition.zoneId, anchors[2], role) shouldBe false
+        scan().asSequence().filterNotNull().toList() shouldBe listOf(position(7), position(4))
+        world.isChunkLoaded(1, 0) shouldBe false
+        world.getChunkAt(1, 0).load()
+        scan().asSequence().filterNotNull().toList() shouldBe listOf(position(7), position(4), position(20))
+
+        val flood = index.incidentTargets(definition.zoneId, role, flooding = true).asSequence().filterNotNull().iterator()
+        flood.next() shouldBe position(7)
+        index.replaceZone(definition, chunks, listOf(4, 7, 23).map { MineIndexedTarget(position(it), setOf(role)) })
+        flood.asSequence().toList() shouldBe listOf(position(4), position(23))
     }
 
     test("rail material filter keeps the legacy default and only gates walkable floors") {

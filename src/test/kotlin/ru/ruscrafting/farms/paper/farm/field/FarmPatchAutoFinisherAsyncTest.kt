@@ -46,6 +46,31 @@ class FarmPatchAutoFinisherAsyncTest : FunSpec({
         }
     }
 
+    test("finished restoration skips repeated field scans but still permits tilling and new shifts") {
+        FarmAsyncHarness("AutoFinishCompleted").use { h ->
+            val fixture = autoFinishFixture(h, "actual", "recorded")
+            val runtime = fixture.runtime
+            val owner = FarmPatchAutoFinisher(fixture.ledger, mockk(relaxed = true), h.tasks)
+            owner.process(runtime, 500) shouldBe 300
+            val completed = runtime.state
+            var visits = 0
+            val observed = object : AbstractList<FarmPlotPosition>() {
+                override val size get() = completed.preparationPatch.size
+                override fun get(index: Int): FarmPlotPosition {
+                    visits++
+                    return completed.preparationPatch[index]
+                }
+            }
+            runtime.state = completed.copy(preparationPatch = observed)
+            repeat(20) { owner.hasPending(runtime) shouldBe false }
+            visits shouldBe 0
+            owner.hasPending(runtime, completed.copy(phase = FarmPhase.PLANTING, plantedPlots = emptySet())) shouldBe true
+            owner.hasPending(runtime, completed.copy(sequence = completed.sequence + 1)) shouldBe true
+            owner.clear()
+            owner.hasPending(runtime) shouldBe true
+        }
+    }
+
     test("a quota keeps original patch order when beds alternate between chunks") {
         FarmAsyncHarness("AutoFinishOrder").use { h ->
             val expected = autoFinishFixture(h, "expected", "till", interleaved = true)
