@@ -1610,8 +1610,8 @@ class ArcFarmsConfig private constructor(
                     gunnerInteractionHeight = section.finiteFloat(
                         "route-delivery.gunner.interaction-height", 0.7f, 0.4f, 4.0f,
                     ),
-                    rifleMaterial = materialName(section.string("route-delivery.gunner.material", "CROSSBOW")),
-                    rifleCustomModelData = section.int("route-delivery.gunner.custom-model-data", 2_100_103)
+                    rifleMaterial = materialName(section.string("route-delivery.gunner.material", "PAPER")),
+                    rifleCustomModelData = section.int("route-delivery.gunner.custom-model-data", 12_374)
                         .checked("route-delivery.gunner.custom-model-data", 0, MAX_CUSTOM_MODEL_DATA),
                     rifleItemModel = section.string("route-delivery.gunner.item-model", "").trim().ifEmpty { null }
                         ?.also { model ->

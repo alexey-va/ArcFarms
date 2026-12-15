@@ -9,6 +9,8 @@ import org.bukkit.Bukkit
 import org.bukkit.Sound
 import org.bukkit.SoundCategory
 import org.bukkit.entity.Player
+import org.bukkit.metadata.FixedMetadataValue
+import org.bukkit.plugin.Plugin
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.MessageKey
@@ -43,8 +45,13 @@ import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentControl
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+private const val RADIO_TRACK = "valley_comes_alive"
+private const val RADIO_SOUND = "radio:$RADIO_TRACK"
+private const val RADIO_METADATA = "arcfarms-radio-track"
+
 /** Sole owner of farm boss bars, scoreboard sessions, music and task hints. */
 internal class FarmHudController(
+    private val plugin: Plugin,
     private val settings: () -> ArcFarmsConfig,
     private val locale: ArcFarmsLocale,
     private val debug: ArcFarmsDebug,
@@ -252,34 +259,35 @@ internal class FarmHudController(
         val transition = if (configured == null) {
             music.remove(player.uniqueId)
         } else {
-            music.sync(
-                playerId = player.uniqueId,
-                desiredSound = if (runtime.state.phase == FarmPhase.INCIDENT &&
-                    runtime.state.incidentType == FarmIncidentType.RIVAL_RAID
-                ) configured.rivalRaidSound else configured.sound,
-                now = now,
-                durationMillis = TimeUnit.SECONDS.toMillis(configured.durationSeconds.toLong()),
-            )
+            val raid = runtime.state.phase == FarmPhase.INCIDENT && runtime.state.incidentType == FarmIncidentType.RIVAL_RAID
+            val sound = if (raid) configured.rivalRaidSound else configured.sound
+            // ARC loops the track for the shared audience. Only native sounds need a client replay.
+            val duration = if (sound == RADIO_SOUND) Long.MAX_VALUE else TimeUnit.SECONDS.toMillis(configured.durationSeconds.toLong())
+            music.sync(player.uniqueId, sound, now, duration)
         }
         transition.stopSound?.let { sound ->
+            if (sound == RADIO_SOUND) player.removeMetadata(RADIO_METADATA, plugin)
             debug.event("farm_music_stopped", "player" to player.name, "sound" to sound)
         }
         transition.playSound?.let { sound ->
             player.stopSound(SoundCategory.MUSIC)
-            val volume = requireNotNull(configured).volume
-            player.playSound(musicSound(sound, volume), AdventureSound.Emitter.self())
+            if (sound == RADIO_SOUND) {
+                player.setMetadata(RADIO_METADATA, FixedMetadataValue(plugin, RADIO_TRACK))
+            } else {
+                player.playSound(musicSound(sound, requireNotNull(configured).volume), AdventureSound.Emitter.self())
+            }
             debug.event(
                 "farm_music_started",
                 "player" to player.name,
-                "zone" to runtime.settings.id,
+                "zone" to requireNotNull(runtime).settings.id,
                 "sound" to sound,
-                "duration_seconds" to configured.durationSeconds,
             )
         }
-        if (configured == null) player.stopSound(SoundCategory.MUSIC)
+        if (transition.stopSound != null && transition.playSound == null) player.stopSound(SoundCategory.MUSIC)
     }
 
     fun stopMusic(player: Player, reason: String) {
+        player.removeMetadata(RADIO_METADATA, plugin)
         music.remove(player.uniqueId).stopSound?.let { sound ->
             debug.event("farm_music_stopped", "player" to player.name, "sound" to sound, "reason" to reason)
         }
@@ -289,6 +297,7 @@ internal class FarmHudController(
     fun stopAllMusic(reason: String) {
         val stopped = music.clear()
         Bukkit.getOnlinePlayers().forEach { player ->
+            player.removeMetadata(RADIO_METADATA, plugin)
             player.stopSound(SoundCategory.MUSIC)
             stopped[player.uniqueId]?.let { sound ->
                 debug.event("farm_music_stopped", "player" to player.name, "sound" to sound, "reason" to reason)

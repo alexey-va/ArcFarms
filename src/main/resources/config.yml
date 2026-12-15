@@ -416,6 +416,7 @@ farm-zones:
     input-cooldowns: {supply-millis: 500, delivery-millis: 500, patch-miss-millis: 500, care-millis: 100, care-target-millis: 250, mole-millis: 500, frost-pickup-millis: 750, contract-scene-millis: 700}
     music:
       enabled: false
+      # radio:valley_comes_alive selects the local ARC Radio loop for voice chat listeners.
       sound: minecraft:music.overworld.forest
       # Vanilla, redistributable soundtrack for the rival-farm flight.
       rival-raid-sound: minecraft:music_disc.pigstep
@@ -690,9 +691,9 @@ farm-zones:
         seat-back-offset: 0.65
         interaction-width: 2.8
         interaction-height: 0.7
-        # voxelspawns_megaflintlocks:vs_rifle_double from the live ItemsAdder pack.
-        material: CROSSBOW
-        custom-model-data: 2100103
+        # gold_guns:gold_toz_34
+        material: PAPER
+        custom-model-data: 12374
         item-model: ''
         damage: 7.0
         range: 42.0

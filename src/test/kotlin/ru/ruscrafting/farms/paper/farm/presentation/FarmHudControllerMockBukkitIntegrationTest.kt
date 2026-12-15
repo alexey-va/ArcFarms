@@ -53,6 +53,7 @@ class FarmHudControllerMockBukkitIntegrationTest : FunSpec({
                 arg<MutableSet<ActivityBarKey>>(5) += ActivityBarKey(recipient.uniqueId, runtimeKey)
             }
             val hud = FarmHudController(
+                plugin = fixture.plugin,
                 settings = { fixture.settings },
                 locale = fixture.locale,
                 debug = ArcFarmsDebug({ false }) {},

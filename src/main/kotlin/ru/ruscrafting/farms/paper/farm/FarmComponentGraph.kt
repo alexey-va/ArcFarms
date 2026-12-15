@@ -452,6 +452,7 @@ internal class FarmComponentGraph(
         random = random,
     )
     val hud = FarmHudController(
+        plugin = plugin,
         settings = settings,
         locale = locale,
         debug = debug,

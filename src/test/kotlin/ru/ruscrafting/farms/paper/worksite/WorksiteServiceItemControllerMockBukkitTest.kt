@@ -107,14 +107,14 @@ class WorksiteServiceItemControllerMockBukkitTest : FunSpec({
     }
 
     test("service item appearance applies its model and explicitly disables italic text") {
-        val model = NamespacedKey("voxelspawns_megaflintlocks", "vs_rifle_double")
+        val model = NamespacedKey("gold_guns", "gold_toz_34")
         val item = requireNotNull(
-            controller.issue(player, identity, Material.CROSSBOW, Component.text("Machine gun"), 2_100_103, model),
+            controller.issue(player, identity, Material.PAPER, Component.text("Delivery gear"), 12_374, model),
         )
 
         item.itemMeta.displayName()?.decoration(TextDecoration.ITALIC) shouldBe TextDecoration.State.FALSE
         @Suppress("DEPRECATION")
-        item.itemMeta.customModelData shouldBe 2_100_103
+        item.itemMeta.customModelData shouldBe 12_374
         // MockBukkit 4.84 does not retain Paper's item_model component; the real API call is compile-checked above.
     }
 

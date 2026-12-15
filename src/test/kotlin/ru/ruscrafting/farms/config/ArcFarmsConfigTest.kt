@@ -696,8 +696,8 @@ class ArcFarmsConfigTest : FunSpec({
         settings.farms.single().routeDelivery.monsterMaxAlive shouldBe 12
         settings.farms.single().routeDelivery.monsterTypes shouldBe listOf("HUSK", "ZOMBIE", "SKELETON", "SPIDER")
         settings.farms.single().routeDelivery.monsterLightLevel shouldBe 15
-        settings.farms.single().routeDelivery.rifleMaterial shouldBe "CROSSBOW"
-        settings.farms.single().routeDelivery.rifleCustomModelData shouldBe 2_100_103
+        settings.farms.single().routeDelivery.rifleMaterial shouldBe "PAPER"
+        settings.farms.single().routeDelivery.rifleCustomModelData shouldBe 12_374
         settings.farms.single().routeDelivery.rifleItemModel shouldBe null
         settings.farms.single().routeDelivery.rifleDamage shouldBe 7.0
         settings.farms.single().routeDelivery.rifleRange shouldBe 42.0
@@ -766,7 +766,11 @@ class ArcFarmsConfigTest : FunSpec({
         classicSettings.farms.single().routeDelivery.monsterWaveMax shouldBe 8
         classicSettings.farms.single().damageSafety.minimumRemaining shouldBe 128
         classicSettings.farms.single().music.enabled shouldBe true
-        classicSettings.farms.single().music.sound shouldBe "arc:farm_valley_comes_alive"
+        classicSettings.farms.single().music.sound shouldBe "radio:valley_comes_alive"
+        classicSettings.farms.single().routeDelivery.rifleMaterial shouldBe "PAPER"
+        classicSettings.farms.single().routeDelivery.rifleCustomModelData shouldBe 12_374
+        classicSettings.farms.single().supplies.fireEquipmentMaterial shouldBe "PAPER"
+        classicSettings.farms.single().supplies.fireEquipmentCustomModelData shouldBe 2_100_009
         classicSettings.farms.single().music.durationSeconds shouldBe 262
         classicSettings.farms.single().music.volume shouldBe 0.65f
         classicSettings.farms.single().backupMaxBlocks shouldBe 10_000_000
@@ -877,11 +881,11 @@ class ArcFarmsConfigTest : FunSpec({
         configPath.writeText(
             Files.readString(configPath).replace(
                 "fire-equipment-custom-model-data: 0",
-                "fire-equipment-custom-model-data: 2100104",
+                "fire-equipment-custom-model-data: 2100009",
             ),
         )
 
-        ArcFarmsConfig.inspect(root).farms.single().supplies.fireEquipmentCustomModelData shouldBe 2_100_104
+        ArcFarmsConfig.inspect(root).farms.single().supplies.fireEquipmentCustomModelData shouldBe 2_100_009
     }
 
     test("supply nearby visibility distance is configurable in blocks") {
