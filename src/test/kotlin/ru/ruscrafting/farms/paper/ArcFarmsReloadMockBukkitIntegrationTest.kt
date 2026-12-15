@@ -88,7 +88,10 @@ class ArcFarmsReloadMockBukkitIntegrationTest : FunSpec({
             service.onInteractEntity(mount)
             paper.performTicks(2)
             horse.passengers.singleOrNull() shouldBe participant
-            participant.inventory.contents.any { it?.type == Material.CROSSBOW } shouldBe true
+            @Suppress("DEPRECATION")
+            participant.inventory.contents.any { item ->
+                item?.type == Material.PAPER && item.itemMeta.hasCustomModelData() && item.itemMeta.customModelData == 12_374
+            } shouldBe true
 
             val horseId = horse.uniqueId
             val progressBefore = stateBefore.incidentProgress
