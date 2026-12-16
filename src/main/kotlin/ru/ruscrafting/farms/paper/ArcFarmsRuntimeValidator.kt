@@ -19,6 +19,7 @@ import ru.ruscrafting.farms.domain.FarmOrderProgressReconciler
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.domain.FarmRules
+import ru.ruscrafting.farms.domain.FarmSeederFormation
 import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.lumber.LumberEngine
 import ru.ruscrafting.farms.domain.lumber.LumberPhase
@@ -59,7 +60,10 @@ internal object FarmRuntimeFactory {
                 incidentCountMin = configured.incidentCountMin,
                 incidentCountMax = configured.incidentCountMax,
             ),
-            state = repairLegacyPreparation(persisted[configured.id] ?: FarmShiftState()),
+            state = FarmSeederFormation.recover(
+                repairLegacyPreparation(persisted[configured.id] ?: FarmShiftState()),
+                configured.seederEveryShifts, configured.preparationPatchMaxSize,
+            ),
         )
     }
 

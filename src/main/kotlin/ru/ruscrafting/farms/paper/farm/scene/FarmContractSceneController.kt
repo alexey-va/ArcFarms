@@ -88,7 +88,8 @@ internal class FarmContractSceneController(
         val market = runtime.state.specialIncident?.takeIf {
             runtime.state.phase == FarmPhase.INCIDENT && runtime.state.incidentType == FarmIncidentType.MARKET
         }
-        val project = enterprise?.projectView(runtime.settings.id)
+        val showCustomer = runtime.settings.showContractCustomer
+        val project = if (showCustomer) enterprise?.projectView(runtime.settings.id) else null
         val projectLabel = project?.let {
             locale.renderPath(
                 "companies.participation.world-project",
@@ -115,7 +116,7 @@ internal class FarmContractSceneController(
                 loadYOffset = visual.loadYOffset,
                 loadScale = visual.loadScale,
                 viewRange = visual.viewRange,
-                customerLabel = locale.render(
+                customerLabel = if (!showCustomer) Component.empty() else locale.render(
                     MessageKey.FARM_CUSTOMER_HOLOGRAM,
                     null,
                     mapOf(
@@ -126,7 +127,7 @@ internal class FarmContractSceneController(
                 enterpriseBadgeItem = enterpriseBadge(project),
                 customerName = market?.let { locale.renderPath("farm.market-buyer-name", null) },
                 customerGlowing = market?.marketAccepted == false,
-                hiddenRoles = FarmContractSceneVisibility.hiddenRoles(runtime.state.phase, runtime.state.incidentType),
+                hiddenRoles = FarmContractSceneVisibility.hiddenRoles(runtime.state.phase, runtime.state.incidentType, showCustomer),
             ),
         )
     }
@@ -248,6 +249,16 @@ internal object FarmContractSceneVisibility {
     )
     private val MOBILE_CART_INCIDENTS = setOf(FarmIncidentType.FOOD_DELIVERY, FarmIncidentType.RIVAL_RAID)
 
-    fun hiddenRoles(phase: FarmPhase, incidentType: FarmIncidentType?): Set<FarmContractSceneRole> =
-        if (phase == FarmPhase.INCIDENT && incidentType in MOBILE_CART_INCIDENTS) CART_ROLES else emptySet()
+    fun hiddenRoles(
+        phase: FarmPhase,
+        incidentType: FarmIncidentType?,
+        showCustomer: Boolean = true,
+    ): Set<FarmContractSceneRole> = buildSet {
+        val incident = incidentType.takeIf { phase == FarmPhase.INCIDENT }
+        if (incident in MOBILE_CART_INCIDENTS) addAll(CART_ROLES)
+        if (!showCustomer) {
+            add(FarmContractSceneRole.CUSTOMER_LABEL)
+            if (incident != FarmIncidentType.MARKET) add(FarmContractSceneRole.CUSTOMER)
+        }
+    }
 }

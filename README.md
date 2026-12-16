@@ -84,7 +84,7 @@ farm beds. The configured target is 100 plots on spawn; if the farm contains a
 smaller connected patch, every available plot is used, while zero suitable
 plots leaves the shift idle instead of creating an impossible objective. The
 chosen coordinates are persisted before the plugin clears their crops and
-returns the soil to dirt. Players till every marked plot with a hoe, then plant
+returns the soil to dirt. Players till the marked quota with a hoe, then plant
 the requested crop with its matching seed item. Seeds act as a tool and are not
 consumed. Selected and previously discovered beds are kept at maximum farmland
 moisture and protected from trampling and drying. Grass, mycelium, and podzol
@@ -111,7 +111,10 @@ larger field bounded by `seeder-patch-size` and `seeder-patch-max-size`. The
 player calls the glowing horse, keeps its visible leash, and leads it through
 the field without checkpoints or a prescribed route. Every managed bed inside
 `seeder-working-radius` is processed where the horse physically travels; the
-story cannot finish until the whole persisted field is tilled and then planted.
+field requires the configured completion percentage for each pass. The server
+finishes the remainder without awarding extra contributions. The rig is saved
+with the field before the first interaction. A legacy oversized hand-worked
+field on a machine shift resumes with its existing plots and contributions.
 The three saddled worker pigs also accept passengers; every mounted passenger
 receives the same processed-block contribution as the driver.
 After either planting path, the boss bar switches to one
@@ -281,7 +284,9 @@ each quarter of the harvest quota another visible cargo bundle appears in the
 stationary order cart. The tagged cart and its customer are reconstructed from
 persisted shift state after reload or restart. Clicking the cart reports its
 fill percentage; clicking the baker, mine supplier, or market trader repeats
-the current order. The customer waits beside receiving by default, while both
+the current order. Set `contract-scene.show-customer: false` in a farm zone to
+hide the regular customer, badge and sign. The MARKET buyer stays available.
+The customer waits beside receiving by default, while both
 `cart` and `customer` support administrator point overrides. The final route
 portal uses the exact `food-delivery-portal` point and falls back to receiving.
 Standing inside it for three seconds joins the active convoy: the first arrival

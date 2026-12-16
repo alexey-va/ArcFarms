@@ -634,9 +634,11 @@ object FarmShiftEngine {
         type: FarmCareType,
         targets: List<FarmCareTarget>,
         goal: Int = targets.sumOf(FarmCareTarget::required),
+        resumeSeeder: Boolean = false,
     ): EngineResult<FarmShiftState, FarmShiftEvent> {
         val validSource = if (type == FarmCareType.SEEDER) {
-            current.phase == FarmPhase.PREPARATION && current.preparationProgress == 0 && current.plantingProgress == 0
+            if (resumeSeeder) current.phase == FarmPhase.PREPARATION || current.phase == FarmPhase.PLANTING
+            else current.phase == FarmPhase.PREPARATION && current.preparationProgress == 0 && current.plantingProgress == 0
         } else {
             current.phase == FarmPhase.HARVESTING
         }
@@ -658,7 +660,11 @@ object FarmShiftEngine {
                 placementSequence = current.nextPlacementSequence(),
                 careType = type,
                 mechanizedPreparation = type == FarmCareType.SEEDER || current.mechanizedPreparation,
-                seederStage = if (type == FarmCareType.SEEDER) FarmSeederStage.TILLING else null,
+                seederStage = when {
+                    type != FarmCareType.SEEDER -> null
+                    current.phase == FarmPhase.PLANTING -> FarmSeederStage.PLANTING
+                    else -> FarmSeederStage.TILLING
+                },
                 careTargets = targets,
                 careGoal = goal,
             ),

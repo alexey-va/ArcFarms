@@ -423,6 +423,8 @@ farm-zones:
       duration-seconds: 180
       volume: 0.65
     contract-scene:
+      # The market buyer remains available during a rush order.
+      show-customer: true
       cart:
         material: MINECART
         custom-model-data: 0

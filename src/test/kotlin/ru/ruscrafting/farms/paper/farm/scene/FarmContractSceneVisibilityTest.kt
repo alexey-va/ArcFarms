@@ -16,6 +16,21 @@ class FarmContractSceneVisibilityTest : FunSpec({
         FarmEnterpriseBadge.material(3) shouldBe "GOLDEN_HOE"
         FarmEnterpriseBadge.material(4) shouldBe null
     }
+    test("hiding the customer keeps the cart, and the market buyer returns without the order sign") {
+        val customer = FarmContractSceneRole.CUSTOMER
+        val label = FarmContractSceneRole.CUSTOMER_LABEL
+        FarmContractSceneVisibility.hiddenRoles(FarmPhase.PREPARATION, null, false)
+            .shouldContainExactlyInAnyOrder(customer, label)
+        FarmContractSceneVisibility.hiddenRoles(FarmPhase.INCIDENT, FarmIncidentType.MARKET, false)
+            .shouldContainExactlyInAnyOrder(label)
+        FarmContractSceneVisibility.hiddenRoles(FarmPhase.HARVESTING, FarmIncidentType.MARKET, false)
+            .shouldContainExactlyInAnyOrder(customer, label)
+        FarmContractSceneVisibility.hiddenRoles(FarmPhase.INCIDENT, FarmIncidentType.FOOD_DELIVERY, false)
+            .shouldContainExactlyInAnyOrder(customer, label, FarmContractSceneRole.CART,
+                FarmContractSceneRole.CART_INTERACTION, FarmContractSceneRole.CART_LOAD)
+        FarmContractSceneVisibility.hiddenRoles(FarmPhase.PREPARATION, null, true).shouldBeEmpty()
+    }
+
     test("the decorative contract cart is hidden for both moving raid incidents") {
         val expected = listOf(
             FarmContractSceneRole.CART,

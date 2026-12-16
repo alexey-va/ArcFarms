@@ -44,6 +44,21 @@ class FarmMachineBlockProcessorMockBukkitTest : FunSpec({
             listOf(Material.WHEAT, Material.CARROTS, Material.WHEAT, Material.CARROTS, Material.WHEAT)
     }
 
+    test("a captured bare bed is plantable but an obstacle and missing journal are left alone") {
+        val plots = List(3) { FarmPlotPosition(world.name, it, 64, 0) }
+        val ledger = FarmBlockLedger(paper.createSimplePlugin("FarmBareSeederTest"))
+        val processor = FarmMachineBlockProcessor(ledger)
+        val soils = plots.map { world.getBlockAt(it.x, it.y, it.z).apply { type = Material.FARMLAND } }
+        ledger.captureAll(soils.take(2), "farm")
+        world.getBlockAt(1, 65, 0).type = Material.STONE
+        processor.restoreRecordedCrops("farm", plots, 3, Material.WHEAT).processed shouldBe setOf(plots.first())
+        world.getBlockAt(0, 65, 0).type shouldBe Material.WHEAT
+        ledger.record(soils.first())!!.originalCropData shouldBe null
+        ledger.record(soils.first())!!.activeCropData!!.startsWith("minecraft:wheat") shouldBe true
+        world.getBlockAt(1, 65, 0).type shouldBe Material.STONE
+        world.getBlockAt(2, 65, 0).type shouldBe Material.AIR
+    }
+
     test("active crop snapshots are captured as a multi-chunk batch") {
         world.getChunkAt(1, 0).load()
         val soils = listOf(0, 1, 16, 17).map { x ->

@@ -75,7 +75,7 @@ class FarmMarketMenuTest : FunSpec({
                 menus.configureDialogs(locale)
                 val order = FarmOrder("market_order", mapOf("WHEAT" to 64))
                 val runtime = FarmRuntime(
-                    settings = settings.farms.first(), region = mockk { every { contains(any()) } returns true },
+                    settings = settings.farms.first().copy(showContractCustomer = false), region = mockk { every { contains(any()) } returns true },
                     orders = mapOf(order.id to order), orderList = listOf(order), rules = FarmRules(listOf(50), 1, 1_000),
                     state = FarmShiftState(phase = FarmPhase.INCIDENT, sequence = 42, orderId = order.id,
                         incidentType = FarmIncidentType.MARKET, incidentRequired = 64),

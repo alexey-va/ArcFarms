@@ -8,6 +8,7 @@ import ru.ruscrafting.farms.domain.FarmCarePlanner
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareTarget
 import ru.ruscrafting.farms.domain.FarmCareType
+import ru.ruscrafting.farms.domain.FarmSeederFormation
 import ru.ruscrafting.farms.domain.FarmDeliveryPlanner
 import ru.ruscrafting.farms.domain.FarmLocationOverrides
 import ru.ruscrafting.farms.domain.FarmOrchardPlanner
@@ -208,11 +209,7 @@ internal class FarmCarePlanService(
                     FarmCareType.SEEDER -> {
                         val center = areaCenter(patch) ?: return@compute null
                         val origin = actorOrigin ?: (center.x.toDouble() to center.z.toDouble())
-                        val first = patch.minWithOrNull(compareBy<FarmPlotPosition> {
-                            val dx = it.x + 0.5 - origin.first; val dz = it.z + 0.5 - origin.second
-                            dx * dx + dz * dz
-                        }.thenBy(FarmPlotPosition::x).thenBy(FarmPlotPosition::z)) ?: return@compute null
-                        listOf(FarmCareTarget(0, FarmCareRole.SEEDER_HORSE, FarmPointPosition(first.world, first.x + 0.5, first.y + 1.05, first.z + 0.5)))
+                        listOf(FarmSeederFormation.horse(patch, origin.first, origin.second))
                     }
                     FarmCareType.WEEDS -> bedTargets(FarmCareRole.WEED_ROOT, count)
                     FarmCareType.IRRIGATION -> FarmCarePlanner.orient(bedTargets(FarmCareRole.VALVE, count), explicit?.get(FarmPointKind.IRRIGATION))
@@ -473,14 +470,7 @@ internal class FarmCarePlanService(
         return when (type) {
             FarmCareType.SEEDER -> {
                 val origin = actor?.location?.takeIf(runtime.region::contains) ?: areaCenter(patch)?.location() ?: return null
-                val start = patch.minWithOrNull(
-                    compareBy<FarmPlotPosition> { plot ->
-                        val dx = plot.x + 0.5 - origin.x
-                        val dz = plot.z + 0.5 - origin.z
-                        dx * dx + dz * dz
-                    }.thenBy(FarmPlotPosition::x).thenBy(FarmPlotPosition::z),
-                ) ?: return null
-                listOf(FarmCareTarget(0, FarmCareRole.SEEDER_HORSE, FarmPointPosition(start.world, start.x + 0.5, start.y + 1.05, start.z + 0.5)))
+                listOf(FarmSeederFormation.horse(patch, origin.x, origin.z))
             }
             FarmCareType.WEEDS -> bedTargets(FarmCareRole.WEED_ROOT, count)
             FarmCareType.IRRIGATION -> FarmCarePlanner.orient(bedTargets(FarmCareRole.VALVE, count), explicit(FarmPointKind.IRRIGATION))
@@ -746,10 +736,8 @@ internal class FarmCarePlanService(
     fun shouldUseSeeder(runtime: FarmRuntime): Boolean = runtime.state.preparationProgress == 0 &&
         runtime.state.plantingProgress == 0 && isSeederSequence(runtime, runtime.state.sequence)
 
-    fun isSeederSequence(runtime: FarmRuntime, sequence: Long): Boolean {
-        val every = runtime.settings.seederEveryShifts
-        return every > 0 && Math.floorMod(sequence - 1L, every.toLong()) == 0L
-    }
+    fun isSeederSequence(runtime: FarmRuntime, sequence: Long): Boolean =
+        FarmSeederFormation.scheduled(sequence, runtime.settings.seederEveryShifts)
 
     fun fixturePoint(
         runtime: FarmRuntime,

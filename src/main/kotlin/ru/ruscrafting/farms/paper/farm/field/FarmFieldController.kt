@@ -440,12 +440,16 @@ internal class FarmFieldController(
                 }
             }
             val required = FarmFieldQuota.required(patch.size, runtime.settings.fieldCompletionPercent)
+            // Resume the normal auto-finish path, including its durable CARE state and one-time transition.
+            val seederComplete = runtime.state.seederStage() == FarmSeederStage.PLANTING && planted.size >= required
+            if (seederComplete) {
+                tilled.addAll(patch)
+                planted.addAll(patch)
+            }
             val nextPhase = when {
                 runtime.state.phase in setOf(FarmPhase.PREPARATION, FarmPhase.PLANTING) && planted.size >= required ->
                     FarmPhase.HARVESTING
                 runtime.state.phase == FarmPhase.PREPARATION && tilled.size >= required -> FarmPhase.PLANTING
-                runtime.state.phase == FarmPhase.CARE && runtime.state.careType == FarmCareType.SEEDER &&
-                    runtime.state.seederStage() == FarmSeederStage.PLANTING && planted.size >= required -> FarmPhase.HARVESTING
                 else -> runtime.state.phase
             }
             val nextSeederStage = when {
@@ -462,12 +466,8 @@ internal class FarmFieldController(
                 preparationProgress = tilled.size,
                 plantingProgress = planted.size,
                 preparationRequired = required,
-                careType = if (nextPhase == FarmPhase.HARVESTING && runtime.state.careType == FarmCareType.SEEDER) {
-                    null
-                } else runtime.state.careType,
                 seederStage = nextSeederStage,
                 careTargets = when {
-                    nextPhase == FarmPhase.HARVESTING && runtime.state.careType == FarmCareType.SEEDER -> emptyList()
                     nextSeederStage == FarmSeederStage.PLANTING && runtime.state.seederStage() == FarmSeederStage.TILLING ->
                         runtime.state.careTargets.filter { it.role == FarmCareRole.SEEDER_HORSE }
                     else -> runtime.state.careTargets
@@ -477,7 +477,7 @@ internal class FarmFieldController(
                 runtime.state = next
                 changed = true
             }
-            maintain(runtime, false)
+            if (!seederComplete) maintain(runtime, false)
         }
         if (changed) persistAsync()
     }

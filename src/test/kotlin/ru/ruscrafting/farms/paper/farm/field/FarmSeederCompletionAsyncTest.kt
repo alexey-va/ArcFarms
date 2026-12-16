@@ -39,6 +39,7 @@ class FarmSeederCompletionAsyncTest : FunSpec({
             soils.drop(90).forEach { it.type = Material.DIRT; it.getRelative(BlockFace.UP).type = Material.AIR }
             val settings = mockk<FarmZoneSettings>(relaxed = true) {
                 every { id } returns "farm"
+                every { fieldCompletionPercent } returns 90
                 every { crops } returns setOf("WHEAT", "CARROTS")
             }
             val worker = h.paper.addPlayer("SeederWorker")
@@ -48,7 +49,7 @@ class FarmSeederCompletionAsyncTest : FunSpec({
                     preparationPatch = patch, preparationCrop = "WHEAT", preparationRequired = 90,
                     preparationReleased = true, mechanizedPreparation = true, tilledPlots = patch.toSet(),
                     preparationProgress = 100, plantedPlots = patch.take(89).toSet(), plantingProgress = 89,
-                    careTargets = listOf(FarmCareTarget(0, FarmCareRole.SEEDER_HORSE, FarmPointPosition(world.name, .5, 65.0, .5))),
+                    careGoal = 1, careTargets = listOf(FarmCareTarget(0, FarmCareRole.SEEDER_HORSE, FarmPointPosition(world.name, .5, 65.0, .5))),
                 ))
             lateinit var coordinator: FarmShiftCoordinator
             val field = FarmFieldController({ mockk(relaxed = true) }, ArcFarmsDebug({ false }) {},
@@ -92,6 +93,10 @@ class FarmSeederCompletionAsyncTest : FunSpec({
             retired.isCompletedExceptionally shouldBe true
             h.gate!!.complete(Unit)
             h.gate = null
+            field.reconcile(listOf(runtime))
+            runtime.state.phase shouldBe FarmPhase.CARE
+            runtime.state.careGoal shouldBe 1
+            assertPersistable(runtime.state)
             field.resumeSeederAfterRecovery(runtime) shouldBe false
 
             val retry = field.finishAutomaticQuotaAsync(runtime, patch.size)

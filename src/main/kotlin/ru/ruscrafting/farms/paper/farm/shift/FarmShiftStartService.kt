@@ -4,7 +4,9 @@ import org.bukkit.entity.Player
 import ru.ruscrafting.farms.config.MessageKey
 import ru.ruscrafting.farms.config.ShiftStartPersistenceSettings
 import ru.ruscrafting.farms.domain.EngineResult
+import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmContractPlanner
+import ru.ruscrafting.farms.domain.FarmSeederFormation
 import ru.ruscrafting.farms.domain.FarmOrder
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
@@ -141,9 +143,15 @@ internal class FarmShiftStartService(
         val preparationCrop = order.required.filterKeys {
             MaterialRules.isPlantableCrop(MaterialRules.material(it))
         }.maxWith(compareBy<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).key
-        val started = FarmShiftEngine.start(
+        val initial = FarmShiftEngine.start(
             runtime.state, order, patch, preparationCrop, now, runtime.settings.fieldCompletionPercent,
         )
+        // Commit the rig with the field. No manual prompt or hoe input may precede it.
+        val started = if (seederShift) {
+            val origin = player.location
+            val horse = FarmSeederFormation.horse(patch, origin.x, origin.z)
+            FarmShiftEngine.startCare(initial.state, FarmCareType.SEEDER, listOf(horse))
+        } else initial
         runtime.state = started.state
         enterprise.orderStarted(
             runtime.settings.id,

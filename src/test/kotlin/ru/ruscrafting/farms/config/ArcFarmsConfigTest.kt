@@ -78,6 +78,20 @@ class ArcFarmsConfigTest : FunSpec({
         ArcFarmsConfig.inspect(root).useClientLocale shouldBe false
     }
 
+    test("farm customer visibility preserves the legacy default and accepts a zone override") {
+        val root = resourceTree()
+        val file = root.resolve("config.yml").toFile()
+        val yaml = YamlConfiguration.loadConfiguration(file)
+        val key = "farm-zones.communal_farm.contract-scene.show-customer"
+        yaml.getBoolean(key) shouldBe true
+        yaml.set(key, false)
+        yaml.save(file)
+        ArcFarmsConfig.inspect(root).farms.single().showContractCustomer shouldBe false
+        yaml.set(key, null)
+        yaml.save(file)
+        ArcFarmsConfig.inspect(root).farms.single().showContractCustomer shouldBe true
+    }
+
     test("shift-start persistence retries use a bounded live policy") {
         val settings = ArcFarmsConfig.inspect(resourceTree()).shiftStartPersistence
 

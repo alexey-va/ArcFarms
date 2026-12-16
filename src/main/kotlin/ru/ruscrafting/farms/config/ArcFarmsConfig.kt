@@ -185,6 +185,7 @@ data class FarmZoneSettings(
     val careAnimalEntities: List<String>,
     val proceduralCareFixtures: Boolean,
     val careVisuals: Map<FarmCareRole, FarmCareVisualSettings>,
+    val showContractCustomer: Boolean,
     val contractCartVisual: FarmContractCartVisualSettings,
     val music: FarmMusicSettings,
     val placementMinObjectiveDistance: Int,
@@ -2192,6 +2193,7 @@ class ArcFarmsConfig private constructor(
                     ),
                     proceduralCareFixtures = section.boolean("procedural-care-fixtures", true),
                     careVisuals = careVisuals,
+                    showContractCustomer = section.boolean("contract-scene.show-customer", true),
                     contractCartVisual = contractCartVisual,
                     music = FarmMusicSettings(
                         enabled = section.boolean("music.enabled", false),

@@ -12,6 +12,9 @@ import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.FarmCropLayoutSettings
 import ru.ruscrafting.farms.config.FarmZoneSettings
 import ru.ruscrafting.farms.config.ShiftStartPersistenceSettings
+import ru.ruscrafting.farms.domain.FarmCareType
+import ru.ruscrafting.farms.domain.FarmSeederStage
+import ru.ruscrafting.farms.domain.FarmShiftEngine
 import ru.ruscrafting.farms.domain.FarmOrder
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
@@ -37,6 +40,25 @@ import java.util.concurrent.CompletableFuture
 import java.util.random.RandomGenerator
 
 class FarmShiftStartServiceTest : FunSpec({
+    test("shift 115 reserves its rig before a hoe can steal the machine field") {
+        val patch = List(1413) { FarmPlotPosition("farm", it % 48, 64, it / 48) }
+        val persisted = CompletableFuture<Unit>()
+        val fixture = fixture(persisted, planning = CompletableFuture.completedFuture(patch), seeder = true)
+        fixture.runtime.state = FarmShiftState(sequence = 114)
+        fixture.service.start(fixture.runtime, fixture.player, 1_000L, fixture.order).shouldBeTrue()
+        val staged = fixture.runtime.state
+        staged.preparationRequired shouldBe 1272
+        staged.careType shouldBe FarmCareType.SEEDER
+        staged.seederStage shouldBe FarmSeederStage.TILLING
+        staged.mechanizedPreparation shouldBe true
+        staged.preparationReleased shouldBe false
+        verify(exactly = 0) { fixture.transitions.apply(any(), any(), any()) }
+        persisted.complete(Unit)
+        verify(exactly = 1) { fixture.transitions.apply(any(), any(), any()) }
+        FarmShiftEngine.till(staged.copy(preparationReleased = true), patch.first(), fixture.player.uniqueId)
+            .accepted shouldBe false
+    }
+
     test("empty loaded chunks do not stall a shift before or during patch planning") {
         FarmAsyncHarness("FarmEmptyChunkStart").use { h ->
             val world = h.paper.server.addSimpleWorld("farm")
@@ -200,6 +222,7 @@ private fun fixture(
     vararg persistenceAttempts: CompletableFuture<Unit>,
     retrySettings: () -> ShiftStartPersistenceSettings = { ShiftStartPersistenceSettings(1, 4, 5) },
     planning: CompletableFuture<List<FarmPlotPosition>>? = null,
+    seeder: Boolean = false,
     registry: FarmBlockRegistry = mockk(relaxed = true) { every { isReindexing(any()) } returns false },
 ): ShiftStartFixture {
     val retryTasks = mutableListOf<() -> Unit>()
@@ -224,7 +247,7 @@ private fun fixture(
         every { selectPatchAsync(any(), any(), any(), any(), any(), any()) } returns
             (planning ?: CompletableFuture.completedFuture(patch))
     }
-    val carePlans = mockk<FarmCarePlanService> { every { isSeederSequence(any(), any()) } returns false }
+    val carePlans = mockk<FarmCarePlanService> { every { isSeederSequence(any(), any()) } returns seeder }
     val lifecycle = mutableListOf<String>()
     val attempts = ArrayDeque(persistenceAttempts.toList())
     val enterprise = mockk<FarmEnterprisePort>(relaxed = true) {
@@ -257,7 +280,7 @@ private fun fixture(
     val player = mockk<Player>(relaxed = true) {
         every { uniqueId } returns UUID.fromString("00000000-0000-0000-0000-000000000001")
         every { name } returns "Farmer"
-        every { location } returns mockk<Location>()
+        every { location } returns Location(null, 1.5, 65.0, 1.5)
         every { isOnline } returns true
     }
     val service = FarmShiftStartService(

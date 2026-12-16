@@ -29,22 +29,28 @@ internal class FarmMachineBlockProcessor(
         zoneId: String,
         plots: Collection<FarmPlotPosition>,
         limit: Int,
+        fallbackCrop: Material? = null,
     ): FarmMachineBlockResult {
+        val fallback = fallbackCrop?.takeIf(MaterialRules::isPlantableCrop)
         val selected = select(plots, limit) { soil ->
             val above = soil.getRelative(org.bukkit.block.BlockFace.UP)
-            val record = ledger.record(soil)
-            val recorded = record?.activeCropData?.let(Bukkit::createBlockData)
-            recorded != null && (above.type.isAir || above.type == recorded.material)
+            val record = ledger.record(soil)?.takeIf { it.zoneId == zoneId } ?: return@select false
+            val recorded = record.activeCropData?.let(Bukkit::createBlockData)?.material ?: fallback
+            recorded != null && (above.type.isAir || above.type == recorded)
         }
         val soils = selected.map { it.second }
-        ledger.captureAll(soils, zoneId)
+        val newlyPlanted = mutableListOf<org.bukkit.block.Block>()
         soils.forEach { soil ->
             setWetFarmland(soil)
             val record = requireNotNull(ledger.record(soil))
-            val planted = Bukkit.createBlockData(requireNotNull(record.activeCropData))
+            val planted = record.activeCropData?.let(Bukkit::createBlockData) ?: run {
+                newlyPlanted += soil
+                requireNotNull(fallback).createBlockData()
+            }
             if (planted is Ageable) planted.age = 0
             soil.getRelative(org.bukkit.block.BlockFace.UP).setBlockData(planted, false)
         }
+        ledger.updateActiveCrops(newlyPlanted)
         return FarmMachineBlockResult(selected.mapTo(linkedSetOf()) { it.first })
     }
 

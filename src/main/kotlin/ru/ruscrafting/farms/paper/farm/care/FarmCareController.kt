@@ -892,6 +892,7 @@ internal class FarmCareController(
                 runtime.settings.id,
                 reachable,
                 runtime.settings.seederBlocksPerUpdate,
+                runtime.state.preparationCrop?.let(MaterialRules::material),
             )
         }
         if (mutation.processed.isNotEmpty()) {
