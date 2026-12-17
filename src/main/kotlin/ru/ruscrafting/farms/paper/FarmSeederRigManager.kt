@@ -63,12 +63,45 @@ internal class FarmSeederRigManager(
 
     private class Scene(val sequence: Long, val visual: FarmImplementScene) {
         var placement = FarmSeederPlacement()
+        var spawns = 0
+        var lastSpawn = 0L
+        var failure: String? = null
+        var failureAt = 0L
+        fun failed(code: String): Nothing? {
+            failure = code
+            failureAt = System.nanoTime()
+            return null
+        }
         var rig: FarmSeederRig? = null
         var lastPosition: Location? = null
     }
 
     fun current(runtime: FarmRuntime, key: FarmCareEntityKey): FarmSeederRig? =
         rigs[key]?.takeIf { it.sequence == runtime.state.sequence }?.rig?.takeIf { it.horse.isValid }
+
+    fun diagnostics(runtime: FarmRuntime): String {
+        if (runtime.state.seederStage() == null) return "rig=idle"
+        if (!runtime.state.preparationReleased) return "rig=waiting blocker=field_release retry=after_release"
+        val target = runtime.state.careTargets.firstOrNull { it.role == ru.ruscrafting.farms.domain.FarmCareRole.SEEDER_HORSE }
+            ?: return "rig=failed blocker=no_horse_target source=shift"
+        val key = FarmCareEntityKey(runtime.settings.id, target.id)
+        val scene = rigs[key]?.takeIf { it.sequence == runtime.state.sequence }
+            ?: return "rig=waiting blocker=no_scene retry=next_care_pass"
+        val rig = current(runtime, key)
+        val seats = rig?.seats?.values?.count { it.isValid } ?: 0
+        val expected = runtime.settings.seederPigCount
+        val status = when {
+            rig == null -> "waiting blocker=" + (scene.failure?.takeIf { scene.failureAt > scene.lastSpawn } ?: "horse_missing")
+            seats < expected -> "partial blocker=seat_missing"
+            scene.spawns > 1 || scene.failure != null -> "recovered"
+            else -> "ready"
+        }
+        fun age(time: Long) = if (time == 0L) "unknown" else ((System.nanoTime() - time) / 1_000_000L).toString()
+        return "rig=$status horse_valid=${rig != null} driver=${rig?.driver != null} seats=$seats/$expected " +
+            "spawns=${scene.spawns} spawn_age_ms=${age(scene.lastSpawn)} source=seeder " +
+            "last_failure=${scene.failure ?: "none"} failure_age_ms=${age(scene.failureAt)} " +
+            "retry=${if (rig == null || seats < expected) "next_care_pass" else "none"} ${scene.placement.diagnostics()}"
+    }
 
     fun clear(key: FarmCareEntityKey) { rigs.remove(key)?.visual?.clear() }
 
@@ -95,8 +128,9 @@ internal class FarmSeederRigManager(
             scene.visual.clear()
             val anchor = target.position
             val world = runtime.region.world
-            if (anchor.world != world.name) return null
-            scene.placement.find(runtime, Location(world, anchor.x, anchor.y, anchor.z), warn) ?: return null
+            if (anchor.world != world.name) return scene.failed("anchor_world")
+            scene.placement.find(runtime, Location(world, anchor.x, anchor.y, anchor.z), warn)
+                ?: return scene.failed("no_loaded_surface")
         }
         val added = mutableListOf<Entity>()
         try {
@@ -115,7 +149,7 @@ internal class FarmSeederRigManager(
             }.also { added += it }
             if (!mount.isValid) {
                 added.forEach(Entity::remove)
-                return null
+                return scene.failed("spawn_invalid")
             }
             if (mount.inventory.saddle?.type != Material.SADDLE) mount.inventory.saddle = ItemStack(Material.SADDLE)
             if (!mount.isGlowing) mount.isGlowing = true
@@ -143,6 +177,8 @@ internal class FarmSeederRigManager(
             sync(runtime, scene, rig, mount.location)
             if (horse == null) {
                 scene.placement = FarmSeederPlacement()
+                scene.lastSpawn = System.nanoTime()
+                scene.spawns++
                 spawned(at)
             }
             return rig
@@ -150,6 +186,7 @@ internal class FarmSeederRigManager(
             added.forEach(Entity::remove)
             scene.rig = null
             scene.visual.clear()
+            scene.failed("scene_update")
             throw failure
         }
     }

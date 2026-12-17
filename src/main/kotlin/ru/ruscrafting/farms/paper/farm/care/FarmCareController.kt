@@ -548,6 +548,8 @@ internal class FarmCareController(
         ?.let { seederRig.current(runtime, FarmCareEntityKey(runtime.settings.id, it.id)) }
         ?.takeIf { runtime.region.contains(it.horse.location) }
 
+    fun seederDiagnostics(runtime: FarmRuntime) = seederRig.diagnostics(runtime)
+
     fun seederRole(runtime: FarmRuntime, player: Player): FarmSeederRole =
         seeder(runtime)?.role(player) ?: FarmSeederRole.WAITING
 

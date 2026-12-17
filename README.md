@@ -856,3 +856,13 @@ locations are committed before mounting and acknowledged only after a safe saved
 arrival. No inventory, game mode, rewards or world blocks are changed by the lift.
 Run `./scripts/test-mine-lift` for motion and crash-journal checks; native passenger
 movement and display animation additionally need a Paper client smoke.
+
+### Inspect the farm without changing the shift
+
+The console and players with `arcfarms.admin` can run `/arcfarms debug`
+or `/arcfarms debug communal_farm status`. The current snapshot includes
+service readiness, storage queue, workday, field protection, progress,
+horse and seat availability, placement rejections and the last recovery.
+Ages are milliseconds since the observed event in the current scene.
+No repair, entity scan, chunk load or database request is triggered.
+Existing commands that change a shift still require an administrator in game.

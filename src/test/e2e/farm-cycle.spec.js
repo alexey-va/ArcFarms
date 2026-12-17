@@ -45,6 +45,11 @@ test('ordinary farm work reaches mounted delivery, rewards once and survives rej
   await player.giveItem('wheat_seeds', 1);
   await player.teleport(100.5, -60, 2.5);
   const started = await phase('PREPARATION', signal);
+  server.execute('arcfarms debug communal_farm status');
+  await waitUntil(async () => {
+    const log = await readFile(join(process.env.SERVER_DIR, 'logs/latest.log'), 'utf8');
+    return log.includes(`farm=communal_farm world=world protect_world=false shift=${started.sequence} phase=PREPARATION`);
+  }, { signal, timeout: 5000, message: 'Console must see the active field without a player context' });
   assert.equal(started.sequence, 1);
   assert.equal(started.orderId, 'bakery_supply');
   assert.deepEqual(started.preparationPatch.map(({ x, y, z }) => [x, y, z]), [[100, -61, 0]]);

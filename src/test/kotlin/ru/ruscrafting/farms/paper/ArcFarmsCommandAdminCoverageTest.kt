@@ -23,6 +23,35 @@ import ru.ruscrafting.farms.paper.mine.incident.MineIncidentPlacementReport
 import ru.ruscrafting.farms.domain.MineIncidentType
 
 class ArcFarmsCommandAdminCoverageTest : FunSpec({
+    test("console and admin can inspect the live farm while debug completions and mutations stay gated") {
+        val console = mockk<org.bukkit.command.ConsoleCommandSender>(relaxed = true)
+        val admin = mockk<Player>(relaxed = true) { every { hasPermission("arcfarms.admin") } returns true }
+        val creative = mockk<Player>(relaxed = true) { every { gameMode } returns org.bukkit.GameMode.CREATIVE }
+        val command = mockk<Command>(relaxed = true)
+        val service = mockk<ArcFarmsService>(relaxed = true) {
+            every { farmZoneIds() } returns listOf("communal_farm")
+            every { debugSnapshot(null) } returns listOf("ArcFarms ready=true")
+            every { debugSnapshot("communal_farm") } returns listOf("rig=ready")
+        }
+        val handler = ArcFarmsCommand(service, mockk(relaxed = true), mockk(relaxed = true)) {
+            java.util.concurrent.CompletableFuture.completedFuture(Unit)
+        }
+        handler.onCommand(creative, command, "arcfarms", arrayOf("DEBUG"))
+        handler.onTabComplete(creative, command, "arcfarms", arrayOf("debug", "communal_farm", "")) shouldBe emptyList()
+        verify { service wasNot Called }
+        for (sender in listOf<CommandSender>(console, admin)) {
+            handler.onTabComplete(sender, command, "arcfarms", arrayOf("deb")) shouldBe listOf("debug")
+            handler.onCommand(sender, command, "arcfarms", arrayOf("debug"))
+            verify { sender.sendMessage(Component.text("ArcFarms ready=true")) }
+        }
+        handler.onTabComplete(console, command, "arcfarms", arrayOf("debug", "")) shouldBe listOf("communal_farm")
+        handler.onTabComplete(console, command, "arcfarms", arrayOf("debug", "communal_farm", "")) shouldBe listOf("status")
+        handler.onCommand(console, command, "arcfarms", arrayOf("debug", "communal_farm", "status"))
+        verify { console.sendMessage(Component.text("rig=ready")) }
+        handler.onCommand(console, command, "arcfarms", arrayOf("debug", "communal_farm", "reset"))
+        verify(exactly = 0) { service.adminSetFarmStageAsync(any(), any(), any()) }
+    }
+
     test("bypass permission exposes edit and its help without granting other admin commands") {
         val player = mockk<Player>(relaxed = true) {
             every { hasPermission("arcfarms.bypass") } returns true

@@ -7,7 +7,7 @@ plugins {
     jacoco
 }
 group = "ru.ruscrafting"
-version = "0.47.27"
+version = "0.47.28"
 description = "Shared farm, lumbermill, and mine activities for RusCrafting"
 
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
@@ -235,7 +235,13 @@ plugwright {
                     Regex("(?ms)^mine-zones:.*?(?=^[a-z][a-z-]*:|\\z)"),
                     "mine-zones: {}\n",
                 )
-                .replace("region: farm", "bounds:\n      min: [96, -64, -16]\n      max: [128, -40, 16]")
+                .replace(
+                    "bounds: {min: [109, -64, 363], max: [298, 139, 575]}",
+                    "bounds: {min: [96, -64, -16], max: [128, -40, 16]}",
+                )
+                .also { check("bounds: {min: [96, -64, -16], max: [128, -40, 16]}" in it) {
+                    "Paper fixture must use the one-bed farm around its test delivery point"
+                } }
                 .replace(Regex("region: [^\\n]+"), "bounds:\n      min: [-8, 20, -8]\n      max: [8, 80, 8]")
         )
     }

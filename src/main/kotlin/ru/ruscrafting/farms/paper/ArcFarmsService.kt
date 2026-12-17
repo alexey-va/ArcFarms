@@ -43,6 +43,7 @@ import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.domain.ActivityStatsIndex
 import ru.ruscrafting.farms.domain.farmWeekStartEpochDay
 import ru.ruscrafting.farms.domain.ArcFarmsState
+import ru.ruscrafting.farms.domain.seederStage
 import ru.ruscrafting.farms.domain.FarmOrder
 import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.domain.FarmPointPosition
@@ -438,6 +439,26 @@ class ArcFarmsService(
 
     fun adminUnmanageSelection(player: Player, zoneId: String): Boolean =
         farm.worldAdmin.unmanageSelection(player, zoneId)
+
+    /** Snapshot on the command thread. Reading it never reconciles entities or requests chunks. */
+    fun debugSnapshot(zone: String?): List<String> = buildList {
+        val storage = stateRepository.health()
+        val zones = farm.runtimes
+        add("ArcFarms build=${plugin.pluginMeta.version} ready=${started && !closed && !reloadPending} " +
+            "storage_pending=${storage.pendingRequests} storage_failures=${storage.failedRequests} " +
+            "workday=${workday()?.cycle ?: "unavailable"} farms=${zones.size} editing=${farm.worldAdmin.hasEditingSessions}")
+        val selected = if (zone == null) zones.snapshot().take(3) else listOfNotNull(zones.byId(zone))
+        if (zone != null && selected.isEmpty()) add("farm=unknown")
+        if (zone == null && zones.size > selected.size) add("farms_omitted=${zones.size - selected.size}")
+        for (runtime in selected) {
+            val state = runtime.state
+            add("farm=${runtime.settings.id} world=${runtime.region.world.name} protect_world=${runtime.settings.protectWorld} " +
+                "shift=${state.sequence} phase=${state.phase} incident=${state.incidentType ?: "none"} " +
+                "stage=${state.seederStage() ?: "none"} tilled=${state.preparationProgress}/${state.preparationRequired} " +
+                "planted=${state.plantingProgress}/${state.preparationRequired}")
+            if (state.seederStage() != null) add(farm.seederDiagnostics(runtime))
+        }
+    }
 
     fun farmZoneIds(): List<String> = farm.runtimes.snapshot().map { it.settings.id }
 

@@ -172,7 +172,9 @@ class FarmSeederRigManagerTest : FunSpec({
             var spawns = 0
             fun ensure(rig: FarmSeederRig? = null) = requireNotNull(manager.ensure(runtime, target,
                 rig?.entities.orEmpty().filter { it.isValid }, Component.empty(), {}, { error(it) }, { spawns++ }))
+            manager.diagnostics(runtime).contains("blocker=no_scene") shouldBe true
             val original = ensure()
+            manager.diagnostics(runtime).contains("rig=ready") shouldBe true
             original.seats.size shouldBe 3
             val driver = fixture.paper.addPlayer("Driver")
             manager.mount(original, original.horse, driver) shouldBe FarmSeederMountResult.MOUNTED
@@ -186,7 +188,10 @@ class FarmSeederRigManagerTest : FunSpec({
             spawns shouldBe 1
             repaired.horse.remove()
             manager.current(runtime, key) shouldBe null
+            manager.diagnostics(runtime).contains("blocker=horse_missing") shouldBe true
+            spawns shouldBe 1
             val replaced = ensure(repaired)
+            manager.diagnostics(runtime).contains("rig=recovered") shouldBe true
             spawns shouldBe 2
             manager.current(runtime, key) shouldBe replaced
             runtime.state.careTargets.single().complete shouldBe true

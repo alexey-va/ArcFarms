@@ -14,6 +14,8 @@ internal class FarmSeederPlacement {
     private var obstructed = 0
     private var reported = false
 
+    fun diagnostics() = "plots_checked=$checked unloaded=$unloaded outside=$outside obstructed=$obstructed"
+
     fun find(
         runtime: FarmRuntime,
         anchor: Location,

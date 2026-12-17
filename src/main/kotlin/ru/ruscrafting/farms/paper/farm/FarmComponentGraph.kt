@@ -452,6 +452,8 @@ internal class FarmComponentGraph(
         transitions = transitions,
         random = random,
     )
+    fun seederDiagnostics(runtime: FarmRuntime) = care.seederDiagnostics(runtime)
+
     val hud = FarmHudController(
         care = care,
         plugin = plugin,
