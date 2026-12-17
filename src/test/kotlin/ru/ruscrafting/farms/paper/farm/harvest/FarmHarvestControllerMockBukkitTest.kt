@@ -28,12 +28,15 @@ import ru.ruscrafting.farms.domain.EngineResult
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmOrder
 import ru.ruscrafting.farms.domain.FarmPhase
+import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmRules
 import ru.ruscrafting.farms.domain.FarmShiftEvent
 import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.CuboidActivityRegion
 import ru.ruscrafting.farms.paper.FarmBlockLedger
+import ru.ruscrafting.farms.paper.FarmBlockRegistry
+import ru.ruscrafting.farms.paper.farm.field.FarmFieldMaintenance
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.WorksiteRuntimePort
 import ru.ruscrafting.farms.paper.farm.FarmShiftStarter
@@ -148,6 +151,50 @@ class FarmHarvestControllerMockBukkitTest : FunSpec({
         dropEvent.items shouldBe listOf(other)
         earlyDrop.isValid shouldBe true
         lateDrop.isValid shouldBe true
+
+        // Reproduce a periodic field repair running after Paper breaks wheat but before the scheduled credit.
+        val soil = block.getRelative(org.bukkit.block.BlockFace.DOWN)
+        soil.type = Material.FARMLAND
+        val bed = FarmPlotPosition(world.name, soil.x, soil.y, soil.z)
+        runtime.state = runtime.state.copy(preparationPatch = listOf(bed), preparationReleased = true,
+            preparationCrop = "WHEAT", plantedPlots = setOf(bed), tilledPlots = setOf(bed))
+        val index = mockk<FarmBlockRegistry> { every { beds("communal_farm") } returns emptySet() }
+        val repair = FarmFieldMaintenance(FarmBlockLedger(plugin), index, port, port, port)
+        block.blockData = (block.blockData as Ageable).also { it.age = it.maximumAge }
+        val second = BlockBreakEvent(block, player)
+        controller.onBreak(second, runtime)
+        second.isCancelled shouldBe false
+        val duplicate = BlockBreakEvent(block, player)
+        controller.onBreak(duplicate, runtime)
+        duplicate.isCancelled shouldBe true
+        block.type = Material.AIR
+        repair.maintain(runtime, false, emptySet())
+        paper.performTicks(2)
+        runtime.state.progress["WHEAT"] shouldBe 2
+        (block.blockData as Ageable).age shouldBe 0
+        verify(exactly = 2) { transitions.apply(runtime, any(), player) }
+
+        // After the one-tick handoff an unrelated missing plant on this bed is still repaired.
+        block.type = Material.AIR
+        repair.maintain(runtime, false, emptySet())
+        block.type shouldBe Material.WHEAT
+        runtime.state.progress["WHEAT"] shouldBe 2
+
+        // A late veto keeps the crop and releases the bed without credit.
+        block.blockData = (block.blockData as Ageable).also { it.age = it.maximumAge }
+        val veto = BlockBreakEvent(block, player)
+        controller.onBreak(veto, runtime)
+        veto.isCancelled = true
+        paper.performTicks(2)
+        runtime.pendingReplants.isEmpty() shouldBe true
+        runtime.state.progress["WHEAT"] shouldBe 2
+        // Without a scheduled callback, Paper must not break the crop at all.
+        every { port.runLater(any(), any()) } returns false
+        val retired = BlockBreakEvent(block, player)
+        controller.onBreak(retired, runtime)
+        retired.isCancelled shouldBe true
+        runtime.pendingReplants.isEmpty() shouldBe true
+        runtime.state.progress["WHEAT"] shouldBe 2
     }
 
     test("first fixed crop hit commits durable recovery without waiting for block break") {

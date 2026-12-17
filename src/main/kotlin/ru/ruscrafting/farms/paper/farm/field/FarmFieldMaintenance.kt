@@ -120,7 +120,7 @@ internal class FarmFieldMaintenance(
                             val position = iterator.next()
                             // Legacy maintenance restores an expired terrain effect and stops
                             // handling that bed for this pass; hydration resumes next pass.
-                            if (position in restored) return@capture !iterator.hasNext()
+                            if (position in restored || position in runtime.pendingReplants) return@capture !iterator.hasNext()
                             if (maintainPosition(position, records.blocks.record(position.x, position.y, position.z), view,
                                     rules.crops, crop, activeWater, irrigationDry, restoreExpired = false)) removed += position
                             !iterator.hasNext()
@@ -152,6 +152,7 @@ internal class FarmFieldMaintenance(
         val crop = source.preparationCrop?.let(MaterialRules::material)
         val removed = arrayListOf<FarmPlotPosition>()
         (registry.beds(runtime.settings.id) + source.preparationPatch).forEach { position ->
+            if (position in runtime.pendingReplants) return@forEach
             val soil = position.block() ?: return@forEach
             if (maintainPosition(position, ledger.record(soil), view, runtime.settings.crops, crop, activeWater,
                     irrigationDry, restoreExpired = true)) removed += position

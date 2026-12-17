@@ -27,6 +27,7 @@ import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.FarmBlockLedger
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.MaterialRules
+import ru.ruscrafting.farms.paper.toFarmPlotPosition
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
@@ -77,9 +78,8 @@ internal class FarmHarvestController(
                 commitFixedCrop(runtime, event.player, event.block, commit.now)
                 return@validate
             }
-            event.isCancelled = false
             val areaHarvest = perkActive(event.player.uniqueId, FarmPerkType.HARVEST_AREA, commit.now)
-            commitBrokenCrop(runtime, event.player, event.block, commit.crop, requireNotNull(commit.replantData)) {
+            event.isCancelled = !scheduleReplant(runtime, event, commit.crop, requireNotNull(commit.replantData)) {
                 if (areaHarvest) commitHarvestArea(runtime, event.player, event.block)
             }
         }
@@ -242,29 +242,38 @@ internal class FarmHarvestController(
         commit(HarvestCommit(crop, replantData, fixedCrop, now))
     }
 
-    private fun commitBrokenCrop(
+    private fun scheduleReplant(
         runtime: FarmRuntime,
-        player: Player,
-        block: Block,
+        event: BlockBreakEvent,
         crop: Material,
         replantData: Ageable,
-        after: () -> Unit = {},
-    ) {
-        debug.event("farm_crop_committed", "player" to player.name, "zone" to runtime.settings.id, "crop" to crop, "drops" to "consumed_by_order")
-        val zoneId = runtime.settings.id
+        after: () -> Unit,
+    ): Boolean {
+        val block = event.block
+        val player = event.player
+        val soil = block.getRelative(org.bukkit.block.BlockFace.DOWN)
+        val bed = soil.toFarmPlotPosition()
+        if (!runtime.pendingReplants.add(bed)) return false
         val sequence = runtime.state.sequence
-        tasks.runLater(1L) {
-            val currentRuntime = runtimes().firstOrNull { it.settings.id == zoneId && it.state.sequence == sequence }
-                ?: return@runLater
-            if (!access.isOperational() || !block.type.isAir) return@runLater
-            block.setBlockData(replantData, false)
-            block.getRelative(org.bukkit.block.BlockFace.DOWN).takeIf { it.type == Material.FARMLAND }?.let { soil ->
-                ledger.captureActiveCrop(soil, currentRuntime.settings.id)
+        var queued = false
+        try {
+            queued = tasks.runLater(1L) {
+                if (!runtime.pendingReplants.remove(bed) || event.isCancelled || !access.isOperational() ||
+                    runtime.state.sequence != sequence || runtimes().none { it === runtime } ||
+                    !block.world.isChunkLoaded(block.x shr 4, block.z shr 4) || !block.type.isAir
+                ) return@runLater
+                block.setBlockData(replantData, false)
+                if (soil.type == Material.FARMLAND) ledger.captureActiveCrop(soil, runtime.settings.id)
+                if (runtime.state.phase == FarmPhase.HARVESTING) {
+                    progress(runtime, player, crop.name)
+                    debug.event("farm_crop_committed", "player" to player.name, "zone" to runtime.settings.id,
+                        "crop" to crop, "drops" to "consumed_by_order")
+                    if (runtime.state.phase == FarmPhase.HARVESTING) after()
+                }
             }
-            if (currentRuntime.state.phase == FarmPhase.HARVESTING) {
-                progress(currentRuntime, player, crop.name)
-                if (currentRuntime.state.phase == FarmPhase.HARVESTING) after()
-            }
+            return queued
+        } finally {
+            if (!queued) runtime.pendingReplants.remove(bed)
         }
     }
 

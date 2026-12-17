@@ -479,6 +479,7 @@ internal class FarmModule(
     }
 
     override fun cleanup(reason: String) {
+        registry.snapshot().forEach { it.pendingReplants.clear() }
         guidance.clearCompass()
         shiftStart.clearPending()
         orderCycle.clearPending()
