@@ -8,6 +8,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
+import org.bukkit.entity.Player
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.paper.worksite.WorksiteAdminHandler
@@ -29,7 +30,7 @@ class ArcFarmsCompletionTest : FunSpec({
             every { minePointKinds() } returns listOf("working_1", "working_2", "ore_input", "ore_crusher")
             every { worksiteAdmins } returns WorksiteAdminRegistry(listOf(mine))
         }
-        val sender = mockk<CommandSender> {
+        val sender = mockk<Player> {
             every { hasPermission("arcfarms.admin") } returns true
             every { hasPermission("arcfarms.bypass") } returns false
         }
@@ -91,6 +92,10 @@ class ArcFarmsCompletionTest : FunSpec({
             withClue(args) { handler.onTabComplete(sender, command, "arcfarms", args.toTypedArray()) shouldBe expected }
         }
 
+        // An arbitrary non-player sender with the permission is not the trusted console.
+        val other = mockk<CommandSender> { every { hasPermission("arcfarms.admin") } returns true }
+        handler.onTabComplete(other, command, "arcfarms", arrayOf("deb")) shouldBe emptyList()
+        handler.onTabComplete(other, command, "arcfarms", arrayOf("debug", "")) shouldBe emptyList()
         every { sender.hasPermission("arcfarms.admin") } returns false
         handler.onTabComplete(sender, command, "arcfarms", arrayOf("")) shouldBe listOf("status", "top", "travel", "expedition")
         cases.filter { it.first.firstOrNull()?.lowercase() in setOf("admin", "debug") }.forEach { (args, _) ->
