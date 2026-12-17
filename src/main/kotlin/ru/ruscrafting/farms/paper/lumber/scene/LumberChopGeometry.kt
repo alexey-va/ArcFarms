@@ -71,7 +71,7 @@ internal object LumberChopGeometry {
                 val upper = point.y >= root.y + 2
                 if (upper) center.sub(hinge).rotate(rotation).add(hinge)
                 add(LumberSceneGeometry.Part("standing-$index", center, Vector3f(1f),
-                    if (upper) Quaternionf(rotation) else Quaternionf(), block = block.blockData, highlight = true))
+                    if (upper) Quaternionf(rotation) else Quaternionf(), block = block.blockData, highlight = true, treeBlockIndex = index))
             }
         }
     }

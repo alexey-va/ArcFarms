@@ -26,6 +26,42 @@ import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillDisplays
 
 class PacketLumberPresentationTest : FunSpec({
+    test("a broad spruce fits the packet scene limit through the first cut, fall and pickup") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val world = paper.addSimpleWorld("lumber_packet_limit")
+            val root = WorksitePosition(world.name, 104, 73, 212)
+            fun block(x: Int, y: Int, z: Int, data: String) =
+                LumberBlockSnapshot(root.copy(x = root.x + x, y = root.y + y, z = root.z + z), data)
+            val logs = buildList {
+                for (x in 0..1) for (z in 0..1) for (y in 0..18) add(block(x, y, z, "minecraft:spruce_log[axis=y]"))
+            }
+            val leaves = buildList {
+                for (y in 5..14) for (x in -3..4) for (z in -3..4)
+                    if (x !in 0..1 || z !in 0..1) add(block(x, y, z, "minecraft:spruce_leaves"))
+            }
+            val state = LumberState(roundId = 11, phase = LumberPhase.CHOPPING,
+                tree = LumberTreeSnapshot(root, logs, leaves), completedRounds = 10)
+            val presentation = PacketLumberPresentation(paper.createSimplePlugin("LumberFrameLimit"),
+                mockk<PaperPacketDisplays>(relaxed = true), world.name, "arcfarms.use",
+                LumberPose(world.name, 188.5, 73.0, 182.2), 5.5) {}
+            try {
+                val pages = mutableMapOf<String, Int>()
+                for ((phase, hits) in listOf(LumberPhase.CHOPPING to 0, LumberPhase.CHOPPING to 1,
+                    LumberPhase.FALLING to 5, LumberPhase.DELIMBING to 5, LumberPhase.LOADING_CART to 5)) {
+                    val view = LumberVisualView(state.copy(phase = phase, chopHits = hits), 7, emptySet(), 0, 500)
+                    val parts = LumberSceneGeometry.sample(view) +
+                        LumberSceneGeometry.storedBoards(LumberPose(world.name, 188.5, 73.0, 182.2))
+                    val frames = presentation.workpieceFrames(world, parts, view)
+                    frames.values.flatMap { it.parts }.map { it.key }.sorted() shouldBe parts.map { it.id }.sorted()
+                    for ((page, frame) in frames) for (part in frame.parts) {
+                        pages.getOrPut(part.key) { page } shouldBe page
+                    }
+                }
+                presentation.hide()
+            } finally { presentation.cleanup("test") }
+        }
+    }
+
     test("masked trunk input follows the player's block reach to each visible face, including above the cut") {
         MockBukkitTestRuntime.open().use { paper ->
             val world = paper.addSimpleWorld("lumber_reach")

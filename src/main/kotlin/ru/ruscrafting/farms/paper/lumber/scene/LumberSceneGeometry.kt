@@ -47,7 +47,7 @@ internal object LumberSceneGeometry {
     data class Part(
         val id: String, val center: Vector3f, val size: Vector3f, val rotation: Quaternionf = Quaternionf(),
         val block: String? = null, val itemModel: String? = null, val visible: Boolean = true,
-        val action: LumberInput? = null, val highlight: Boolean = false,
+        val action: LumberInput? = null, val highlight: Boolean = false, val treeBlockIndex: Int? = null,
     )
 
     /** The selected tree is replaced 1:1 only for participants; the real stump returns when felling starts. */
@@ -168,7 +168,7 @@ internal object LumberSceneGeometry {
                     relative.y -= (1f - size.y) / 2
                 }
                 val center = relative.rotate(rotation).add(hinge).add(0f, -drop, 0f)
-                add(Part("tree-$index", center, size, Quaternionf(rotation), block.blockData,
+                add(Part("tree-$index", center, size, Quaternionf(rotation), block.blockData, treeBlockIndex = index,
                     action = if (state.phase == LumberPhase.LOADING_CART && selectedStem) LumberInput(LumberAction.LOAD_CART) else null))
             }
             if (!falling && state.phase == LumberPhase.DELIMBING) branchTargets(tree).forEachIndexed { index, at ->

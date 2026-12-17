@@ -62,7 +62,7 @@ internal class PacketLumberPresentation(
     private var viewers: Set<UUID> = emptySet()
     private val group = displays.createAudienceGroup { it.hasPermission(permission) && it.world.name == worldName && it.uniqueId in viewers }
     private val audience = SceneAudience.Public(group)
-    private val scene = PacketDisplayScene<String>(displays)
+    private val scenes = mutableMapOf<Int, PacketDisplayScene<String>>()
     private val controls = PaperSpatialControls(plugin, displays, this)
     private val logTether = LumberLogTether(plugin)
     private var mill: CedarSawmillController? = null
@@ -87,7 +87,7 @@ internal class PacketLumberPresentation(
         viewers = view.viewers
         val world = Bukkit.getWorld(worldName) ?: return
         if (worldId != world.uid) {
-            scene.reset()
+            clearScenes()
             mill?.close()
             mill = CedarSawmillController(world, displays)
             worldId = world.uid
@@ -96,7 +96,9 @@ internal class PacketLumberPresentation(
         mill?.render(view, audience)
         val parts = LumberSceneGeometry.sample(view, warehouse, (view.now - deliveredAt) / 4000.0) + if (view.state.completedRounds > 0)
             LumberSceneGeometry.storedBoards(warehouse) else emptyList()
-        scene.apply(SceneFrame(parts.map { rendered(world, it, view) }, audience, 0))
+        val frames = workpieceFrames(world, parts, view)
+        for (page in scenes.keys - frames.keys) scenes.remove(page)?.close()
+        for ((page, batch) in frames) scenes.getOrPut(page) { PacketDisplayScene(displays) }.apply(batch)
         if (acceptedChop) renderChopDust(view, world)
         renderSmolder(view, world)
         logTether.render(view, view.viewers.mapNotNull(Bukkit::getPlayer).filter(::eligible))
@@ -181,23 +183,34 @@ internal class PacketLumberPresentation(
         masked = emptySet()
         controls.clear(KEY)
         logTether.clear()
-        scene.reset()
+        clearScenes()
         mill?.close()
         mill = null
         worldId = null
         view = null
     }
 
+    private fun clearScenes() {
+        scenes.values.forEach { it.close() }
+        scenes.clear()
+    }
+
     override fun cleanup(reason: String) {
         hide()
         controls.close()
-        scene.close()
         group.close()
         blocks.clear()
     }
 
     private fun eligible(player: Player): Boolean = player.hasPermission(permission) && player.world.name == worldName &&
         player.uniqueId in viewers && player.isOnline && !player.isDead
+
+    // Keep every tree block in the same frame when notch pieces appear or lower leaves drop.
+    // Cut details, chips and other props have their own frame with the same audience.
+    internal fun workpieceFrames(world: World, parts: List<LumberSceneGeometry.Part>, view: LumberVisualView) =
+        parts.groupBy { it.treeBlockIndex?.div(MAX_FRAME_PARTS) ?: -1 }.mapValues { (_, batch) ->
+            SceneFrame(batch.map { rendered(world, it, view) }, audience, 0)
+        }
 
     private fun rendered(world: World, part: LumberSceneGeometry.Part, view: LumberVisualView): ScenePart<String> {
         // A stable per-round anchor makes falling/hauling movement use transform interpolation.
@@ -252,6 +265,7 @@ internal class PacketLumberPresentation(
     }
 
     private companion object {
+        const val MAX_FRAME_PARTS = 256 // Arc Core SceneFrame limit
         val KEY = SpatialSceneKey("cedar-lumber-workpiece")
         val STYLE = SceneDisplayStyle(Display.Billboard.FIXED, Display.Brightness(12, 12), 0, 2, 1.25f, 0f, 0f, 0f, 0f, false, null)
         val GLOWING_STYLE = STYLE.copy(glowing = true, glowColor = Color.fromRGB(0xffc857))
