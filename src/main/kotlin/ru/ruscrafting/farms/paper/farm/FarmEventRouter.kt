@@ -62,6 +62,7 @@ import ru.ruscrafting.farms.paper.WorldEditToolGuard
 import ru.ruscrafting.farms.paper.farm.admin.FarmWorldAdminService
 import ru.ruscrafting.farms.paper.farm.admin.FarmRouteAdminService
 import ru.ruscrafting.farms.paper.farm.care.FarmCareController
+import ru.ruscrafting.farms.paper.farm.protection.protectsFarmTerrain
 import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
 import ru.ruscrafting.farms.paper.farm.enterprise.FarmEnterprisePort
 import ru.ruscrafting.farms.paper.farm.field.FarmFieldController
@@ -146,10 +147,14 @@ internal class FarmEventRouter(
         }
         if (worldAdmin.isEditing(event.player)) {
             if (farmAt(event.block.location) == null) return false
-            handleAdminBreak(event)
+            if (!event.isCancelled) handleAdminBreak(event)
             return true
         }
         farmAt(event.block.location)?.let { runtime ->
+            if (!inside(runtime, event.player)) {
+                event.isCancelled = true
+                return true
+            }
             if (shiftStartPending(runtime.settings.id)) {
                 event.isCancelled = true
                 worldAdmin.remindEdit(event.player)
@@ -214,17 +219,16 @@ internal class FarmEventRouter(
             return true
         }
         if (worldAdmin.isEditing(event.player)) {
-            if (event.clickedBlock?.location?.let(::farmAt) != null) {
-                event.setUseInteractedBlock(Event.Result.ALLOW)
-                event.setUseItemInHand(Event.Result.ALLOW)
-                event.isCancelled = false
-                return true
-            }
-            return false
+            return event.clickedBlock?.location?.let(::farmAt) != null
+        }
+        val clickedFarm = event.clickedBlock?.location?.let(::farmAt)
+        if (clickedFarm != null && !inside(clickedFarm, event.player)) {
+            deny(event)
+            return true
         }
         if (event.hand == EquipmentSlot.HAND && event.action == Action.LEFT_CLICK_BLOCK) {
             val clicked = event.clickedBlock ?: return false
-            val runtime = farmAt(clicked.location) ?: return false
+            val runtime = clickedFarm ?: return false
             if (shiftStartPending(runtime.settings.id)) {
                 deny(event)
                 return true
@@ -256,21 +260,25 @@ internal class FarmEventRouter(
         if (event.hand != EquipmentSlot.HAND || event.action != Action.RIGHT_CLICK_BLOCK) return false
         val clicked = event.clickedBlock ?: return false
         val player = event.player
-        farmAt(clicked.location)?.let { runtime ->
+        clickedFarm?.let { runtime ->
             if (shiftStartPending(runtime.settings.id)) {
+                deny(event)
+                return true
+            }
+            if (special.handleGiantCropHit(runtime, player, clicked)) {
                 deny(event)
                 return true
             }
             if (drought.handleInteraction(event, runtime) || field.handleInteraction(event, runtime, clicked, player)) return true
         }
-        farmAt(clicked.location)?.takeIf {
+        clickedFarm?.takeIf {
             clicked.type == Material.SWEET_BERRY_BUSH && clicked.type.name in it.settings.crops
         }?.let { runtime ->
             event.isCancelled = true
             if (!special.handleCropBreak(runtime, player, clicked)) harvest.onInteract(event, runtime, clicked)
             return true
         }
-        farmAt(clicked.location)?.takeIf { supplies.isServiceItem(player.inventory.itemInMainHand) }?.let { runtime ->
+        clickedFarm?.takeIf { supplies.isServiceItem(player.inventory.itemInMainHand) }?.let { runtime ->
             event.isCancelled = true
             hud.taskHint(player, runtime, "service_item_wrong_phase")
             return true
@@ -279,7 +287,10 @@ internal class FarmEventRouter(
     }
 
     fun onBlockFromTo(event: BlockFromToEvent) {
-        farmAt(event.block.location)?.let { drought.onFlow(event, it) }
+        val source = farmAt(event.block.location)
+        if (source != null && drought.ownsFlow(source, event.block)) {
+            drought.onFlow(event, source)
+        } else if (protected(event.block.location) || protected(event.toBlock.location)) event.isCancelled = true
     }
 
     fun onMove(event: PlayerMoveEvent): Boolean {
@@ -324,7 +335,7 @@ internal class FarmEventRouter(
         actionIncidents.onQuit(player)
         hud.stopMusic(player, reason)
         special.onQuit(player)
-        hud.removePlayer(player, reason)
+        hud.removePlayer(player, reason, releaseReason)
         delivery.releasePlayer(runtimes(), player, reason)
         processing.releasePlayer(runtimes(), player, reason)
         frost.clearPlayer(player, reason)
@@ -343,6 +354,12 @@ internal class FarmEventRouter(
     }
 
     fun onInteractEntityLowest(event: PlayerInteractEntityEvent) {
+        val target = event.rightClicked
+        if (target is org.bukkit.entity.Horse && care.identity(target)?.role == ru.ruscrafting.farms.domain.FarmCareRole.SEEDER_HORSE) {
+            // Even editors must not shear a saddle that the rig would automatically replace.
+            event.isCancelled = true
+            return
+        }
         if (worldAdmin.isInspecting(event.player)) {
             event.isCancelled = true
             return
@@ -362,9 +379,10 @@ internal class FarmEventRouter(
         }
         if (worldAdmin.isEditing(event.player) || event.hand != EquipmentSlot.HAND) return
         if (greenhouse.interact(event, runtimes())) return
-        if (perks.interact(event)) return
         if (foodDelivery.interact(event, runtimes())) return
         if (actionIncidents.interact(event)) return
+        farmAt(event.rightClicked.location)?.let { if (!inside(it, event.player)) return }
+        if (perks.interact(event)) return
         if (processing.interact(event, runtimes())) return
         if (frost.interact(event, runtimes())) return
         if (special.ownsScene(event.rightClicked)) {
@@ -411,6 +429,16 @@ internal class FarmEventRouter(
             )) {
             delivery.pickup(runtime, identity, event.player)
         }
+    }
+
+    fun onSeederAttack(event: io.papermc.paper.event.player.PrePlayerAttackEntityEvent): Boolean {
+        if (event.isCancelled && event.willAttack()) return false
+        val target = event.attacked
+        if (target !is org.bukkit.entity.Horse && target !is org.bukkit.entity.Interaction) return false
+        if (care.identity(target)?.role != ru.ruscrafting.farms.domain.FarmCareRole.SEEDER_HORSE) return false
+        event.isCancelled = true
+        if (!worldAdmin.isInspecting(event.player) && !worldAdmin.isEditing(event.player)) care.interact(event.player, target)
+        return true
     }
 
     fun onVehicleEnter(event: VehicleEnterEvent) = care.onVehicleEnter(event)
@@ -463,7 +491,10 @@ internal class FarmEventRouter(
             event.isCancelled = true
             return
         }
-        pests.handlePestDamage(event, runtimes())
+        if (pests.handlePestDamage(event, runtimes())) return
+        if (event.entity is org.bukkit.entity.Animals && protected(event.entity.location) &&
+            (event as? EntityDamageByEntityEvent)?.playerDamager()?.let(worldAdmin::isEditing) != true
+        ) event.isCancelled = true
     }
 
     fun onProjectileHitLowest(event: ProjectileHitEvent) {
@@ -503,7 +534,9 @@ internal class FarmEventRouter(
     fun onMoistureChange(event: MoistureChangeEvent) {
         farmAt(event.block.location)?.let { runtime ->
             if (!care.onMoistureChange(event, runtime)) drought.onMoistureChange(event, runtime)
+            return
         }
+        if (protected(event.block.location)) event.isCancelled = true
     }
 
     fun onDrop(event: PlayerDropItemEvent) {
@@ -528,7 +561,16 @@ internal class FarmEventRouter(
         frost.clearPlayer(event.entity, "player_death")
     }
 
+    private fun isSeederInventory(inventory: org.bukkit.inventory.Inventory): Boolean {
+        val horse = inventory.holder as? org.bukkit.entity.Horse ?: return false
+        return care.identity(horse)?.role == ru.ruscrafting.farms.domain.FarmCareRole.SEEDER_HORSE
+    }
+
     fun onInventoryClick(event: InventoryClickEvent) {
+        if (isSeederInventory(event.view.topInventory)) {
+            event.isCancelled = true
+            return
+        }
         val player = event.whoClicked as? Player ?: return
         if (perks.handleClick(event)) return
         if (special.handleInventoryClick(event)) return
@@ -550,6 +592,10 @@ internal class FarmEventRouter(
     }
 
     fun onInventoryDrag(event: InventoryDragEvent) {
+        if (isSeederInventory(event.view.topInventory)) {
+            event.isCancelled = true
+            return
+        }
         if (perks.handleDrag(event)) return
         if (special.handleInventoryDrag(event)) return
         if (FarmServiceInventoryPolicy.cancelDrag(
@@ -576,32 +622,34 @@ internal class FarmEventRouter(
             event.isCancelled = true
             return
         }
-        if (event.block.type == Material.FARMLAND && farmAt(event.block.location) != null) event.isCancelled = true
+        if (protected(event.block.location)) {
+            if (event.entity !is Player || !worldAdmin.isEditing(event.entity as Player)) event.isCancelled = true
+        }
     }
 
     fun onBlockFade(event: BlockFadeEvent) {
         if (
-            (event.block.type == Material.FARMLAND && farmAt(event.block.location) != null) ||
+            (event.block.type == Material.FARMLAND && protected(event.block.location)) ||
             (event.block.type == Material.FIRE && barnFire.protects(event.block.location)) ||
             (event.block.type == Material.CAMPFIRE && frost.protects(event.block.location))
         ) event.isCancelled = true
     }
 
     fun onBlockBurn(event: BlockBurnEvent) {
-        if (farmAt(event.block.location) == null) return
+        if (!protected(event.block.location)) return
         event.isCancelled = true
         debug.event("farm_block_burn_cancelled", "world" to event.block.world.name, "x" to event.block.x, "y" to event.block.y, "z" to event.block.z)
     }
 
     fun onBlockIgnite(event: BlockIgniteEvent) {
-        if (farmAt(event.block.location) == null && event.ignitingBlock?.location?.let(::farmAt) == null) return
+        if (!protected(event.block.location) && event.ignitingBlock?.location?.let(::protected) != true) return
         event.isCancelled = true
         debug.event("farm_block_ignite_cancelled", "cause" to event.cause, "world" to event.block.world.name, "x" to event.block.x, "y" to event.block.y, "z" to event.block.z)
     }
 
     fun onBlockSpread(event: BlockSpreadEvent) {
         if (event.source.type == Material.FIRE &&
-            (farmAt(event.block.location) != null || farmAt(event.source.location) != null)
+            (protected(event.block.location) || protected(event.source.location))
         ) {
             event.isCancelled = true
             return
@@ -626,10 +674,9 @@ internal class FarmEventRouter(
 
     fun onBlockPlace(event: BlockPlaceEvent) {
         if (worldAdmin.isEditing(event.player)) {
-            if (farmAt(event.blockPlaced.location) != null) {
+            if (!event.isCancelled && event.canBuild() && farmAt(event.blockPlaced.location) != null) {
                 ledger.removeFixedCrop(event.blockPlaced)
                 if (fixedCrops.contains(event.blockPlaced.location)) fixedCrops.retire(event.blockPlaced.location, "admin_edit_place")
-                event.isCancelled = false
             }
             return
         }
@@ -668,10 +715,7 @@ internal class FarmEventRouter(
             else -> null
         }
         val runtime = soil?.let { farmAt(it.location) }
-        if (soil == null || runtime == null) {
-            if (farmAt(event.block.location) != null) event.isCancelled = false
-            return
-        }
+        if (soil == null || runtime == null) return
         event.isCancelled = true
         val position = soil.toFarmPlotPosition()
         val previous = runtime.state
@@ -718,6 +762,11 @@ internal class FarmEventRouter(
         event.setUseItemInHand(Event.Result.DENY)
         event.isCancelled = true
     }
+
+    private fun inside(runtime: FarmRuntime, player: Player) =
+        runtime.region.contains(player.location) || greenhouse.inside(runtime, player)
+
+    private fun protected(location: org.bukkit.Location) = runtimes().any { it.protectsFarmTerrain(location) }
 
     private fun farmAt(location: org.bukkit.Location): FarmRuntime? = runtimes().firstOrNull { it.region.contains(location) || greenhouse.protects(it, location) }
     private fun currentOrder(runtime: FarmRuntime) = runtime.state.orderId?.let(runtime.orders::get)

@@ -111,7 +111,7 @@ internal class FarmCareController(
         displays = displays,
     )
     private val irrigation = FarmIrrigationController(settings, debug, audience, transitions)
-    private val seederRig = FarmSeederRigManager(plugin)
+    private val seederRig = FarmSeederRigManager(plugin, displays)
     private val machineBlocks = FarmMachineBlockProcessor(ledger)
     private val entities = mutableMapOf<FarmCareEntityKey, MutableSet<UUID>>()
     private val animalFollowers = mutableMapOf<FarmCareEntityKey, UUID>()
@@ -170,7 +170,7 @@ internal class FarmCareController(
         val runtime = runtimes().firstOrNull { it.settings.id == identity.zoneId } ?: return
         val vehicleSupportsRider = when (event.vehicle) {
             is Horse -> true
-            is org.bukkit.entity.Pig -> event.vehicle.passengers.none { it is Player }
+            is Interaction -> event.vehicle.passengers.none { it is Player }
             else -> false
         }
         val validRig = vehicleSupportsRider && identity.role == FarmCareRole.SEEDER_HORSE &&
@@ -194,7 +194,7 @@ internal class FarmCareController(
         val player = (event as? EntityDamageByEntityEvent)?.let { damage ->
             when (val damager = damage.damager) {
                 is Player -> damager
-                is Projectile -> damager.shooter as? Player
+                is Projectile -> if (identity.role == FarmCareRole.SEEDER_HORSE) null else damager.shooter as? Player
                 else -> null
             }
         } ?: return true
@@ -219,7 +219,8 @@ internal class FarmCareController(
     fun restoreDitch(runtime: FarmRuntime): Boolean =
         runtime.state.careType != FarmCareType.DITCH_RESCUE || ditchWorld.restore(runtime)
 
-    fun isAuthorizedTeleport(player: Player, destination: Location): Boolean = ditchWorld.isAuthorizedTeleport(player, destination)
+    fun isAuthorizedTeleport(player: Player, destination: Location): Boolean =
+        seederRig.movingPassenger(player, destination) || ditchWorld.isAuthorizedTeleport(player, destination)
 
     fun cleanup(reason: String) {
         pendingStarts.values.forEach { it.completeExceptionally(CancellationException(reason)) }; pendingStarts.clear()
@@ -227,6 +228,7 @@ internal class FarmCareController(
         moles.cleanup(reason)
         scarecrows.cleanup(reason)
         entityLookup.inAllWorlds().asSequence().filter(::owns).forEach(Entity::remove)
+        seederRig.clearAll()
         entities.clear()
         animalFollowers.clear()
         disease.clearAll()
@@ -328,7 +330,8 @@ internal class FarmCareController(
         val targetId = entity.persistentDataContainer.get(targetKey, PersistentDataType.INTEGER) ?: return
         val roleName = entity.persistentDataContainer.get(roleKey, PersistentDataType.STRING) ?: return
         val role = runCatching { FarmCareRole.valueOf(roleName) }.getOrNull() ?: return
-        if (runtime.state.phase != FarmPhase.CARE || runtime.state.sequence != sequence || !runtime.region.contains(entity.location)) return
+        if (runtime.state.phase != FarmPhase.CARE || runtime.state.sequence != sequence ||
+            !runtime.region.contains(entity.location) || !runtime.region.contains(player.location)) return
         if (!access.hasAccess(player, runtime.settings.permission)) {
             audience.sendChat(player, MessageKey.ZONE_LOCKED)
             return
@@ -343,10 +346,8 @@ internal class FarmCareController(
         val target = runtime.state.careTargets.firstOrNull { it.id == targetId && it.role == role } ?: return
         if (role == FarmCareRole.SEEDER_HORSE) {
             val key = FarmCareEntityKey(zoneId, targetId)
-            val rig = seederRig.resolve(
-                entities[key].orEmpty().mapNotNull(Bukkit::getEntity),
-                runtime.settings.seederPigCount,
-            ) ?: return
+            if (access.isAdminEditing(player)) return
+            val rig = seederRig.current(runtime, key) ?: return
             when (seederRig.mount(rig, entity, player)) {
                 FarmSeederMountResult.OCCUPIED -> {
                     audience.sendActionBar(player, MessageKey.FARM_CARE_SEEDER_OCCUPIED)
@@ -358,7 +359,7 @@ internal class FarmCareController(
                 }
                 FarmSeederMountResult.MOUNTED -> Unit
             }
-            if (!target.complete) {
+            if (entity == rig.horse && !target.complete) {
                 presentation.feedback(player, rig.horse.location, role, true)
                 transitions.apply(
                     runtime,
@@ -366,7 +367,8 @@ internal class FarmCareController(
                     player,
                 )
             }
-            audience.sendActionBar(player, MessageKey.FARM_CARE_SEEDER_FOLLOWING)
+            audience.sendActionBar(player, if (entity == rig.horse) MessageKey.FARM_CARE_SEEDER_FOLLOWING
+                else MessageKey.FARM_CARE_SEEDER_HELPER)
             debug.event("farm_seeder_following", "zone" to zoneId, "player" to player.name)
             return
         }
@@ -526,39 +528,36 @@ internal class FarmCareController(
         val target = runtime.state.careTargets.firstOrNull { it.role == FarmCareRole.SEEDER_HORSE } ?: return
         val key = FarmCareEntityKey(runtime.settings.id, target.id)
         if (!shouldSpawnSeederRig(runtime.state.preparationReleased)) return removeEntities(key, "field_release_pending")
-        val active = entities[key].orEmpty().mapNotNull(Bukkit::getEntity).filter { entity ->
-            entity.isValid &&
-                entity.persistentDataContainer.get(zoneKey, PersistentDataType.STRING) == runtime.settings.id &&
-                entity.persistentDataContainer.get(sequenceKey, PersistentDataType.LONG) == runtime.state.sequence &&
-                entity.persistentDataContainer.get(targetKey, PersistentDataType.INTEGER) == target.id &&
-                entity.persistentDataContainer.get(roleKey, PersistentDataType.STRING) == target.role.name
-        }
-        if (seederRig.resolve(active, runtime.settings.seederPigCount) != null) {
-            entities[key] = active.mapTo(mutableSetOf(), Entity::getUniqueId)
-            return
-        }
-        removeEntities(key, "replace_seeder")
-        val world = Bukkit.getWorld(target.position.world) ?: return
-        val location = Location(world, target.position.x, target.position.y, target.position.z)
-        if (!runtime.region.contains(location) || !world.isChunkLoaded(location.blockX shr 4, location.blockZ shr 4)) return
-        if (!FarmSurfacePolicy.isSurfaceSpawn(location)) {
-            state.log(Level.WARNING, "Skipped covered farm seeder target ${runtime.settings.id}/${target.id}")
-            return
-        }
-        val rig = seederRig.spawn(
-            location = location,
-            pigCount = runtime.settings.seederPigCount,
-            leadDistance = runtime.settings.seederPigLeadDistance,
-            spacing = runtime.settings.seederPigSpacing,
-            horseSpeed = runtime.settings.seederHorseSpeed,
-            pigSpeed = runtime.settings.seederPigSpeed,
-            labelText = locale.render(MessageKey.FARM_CARE_SEEDER_NAME),
-            labelViewRange = 0.7f,
+        val tracked = entities[key].orEmpty().mapNotNull(Bukkit::getEntity).filter(Entity::isValid)
+        val expected = FarmCareEntityIdentity(key.zoneId, runtime.state.sequence, target.id, target.role)
+        val rig = seederRig.ensure(
+            runtime, target, tracked.filter { identity(it) == expected },
+            locale.render(MessageKey.FARM_CARE_SEEDER_NAME),
             mark = { entity -> mark(entity, runtime, target.id, target.role) },
-            validPosition = runtime.region::contains,
+            warn = { state.log(Level.WARNING, it) },
+            spawned = { at -> debug.event("farm_seeder_spawned", "zone" to key.zoneId, "sequence" to expected.sequence,
+                "x" to at.x, "y" to at.y, "z" to at.z, "fallback" to (at.x != target.position.x || at.z != target.position.z)) },
         )
-        entities[key] = rig.entities.mapTo(mutableSetOf(), Entity::getUniqueId)
-        debug.event("farm_seeder_spawned", "zone" to runtime.settings.id, "x" to location.x, "y" to location.y, "z" to location.z)
+        val current = rig?.entities.orEmpty().mapTo(mutableSetOf(), Entity::getUniqueId)
+        tracked.filter { it.uniqueId !in current && identity(it)?.zoneId == key.zoneId }.forEach(Entity::remove)
+        entities[key] = current
+    }
+
+    private fun seeder(runtime: FarmRuntime) = runtime.state.careTargets
+        .firstOrNull { it.role == FarmCareRole.SEEDER_HORSE && runtime.state.seederStage() != null }
+        ?.let { seederRig.current(runtime, FarmCareEntityKey(runtime.settings.id, it.id)) }
+        ?.takeIf { runtime.region.contains(it.horse.location) }
+
+    fun seederRole(runtime: FarmRuntime, player: Player): FarmSeederRole =
+        seeder(runtime)?.role(player) ?: FarmSeederRole.WAITING
+
+    fun seederDestination(runtime: FarmRuntime, player: Player): Location? {
+        val rig = seeder(runtime) ?: return null
+        return when (rig.role(player)) {
+            FarmSeederRole.BOARD -> rig.horse.location
+            FarmSeederRole.JOIN_HELPER -> rig.seats.values.firstOrNull { it.isValid && it.passengers.isEmpty() }?.location
+            else -> null
+        }
     }
 
     private fun ensureFarmCareTarget(runtime: FarmRuntime, target: FarmCareTarget) {
@@ -838,38 +837,31 @@ internal class FarmCareController(
         if (!runtime.state.preparationReleased) return
         val horseTarget = runtime.state.careTargets.firstOrNull { it.role == FarmCareRole.SEEDER_HORSE } ?: return
         val key = FarmCareEntityKey(runtime.settings.id, horseTarget.id)
-        val rig = seederRig.resolve(
-            entities[key].orEmpty().mapNotNull(Bukkit::getEntity),
-            runtime.settings.seederPigCount,
-        ) ?: return
+        val rig = seederRig.current(runtime, key) ?: return
         val horse = rig.horse
-        val actor = seederRig.rider(rig)?.takeIf { player ->
-            player.isOnline && access.hasAccess(player, runtime.settings.permission) && runtime.region.contains(player.location)
+        val actor = rig.driver
+        if (!runtime.region.contains(horse.location)) {
+            rig.entities.forEach { it.eject() }
+            actor?.let { audience.sendActionBar(it, MessageKey.FARM_CARE_SEEDER_OUTSIDE) }
+            removeEntities(key, "seeder_outside")
+            return // The next care tick selects a loaded, usable location.
         }
         if (actor == null) {
-            seederRig.park(rig)
+            if (horse.isAware) horse.isAware = false
             return
         }
-        if (!runtime.region.contains(horse.location)) {
-            seederRig.release(rig)
-            horse.teleport(Location(horse.world, horseTarget.position.x, horseTarget.position.y, horseTarget.position.z))
-            audience.sendActionBar(actor, MessageKey.FARM_CARE_SEEDER_OUTSIDE)
+        if (!actor.isOnline || !access.hasAccess(actor, runtime.settings.permission) ||
+            !runtime.region.contains(actor.location) || access.isAdminEditing(actor)) {
+            horse.eject()
             return
         }
-        val workingAnimals = seederRig.update(
-            rig = rig,
-            pigCount = runtime.settings.seederPigCount,
-            leadDistance = runtime.settings.seederPigLeadDistance,
-            spacing = runtime.settings.seederPigSpacing,
-            catchupDistance = runtime.settings.seederPigCatchupDistance,
-            pigSpeed = runtime.settings.seederPigSpeed,
-            validPosition = runtime.region::contains,
-        ).filter { position ->
+        val sections = seederRig.update(runtime, key, rig).filter { position ->
             runtime.region.contains(Location(runtime.region.world, position.x, position.y, position.z))
         }
-        if (workingAnimals.isEmpty() || !processField) return
-        val participants = seederRig.riders(rig).filterTo(linkedSetOf()) { player ->
-            player.isOnline && access.hasAccess(player, runtime.settings.permission) && runtime.region.contains(player.location)
+        if (sections.isEmpty() || !processField) return
+        val participants = rig.riders().filterTo(linkedSetOf()) { player ->
+            player.isOnline && !access.isAdminEditing(player) && access.hasAccess(player, runtime.settings.permission) &&
+                runtime.region.contains(player.location)
         }
         if (participants.isEmpty()) return
         val stage = requireNotNull(runtime.state.seederStage())
@@ -879,7 +871,7 @@ internal class FarmCareController(
         }
         val reachable = FarmMachinePlanner.plotsInWorkingRadius(
             candidates = candidates,
-            machines = workingAnimals,
+            machines = sections,
             radius = runtime.settings.seederWorkingRadius,
         )
         val mutation = when (stage) {
@@ -959,6 +951,7 @@ internal class FarmCareController(
     }
 
     private fun removeEntities(key: FarmCareEntityKey, reason: String) {
+        seederRig.clear(key)
         val ids = entities.remove(key).orEmpty()
         ids.forEach { id ->
             val entity = Bukkit.getEntity(id)

@@ -21,6 +21,7 @@ import ru.ruscrafting.farms.domain.FarmPlotGeometry
 import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.domain.FarmPointPosition
+import ru.ruscrafting.farms.paper.ActivityBarKey
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
@@ -32,6 +33,7 @@ import ru.ruscrafting.farms.paper.farm.care.FarmCarePlanService
 import ru.ruscrafting.farms.paper.farm.care.FARM_OUTDOOR_CARE_ROLES
 import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
 import ru.ruscrafting.farms.paper.farm.expedition.FarmUndergroundSurfacePillar
+import ru.ruscrafting.farms.paper.farm.incident.special.FarmSpecialIncidentController
 import ru.ruscrafting.farms.paper.farm.incident.special.SPECIAL_FARM_INCIDENT_TYPES
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
 import ru.ruscrafting.farms.paper.location
@@ -41,7 +43,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Stateless renderer for farm world markers and explicit admin guidance bursts. */
+/** Owns personal navigation, world markers and explicit admin guidance bursts. */
 internal class FarmGuidanceController(
     private val settings: () -> ArcFarmsConfig,
     private val access: WorksiteAccessPort,
@@ -53,7 +55,18 @@ internal class FarmGuidanceController(
     private val harvest: FarmHarvestGuidance,
     private val points: FarmPointProvider,
     private val runtimes: () -> Collection<FarmRuntime>,
+    special: FarmSpecialIncidentController,
 ) {
+    private val compass = FarmCompass(access, audience, care, delivery, special, points)
+
+    fun updateCompass(expectedBars: MutableSet<ActivityBarKey>) {
+        if (settings().bossbars) compass.update(runtimes(), expectedBars) else compass.clear()
+    }
+
+    fun refreshCompass() = tasks.guarded("farm_compass", compass::refresh)
+
+    fun clearCompass() = compass.clear()
+
     fun emit() {
         if (!settings().particles) return
         val farms = runtimes()
@@ -115,10 +128,15 @@ internal class FarmGuidanceController(
     private fun emitCare(runtime: FarmRuntime) {
         val incomplete = runtime.state.careTargets.filterNot(FarmCareTarget::complete)
         players(runtime).filterNot(access::isAdminEditing).forEach { player ->
+            if (runtime.state.careType == FarmCareType.SEEDER) {
+                if (!access.hasAccess(player, runtime.settings.permission)) return@forEach
+                care.seederDestination(runtime, player)?.takeIf(runtime.region::contains)?.let {
+                    spawnColumn(player, it, care.color(FarmCareRole.SEEDER_HORSE))
+                }
+                return@forEach
+            }
             val hive = runtime.state.careTargets.firstOrNull { it.role == FarmCareRole.HIVE }
             val visible = when (runtime.state.careType) {
-                FarmCareType.SEEDER -> incomplete.firstOrNull { it.role == FarmCareRole.SEEDER_HORSE }
-                    ?.let(::listOf).orEmpty()
                 FarmCareType.IRRIGATION -> incomplete
                 FarmCareType.POLLINATION -> if (care.hasPollen(player, runtime)) {
                     incomplete.filter { it.role == FarmCareRole.FLOWER_PATCH }
@@ -295,12 +313,14 @@ internal class FarmGuidanceController(
                 )?.location()
                     ?.let { it to PLANT_COLOR },
             )
-            FarmPhase.CARE -> runtime.state.careTargets.filterNot(FarmCareTarget::complete)
+            FarmPhase.CARE -> if (runtime.state.careType == FarmCareType.SEEDER) {
+                listOfNotNull(care.seederDestination(runtime, player)?.let { it to care.color(FarmCareRole.SEEDER_HORSE) })
+            } else runtime.state.careTargets.filterNot(FarmCareTarget::complete)
                 .filter(::isVisibleCareTarget).mapNotNull { target ->
-                Bukkit.getWorld(target.position.world)?.let { world ->
-                    Location(world, target.position.x, target.position.y, target.position.z) to care.color(target.role)
+                    Bukkit.getWorld(target.position.world)?.let { world ->
+                        Location(world, target.position.x, target.position.y, target.position.z) to care.color(target.role)
+                    }
                 }
-            }
             FarmPhase.HARVESTING -> harvest.targets(runtime, player.location).mapNotNull { target ->
                 target.position.location()?.let { it to target.color }
             }
@@ -428,7 +448,7 @@ internal class FarmGuidanceController(
     }
 
     private fun isVisibleGiantCrop(world: org.bukkit.World, anchor: FarmPointPosition, crop: String?): Boolean {
-        if (crop == null || !FarmGiantCropBlueprint.supports(crop)) return false
+        if (world.name != anchor.world || crop == null || !FarmGiantCropBlueprint.supports(crop)) return false
         val baseX = kotlin.math.floor(anchor.x).toInt()
         val baseY = kotlin.math.floor(anchor.y).toInt()
         val baseZ = kotlin.math.floor(anchor.z).toInt()

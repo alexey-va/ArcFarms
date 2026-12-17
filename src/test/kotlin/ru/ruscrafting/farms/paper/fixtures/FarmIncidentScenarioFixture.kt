@@ -240,6 +240,7 @@ internal class FarmIncidentScenarioFixture private constructor(
             clock = System::currentTimeMillis,
             nightShift = night,
             menus = menuPlatform,
+            displays = displays,
         )
         return controller
     }

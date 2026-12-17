@@ -224,6 +224,9 @@ internal class FarmDroughtIncident(
         return true
     }
 
+    fun ownsFlow(runtime: FarmRuntime, source: org.bukkit.block.Block): Boolean =
+        isActive(runtime) && flows[runtime.settings.id]?.owners(source.toFarmPlotPosition())?.isNotEmpty() == true
+
     fun onFlow(event: BlockFromToEvent, runtime: FarmRuntime) {
         val tracker = flows[runtime.settings.id] ?: return
         if (tracker.owners(event.block.toFarmPlotPosition()).isEmpty()) return

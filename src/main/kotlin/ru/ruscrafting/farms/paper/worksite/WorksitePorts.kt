@@ -48,6 +48,8 @@ internal interface WorksiteAudiencePort {
         scope: String = "player",
     )
     fun showScreenTitle(player: Player, title: Component, subtitle: Component)
+    fun isScreenTitleActive(player: Player, expectedSubtitle: Component? = null): Boolean
+    fun forgetScreenTitle(player: Player)
     fun clearScreenTitle(player: Player)
     fun broadcast(
         regions: Collection<ActivityRegion>,

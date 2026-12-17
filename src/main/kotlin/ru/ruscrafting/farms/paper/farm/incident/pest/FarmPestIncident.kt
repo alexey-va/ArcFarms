@@ -118,7 +118,7 @@ internal class FarmPestIncident(
         val runtime = runtimes.firstOrNull { it.settings.id == zoneId } ?: return true
         val allowed = FarmPestDamagePolicy.allows(
             hasAccess = access.hasAccess(attacker, runtime.settings.permission),
-            insideRegion = runtime.region.contains(entity.location),
+            insideRegion = runtime.region.contains(entity.location) && runtime.region.contains(attacker.location),
             pestIncidentActive = active(runtime),
             sequenceMatches = runtime.state.sequence == sequence,
         )
@@ -143,7 +143,8 @@ internal class FarmPestIncident(
         val killer = entity.killer
         if (
             runtime == null || !active(runtime) || runtime.state.sequence != sequence || killer == null ||
-            !access.hasAccess(killer, runtime.settings.permission) || !runtime.region.contains(entity.location)
+            !access.hasAccess(killer, runtime.settings.permission) || !runtime.region.contains(entity.location) ||
+            !runtime.region.contains(killer.location)
         ) {
             debug.event(
                 "farm_pest_death_ignored",
@@ -169,7 +170,8 @@ internal class FarmPestIncident(
     fun damageNest(runtime: FarmRuntime, entity: Entity, attacker: Player): Boolean {
         val identity = nestIdentity(entity) ?: return false
         if (identity.first != runtime.settings.id || !active(runtime) || !runtime.region.contains(entity.location)) return true
-        if (!access.hasAccess(attacker, runtime.settings.permission) || runtime.state.orderId !in runtime.orders) return true
+        if (!runtime.region.contains(attacker.location) || !access.hasAccess(attacker, runtime.settings.permission) ||
+            runtime.state.orderId !in runtime.orders) return true
         val position = identity.second
         val result = FarmShiftEngine.damagePestNest(runtime.state, position, attacker.uniqueId)
         if (!result.accepted) return true

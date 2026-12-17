@@ -10,6 +10,7 @@ import org.bukkit.Particle
 import org.bukkit.Sound
 import org.bukkit.entity.Player
 import org.bukkit.event.block.BlockBreakEvent
+import org.bukkit.metadata.FixedMetadataValue
 import org.bukkit.plugin.Plugin
 import ru.arc.paper.api.ArcSidebarHandle
 import ru.ruscrafting.farms.config.ArcFarmsConfig
@@ -128,21 +129,39 @@ internal class PaperWorksiteAdapter(
         if (subtitleKey != null) debug.message("subtitle", scope, subtitleKey.path, player, subtitle)
     }
 
+    private data class ActiveTitle(val untilTick: Int, val subtitle: Component)
+
     override fun showScreenTitle(player: Player, title: Component, subtitle: Component) {
-        player.showTitle(
-            Title.title(
-                title,
-                subtitle,
-                Title.Times.times(
-                    Duration.ofMillis(300),
-                    Duration.ofSeconds(settings().titleStaySeconds.toLong()),
-                    Duration.ofMillis(700),
-                ),
-            ),
+        val times = Title.Times.times(
+            Duration.ofMillis(300),
+            Duration.ofSeconds(settings().titleStaySeconds.toLong()),
+            Duration.ofMillis(700),
         )
+        player.showTitle(Title.title(title, subtitle, times))
+        val ticks = (times.fadeIn() + times.stay() + times.fadeOut()).toMillis() / 50
+        val active = ActiveTitle(Bukkit.getCurrentTick() + ticks.toInt(), subtitle)
+        player.setMetadata(TITLE_UNTIL, FixedMetadataValue(plugin, active))
     }
 
-    override fun clearScreenTitle(player: Player) = player.clearTitle()
+    override fun isScreenTitleActive(player: Player, expectedSubtitle: Component?): Boolean {
+        val value = player.getMetadata(TITLE_UNTIL).firstOrNull { it.owningPlugin === plugin }
+        val active = value?.value() as? ActiveTitle ?: return false
+        if (active.untilTick - Bukkit.getCurrentTick() > 0) {
+            // Only the original sender may retire its prompt. Equal text can belong to a newer title.
+            return expectedSubtitle == null || active.subtitle === expectedSubtitle
+        }
+        forgetScreenTitle(player)
+        return false
+    }
+
+    override fun forgetScreenTitle(player: Player) {
+        player.removeMetadata(TITLE_UNTIL, plugin)
+    }
+
+    override fun clearScreenTitle(player: Player) {
+        forgetScreenTitle(player)
+        player.clearTitle()
+    }
 
     override fun updateBar(
         player: Player,
@@ -374,6 +393,7 @@ internal class PaperWorksiteAdapter(
     }
 
     private companion object {
+        const val TITLE_UNTIL = "arcfarms-title-until"
         val DANGER_COLOR: Color = Color.fromRGB(255, 95, 109)
         val SUCCESS_COLOR: Color = Color.fromRGB(85, 217, 139)
         val TITLE_SUBTITLES = SCREEN_TITLE_SUBTITLES

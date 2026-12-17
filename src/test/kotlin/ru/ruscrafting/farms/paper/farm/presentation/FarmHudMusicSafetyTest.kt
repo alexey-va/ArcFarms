@@ -35,6 +35,7 @@ class FarmHudMusicSafetyTest : FunSpec({
             access = mockk<WorksiteAccessPort>(relaxed = true),
             audience = mockk<WorksiteAudiencePort>(relaxed = true),
             tasks = mockk<WorksiteTaskPort>(relaxed = true),
+            care = mockk(relaxed = true),
             delivery = mockk<FarmDeliveryController>(relaxed = true),
             foodDelivery = mockk<FarmFoodDeliveryIncident>(relaxed = true),
             actionIncidents = mockk(relaxed = true),

@@ -2,7 +2,7 @@ package ru.ruscrafting.farms.domain
 
 import kotlin.math.hypot
 
-/** A bounded world position occupied by one working animal in the field rig. */
+/** A bounded world position occupied by one working section of the implement. */
 data class FarmMachinePosition(
     val world: String,
     val x: Double,
@@ -15,7 +15,7 @@ data class FarmMachinePosition(
     }
 }
 
-/** Plans a horse-drawn row with evenly spaced working animals ahead of the rider. */
+/** Plans the working edge and bench behind the horse. */
 object FarmSeederFormation {
     fun scheduled(sequence: Long, every: Int): Boolean =
         every > 0 && Math.floorMod(sequence - 1L, every.toLong()) == 0L
@@ -44,35 +44,35 @@ object FarmSeederFormation {
         return FarmShiftEngine.startCare(state, FarmCareType.SEEDER, listOf(horse), resumeSeeder = true).state
     }
 
-    fun pigPositions(
+    fun implementPositions(
         world: String,
         horseX: Double,
         horseY: Double,
         horseZ: Double,
         directionX: Double,
         directionZ: Double,
-        pigCount: Int,
+        sections: Int,
         leadDistance: Double,
         spacing: Double,
     ): List<FarmMachinePosition> {
-        require(pigCount in 1..5) { "Farm seeder pig count must be in 1..5" }
+        require(sections in 1..5) { "Farm seeder section count must be in 1..5" }
         require(leadDistance.isFinite() && leadDistance in 1.0..6.0) {
             "Farm seeder lead distance must be in 1..6"
         }
-        require(spacing.isFinite() && spacing in 0.6..3.0) { "Farm seeder pig spacing must be in 0.6..3" }
+        require(spacing.isFinite() && spacing in 0.6..3.0) { "Farm seeder section spacing must be in 0.6..3" }
         val length = hypot(directionX, directionZ)
         val forwardX = if (length > MIN_DIRECTION_LENGTH) directionX / length else 0.0
         val forwardZ = if (length > MIN_DIRECTION_LENGTH) directionZ / length else 1.0
         val rightX = -forwardZ
         val rightZ = forwardX
-        val center = (pigCount - 1) / 2.0
-        return List(pigCount) { index ->
+        val center = (sections - 1) / 2.0
+        return List(sections) { index ->
             val lateral = (index - center) * spacing
             FarmMachinePosition(
                 world = world,
-                x = horseX + forwardX * leadDistance + rightX * lateral,
+                x = horseX - forwardX * leadDistance + rightX * lateral,
                 y = horseY,
-                z = horseZ + forwardZ * leadDistance + rightZ * lateral,
+                z = horseZ - forwardZ * leadDistance + rightZ * lateral,
             )
         }
     }

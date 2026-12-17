@@ -273,7 +273,9 @@ farm-zones:
   communal_farm:
     enabled: true
     world: sp11
-    region: farm
+    bounds: {min: [109, -64, 363], max: [298, 139, 575]}
+    # Set only on a dedicated farm world. Tasks and HUD still use the bounds above.
+    protect-world: false
     permission: arcfarms.farm
     preparation-patch-size: 100
     preparation-patch-max-size: 256
@@ -286,7 +288,7 @@ farm-zones:
     restore-blocks-per-tick: 24
     # A full farm block reindex scans and applies this many blocks per server tick.
     block-reindex-blocks-per-tick: 131072
-    # Refuse accidentally huge WorldGuard bounds instead of freezing the server.
+    # Limit the index to the playable area even with world-wide building protection.
     block-reindex-max-blocks: 20000000
     # An explicit reindex rebuilds ordinary crop beds as coherent single-crop components.
     # Melon/pumpkin blocks and their stems remain manually authored and are never replanted here.
@@ -351,14 +353,15 @@ farm-zones:
     seeder-patch-max-size: 6144
     seeder-component-gap: 16
     seeder-component-limit: 8
-    # The player rides the horse; this many leashed pigs work in a row ahead of it.
+    # Legacy keys specify the rear bench width, offset and implement spacing.
+    # Pig speed and catchup are retained for old configurations only.
     seeder-pig-count: 3
     seeder-pig-lead-distance: 2.5
     seeder-pig-spacing: 1.4
     seeder-pig-catchup-distance: 12.0
     seeder-horse-speed: 0.24
     seeder-pig-speed: 0.46
-    # Every indexed bed inside this radius around any working pig is processed.
+    # Work radius of each section behind the horse.
     seeder-working-radius: 8.0
     # Bounds tilling/planting mutations per machinery update (every 5 ticks).
     seeder-blocks-per-update: 128

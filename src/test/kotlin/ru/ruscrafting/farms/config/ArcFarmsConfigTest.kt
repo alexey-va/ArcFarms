@@ -405,7 +405,9 @@ class ArcFarmsConfigTest : FunSpec({
         }
         settings.destinations.getValue("farm").server shouldBe "spawn"
         settings.destinations.getValue("farm").world shouldBe "sp11"
-        settings.requiresWorldGuard shouldBe true
+        settings.requiresWorldGuard shouldBe true // The example mine still uses a named region.
+        settings.farms.single().reference.bounds shouldBe CuboidBounds(109, -64, 363, 298, 139, 575)
+        settings.farms.single().protectWorld shouldBe false
         settings.farms.single().incidentQuota shouldBe 4
         settings.farms.single().incidentTriggerPercents shouldContainExactly listOf(15, 32, 50, 68, 85)
         settings.farms.single().incidentCountMin shouldBe 3
@@ -846,7 +848,14 @@ class ArcFarmsConfigTest : FunSpec({
             settings.network.enabled shouldBe true
             redis.enabled shouldBe true
             redis.serverName shouldBe expectedServerId
-            if (runtime != "classic") {
+            if (runtime == "classic") {
+                settings.requiresWorldGuard shouldBe false
+                val farm = settings.farms.single()
+                farm.reference.world shouldBe "sp11"
+                farm.reference.region shouldBe null
+                farm.reference.bounds shouldBe CuboidBounds(109, -64, 363, 298, 139, 575)
+                farm.protectWorld shouldBe true
+            } else {
                 settings.requiresWorldGuard shouldBe false
                 settings.farms shouldBe emptyList()
                 settings.mines shouldBe emptyList()
@@ -1109,16 +1118,21 @@ class ArcFarmsConfigTest : FunSpec({
             .message shouldContain "crop target"
     }
 
-    test("mechanized fieldwork explains mounted pig-team control without checkpoints") {
+    test("mounted fieldwork explains the rear implement and helper seat without checkpoints") {
         val repositoryRoot = Path.of(requireNotNull(System.getProperty("arcfarms.projectDir")))
         val root = repositoryRoot.resolve("src/main/resources")
         val ru = Config(root, "lang/ru.yml")
         val en = Config(root, "lang/en.yml")
 
-        ru.string("farm.care-seeder-following") shouldContain "свиньи"
-        ru.string("scoreboard.hint.care.seeder-tilling") shouldNotContain "метк"
-        en.string("farm.care-seeder-following") shouldContain "pigs"
-        en.string("scoreboard.hint.care.seeder-planting") shouldNotContain "marker"
+        ru.string("farm.care-seeder-following") shouldContain "Ведите коня по грядкам"
+        ru.string("care.seeder.tilling-instruction") shouldContain "Сзади плуг"
+        ru.string("care.seeder.planting-instruction") shouldContain "Сзади сеялка"
+        ru.string("farm.care-seeder-helper") shouldContain "задней скамьи"
+        en.string("care.seeder.tilling-instruction") shouldContain "plow in tow"
+        en.string("care.seeder.planting-instruction") shouldContain "seeder in tow"
+        en.string("farm.care-seeder-helper") shouldContain "rear bench"
+        ru.string("farm.care-pollen-taken") shouldNotContain "два"
+        en.string("farm.care-pollen-taken") shouldNotContain "two"
     }
 
     test("movable processing points are never described by left or right directions") {
@@ -1738,19 +1752,19 @@ class ArcFarmsConfigTest : FunSpec({
                 incidentCrop = "WHEAT",
                 marketAccepted = true,
             ) to "Собирайте зрелую культуру: Пшеница",
-            base.copy(phase = FarmPhase.DELIVERY) to "Берите ящики у телеги",
+            base.copy(phase = FarmPhase.DELIVERY) to "Подойдите к ящику на поле",
             base.copy(phase = FarmPhase.DELIVERY, carrying = true) to "Несите ящик к фиолетовой метке",
             base.copy(phase = FarmPhase.COOLDOWN) to "Новый заказ появится позже",
             base.copy(
                 phase = FarmPhase.CARE,
                 careType = FarmCareType.SEEDER,
                 seederStage = FarmSeederStage.TILLING,
-            ) to "Сядьте на коня и езжайте по грядкам",
+            ) to "Сядьте на подсвеченного коня",
             base.copy(
                 phase = FarmPhase.CARE,
                 careType = FarmCareType.SEEDER,
                 seederStage = FarmSeederStage.PLANTING,
-            ) to "Сядьте на коня и езжайте по грядкам",
+            ) to "Сядьте на подсвеченного коня",
         ) + mapOf(
             FarmCareType.WEEDS to "Ищите подсвеченные корни",
             FarmCareType.IRRIGATION to "Открывайте любые подсвеченные вентили",
@@ -1759,7 +1773,7 @@ class ArcFarmsConfigTest : FunSpec({
             FarmCareType.SCARECROWS to "Берите пугала в хлеву и несите к меткам",
             FarmCareType.ANIMAL_RESCUE to "Ведите животных к зелёной метке у амбара",
             FarmCareType.DISEASE to "Срезайте очаги мотыгой вовремя",
-            FarmCareType.MOLES to "Бейте свежие холмики мотыгой",
+            FarmCareType.MOLES to "Войдите в нору и нажмите на логово",
             FarmCareType.APPLE_HARVEST to "Ищите светящиеся яблоки под кронами",
             FarmCareType.DITCH_RESCUE to "Зацепляйте животных в канаве служебной удочкой",
         ).map { (type, hint) -> base.copy(phase = FarmPhase.CARE, careType = type) to hint }

@@ -18,6 +18,7 @@ import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.plugin.Plugin
 import org.bukkit.inventory.ItemStack
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.MessageKey
@@ -104,17 +105,19 @@ internal class FarmSpecialIncidentController(
     private val clock: () -> Long,
     private val nightShift: FarmNightShiftController,
     private val menus: ArcFarmsMenuPlatform,
+    displays: PaperPacketDisplays,
 ) {
     private val scene = FarmSpecialIncidentSceneManager(plugin, debug)
-    private val giantCrop = FarmGiantCropController(plugin)
+    private val giantCrop = FarmGiantCropController(plugin, displays, access, runtimes)
     private val marketMenu = FarmMarketMenu(locale, menus, ::refreshMarketView, ::handleMarketDecision)
     private val giantSelectionAttempts = mutableMapOf<String, Long>()
     private val channelFlowTasks = mutableSetOf<ChannelTaskKey>()
     private val channelCompletionTasks = mutableSetOf<ChannelTaskKey>()
 
     fun ensure(runtime: FarmRuntime) {
-        val type = runtime.state.incidentType
-        if (runtime.state.phase != FarmPhase.INCIDENT || type !in SPECIAL_FARM_INCIDENT_TYPES) {
+        val type = runtime.state.incidentType.takeIf { runtime.state.phase == FarmPhase.INCIDENT }
+        if (type != FarmIncidentType.GIANT_CROP) giantCrop.clearHighlights(runtime.region.world, runtime.settings.id)
+        if (type !in SPECIAL_FARM_INCIDENT_TYPES) {
             scene.clearZone(runtime.settings.id, "inactive")
             nightShift.clearZone(runtime.settings.id)
             return
@@ -341,8 +344,9 @@ internal class FarmSpecialIncidentController(
 
     fun ownsScene(entity: Entity): Boolean = scene.owns(entity)
 
-    fun ownsGiantBlock(runtime: FarmRuntime, block: Block): Boolean =
-        giantCrop.owns(block, runtime.settings.id, runtime.state.sequence)
+    fun ownsGiantBlock(runtime: FarmRuntime, block: Block) = giantCrop.owns(block, runtime.settings.id, runtime.state.sequence)
+    fun giantTargets(runtime: FarmRuntime): List<FarmPlotPosition> =
+        giantCrop.targets(runtime.settings.reference.world, runtime.settings.id, runtime.state.sequence)
 
     fun interactScene(player: Player, entity: Entity) {
         // Legacy blockage displays are inert. The drainage-v3 objective is completed only by digging its soil blocks.
@@ -380,10 +384,7 @@ internal class FarmSpecialIncidentController(
         return true
     }
 
-    fun handleInventoryClick(event: InventoryClickEvent): Boolean {
-        return marketMenu.handleClick(event)
-    }
-
+    fun handleInventoryClick(event: InventoryClickEvent): Boolean = marketMenu.handleClick(event)
     fun handleInventoryDrag(event: InventoryDragEvent): Boolean = marketMenu.handleDrag(event)
 
     fun openMarket(player: Player, runtime: FarmRuntime, special: FarmSpecialIncidentState) {
@@ -509,14 +510,10 @@ internal class FarmSpecialIncidentController(
     fun onChunkLoad(chunk: Chunk) {
         scene.onChunkLoad(chunk)
         nightShift.onChunkLoad(chunk)
-        giantCrop.onChunkLoad(chunk) { zoneId, sequence ->
-            runtimes().any { runtime ->
-                runtime.settings.id == zoneId && runtime.state.sequence == sequence &&
-                    runtime.state.phase == FarmPhase.INCIDENT && runtime.state.incidentType == FarmIncidentType.GIANT_CROP &&
-                    runtime.state.specialIncident != null
-            }
-        }
+        giantCrop.onChunkLoad(chunk)
     }
+
+    fun beforeChunkUnload(chunk: Chunk) = giantCrop.beforeChunkUnload(chunk)
 
     fun beginRestore(runtime: FarmRuntime) = giantCrop.beginRestore(runtime.region.world, runtime.settings.id, runtime.state.sequence)
 
@@ -525,6 +522,7 @@ internal class FarmSpecialIncidentController(
     fun restoreZoneNow(runtime: FarmRuntime): Set<Chunk> = giantCrop.restoreZoneNow(runtime.region.world, runtime.settings.id)
 
     fun clearZone(runtime: FarmRuntime, reason: String) {
+        giantCrop.clearHighlights(runtime.region.world, runtime.settings.id)
         val channelKey = ChannelTaskKey(runtime.settings.id, runtime.state.sequence)
         channelFlowTasks.remove(channelKey)
         channelCompletionTasks.remove(channelKey)
@@ -639,15 +637,11 @@ internal class FarmSpecialIncidentController(
     private fun ensureGiantCrop(runtime: FarmRuntime, special: FarmSpecialIncidentState) {
         val point = special.points.firstOrNull() ?: return
         val crop = special.crop ?: return
-        val anchor = runtime.region.world.getBlockAt(floor(point.x).toInt(), floor(point.y).toInt(), floor(point.z).toInt())
+        val anchor = FarmPlotPosition(point.world, floor(point.x).toInt(), floor(point.y).toInt(), floor(point.z).toInt())
+            .takeIf { it.world == runtime.region.world.name }?.block() ?: return
         val sync = giantCrop.ensure(
-            runtime.settings.id,
-            runtime.state.sequence,
-            runtime.region,
-            anchor,
-            crop,
-            runtime.settings.crops,
-            runtime.state.incidentProgress,
+            runtime.settings.id, runtime.state.sequence, runtime.region,
+            anchor, crop, runtime.settings.crops, runtime.state.incidentProgress,
         ) ?: return
         val reconciled = FarmSpecialIncidentEngine.reconcileGiantCrop(runtime.state, sync.totalBlocks, sync.brokenBlocks)
         if (reconciled.accepted) transitions.apply(runtime, reconciled, null)

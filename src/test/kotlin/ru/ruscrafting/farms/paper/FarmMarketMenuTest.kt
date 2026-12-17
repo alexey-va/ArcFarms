@@ -96,6 +96,7 @@ class FarmMarketMenuTest : FunSpec({
                     access = port, audience = port, state = port, tasks = port, serviceItems = mockk(),
                     ledger = mockk(), registry = mockk(), beds = mockk(), points = mockk(), transitions = mockk(),
                     runtimes = { listOf(runtime) }, clock = { now }, nightShift = mockk(), menus = menus,
+                    displays = mockk(),
                 )
                 val scene = FarmContractSceneController(
                     plugin, { settings }, locale, ArcFarmsDebug({ false }) {}, port, port, port,

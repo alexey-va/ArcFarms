@@ -55,7 +55,7 @@ import ru.ruscrafting.farms.paper.farm.incident.special.SPECIAL_FARM_INCIDENT_TY
 import ru.ruscrafting.farms.paper.farm.incident.action.ACTION_FARM_INCIDENT_TYPES
 import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
 import ru.ruscrafting.farms.paper.farm.presentation.FarmHudController
-import ru.ruscrafting.farms.paper.farm.presentation.FarmSeederInstruction
+import ru.ruscrafting.farms.paper.farm.presentation.processingTitle
 import ru.ruscrafting.farms.paper.farm.reward.FarmRewardService
 import ru.ruscrafting.farms.paper.farm.scene.FarmContractSceneController
 import ru.ruscrafting.farms.paper.farm.supply.FarmSupplyController
@@ -269,18 +269,7 @@ internal class FarmShiftCoordinator(
 
     private fun careStarted(runtime: FarmRuntime, type: FarmCareType) {
         players(runtime).forEach { player ->
-            val title = locale.renderPath("care.${type.name.lowercase()}.name", player)
-            val instructionPath = if (type == FarmCareType.SEEDER) {
-                FarmSeederInstruction.path(runtime.state)
-            } else "care.${type.name.lowercase()}.instruction"
-            val subtitle = locale.renderPath(
-                instructionPath,
-                player,
-                mapOf("total" to locale.text(runtime.state.careRequired())),
-            )
-            port.showScreenTitle(player, title, subtitle)
-            debug.message("title", "local", "care.${type.name.lowercase()}.name", player, title)
-            debug.message("subtitle", "local", instructionPath, player, subtitle)
+            hud.showCareTitle(player, runtime)
             if (settings().sounds) player.playSound(player.location, care.startSound(type), 0.75f, 1.0f)
         }
         port.warningBurst(runtime.region)
@@ -332,11 +321,7 @@ internal class FarmShiftCoordinator(
         }
         care.ensure(runtime)
         players(runtime).forEach { player ->
-            val title = locale.render(MessageKey.FARM_CARE_SEEDER_PLANTING_STARTED, player)
-            val subtitle = locale.render(MessageKey.FARM_CARE_SEEDER_PLANTING_STARTED_SUBTITLE, player)
-            port.showScreenTitle(player, title, subtitle)
-            debug.message("title", "local", MessageKey.FARM_CARE_SEEDER_PLANTING_STARTED.path, player, title)
-            debug.message("subtitle", "local", MessageKey.FARM_CARE_SEEDER_PLANTING_STARTED_SUBTITLE.path, player, subtitle)
+            hud.showCareTitle(player, runtime, plantingStarted = true)
             if (settings().sounds) player.playSound(player.location, Sound.BLOCK_GRINDSTONE_USE, 0.85f, 1.25f)
         }
         port.successBurst(runtime.region)
@@ -531,7 +516,7 @@ internal class FarmShiftCoordinator(
             put("done", locale.text(runtime.state.incidentProgress))
             put("total", locale.text(runtime.state.incidentRequired))
             if (type in SPECIAL_FARM_INCIDENT_TYPES || type in ACTION_FARM_INCIDENT_TYPES) {
-                put("event", special.name(type, actor))
+                put("event", hud.incidentName(runtime, type, actor))
             }
             if (type == FarmIncidentType.PROCESSING) put("instruction", locale.render(processingHint(runtime), actor))
             if (type == FarmIncidentType.MARKET) runtime.state.specialIncident?.let { incident ->
@@ -563,13 +548,19 @@ internal class FarmShiftCoordinator(
             }
         }
         if (type == FarmIncidentType.PESTS || type == FarmIncidentType.DROUGHT) {
-            hud.storyTitle(runtime, type.name.lowercase(), eventSound(type)) { player -> locale.render(title, player, values) to values }
+            hud.storyTitle(runtime, type.name.lowercase(), eventSound(type)) { player ->
+                hud.activityAnnounced(player, runtime)
+                locale.render(title, player, values) to values
+            }
             return
         }
         port.broadcast(listOf(runtime.region), title, values, eventSound(type), title = true,
-            valuesForPlayer = { player -> values + buildMap {
-                runtime.state.specialIncident?.crop?.let { crop -> put("crop", locale.renderPath("crop.${crop.lowercase()}", player)) }
-            } })
+            valuesForPlayer = { player ->
+                hud.activityAnnounced(player, runtime)
+                values + buildMap {
+                    runtime.state.specialIncident?.crop?.let { crop -> put("crop", locale.renderPath("crop.${crop.lowercase()}", player)) }
+                }
+            })
     }
 
     private fun eventSound(type: FarmIncidentType): Sound = when (type) {
@@ -627,25 +618,15 @@ internal class FarmShiftCoordinator(
     }
 
     private fun processingStageChanged(runtime: FarmRuntime) {
-        val (title, subtitle, pitch) = when (runtime.state.processing?.stage) {
-            FarmProcessingStage.OPERATING -> Triple(
-                MessageKey.FARM_PROCESSING_OPERATING_TITLE,
-                MessageKey.FARM_PROCESSING_OPERATING_SUBTITLE,
-                1.0f,
-            )
-            FarmProcessingStage.PACKING -> Triple(
-                MessageKey.FARM_PROCESSING_PACKING_TITLE,
-                MessageKey.FARM_PROCESSING_PACKING_SUBTITLE,
-                1.2f,
-            )
-            FarmProcessingStage.LOADING, null -> Triple(
-                MessageKey.FARM_PROCESSING_LOADING_TITLE,
-                MessageKey.FARM_PROCESSING_LOADING_SUBTITLE,
-                0.9f,
-            )
+        val stage = runtime.state.processing?.stage ?: FarmProcessingStage.LOADING
+        val pitch = when (stage) {
+            FarmProcessingStage.OPERATING -> 1.0f
+            FarmProcessingStage.PACKING -> 1.2f
+            FarmProcessingStage.LOADING -> 0.9f
         }
         players(runtime).forEach { player ->
-            port.showScreenTitle(player, locale.render(title, player), locale.render(subtitle, player))
+            port.showScreenTitle(player, processingTitle(stage), scope = "local")
+            hud.activityAnnounced(player, runtime)
             if (settings().sounds) {
                 player.playSound(player.location, Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, pitch)
                 player.playSound(player.location, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.65f, pitch + 0.15f)

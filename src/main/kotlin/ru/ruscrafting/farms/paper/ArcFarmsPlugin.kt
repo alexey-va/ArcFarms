@@ -286,6 +286,7 @@ open class ArcFarmsPlugin : JavaPlugin() {
             server.pluginManager.registerEvents(ArcFarmsListener(activeService, activeMenu) {
                 mineLift?.ownsTeleport(it) == true
             }, this)
+            activeService.farmListeners().forEach { server.pluginManager.registerEvents(it, this) }
             mineLift?.start()
             lifecycle.registerHealth("runtime") {
                 val serviceReady = activeService.isOperational()

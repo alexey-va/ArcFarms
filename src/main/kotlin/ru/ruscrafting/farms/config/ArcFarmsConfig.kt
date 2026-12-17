@@ -229,6 +229,7 @@ data class FarmZoneSettings(
     val crops: Set<String>,
     val rareOrderChancePercent: Int,
     val orders: List<FarmOrderSettings>,
+    val protectWorld: Boolean = false,
     val droughtWaterRadius: Int = 5,
     val droughtWaterSettleTicks: Long = 21L,
     val placementReceivingExclusionPadding: Double = 1.5,
@@ -2057,6 +2058,7 @@ class ArcFarmsConfig private constructor(
                 }
                 FarmZoneSettings(
                     id = id,
+                    protectWorld = section.boolean("protect-world", false),
                     reference = reference,
                     permission = permission(section.string("permission", "arcfarms.farm")),
                     preparationPatchSize = preparationPatchSize,

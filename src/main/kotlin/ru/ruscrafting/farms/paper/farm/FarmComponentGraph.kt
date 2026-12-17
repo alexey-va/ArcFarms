@@ -354,6 +354,7 @@ internal class FarmComponentGraph(
         harvestAreaRadius = { runtime -> runtime.settings.perks.harvestAreaRadius },
     )
     private val special = FarmSpecialIncidentController(
+        displays = displays,
         plugin = plugin,
         settings = settings,
         locale = locale,
@@ -452,6 +453,7 @@ internal class FarmComponentGraph(
         random = random,
     )
     val hud = FarmHudController(
+        care = care,
         plugin = plugin,
         settings = settings,
         locale = locale,
@@ -467,6 +469,7 @@ internal class FarmComponentGraph(
         clock = clock,
     )
     private val guidance = FarmGuidanceController(
+        special = special,
         settings = settings,
         access = ports.access,
         audience = ports.audience,
@@ -550,6 +553,8 @@ internal class FarmComponentGraph(
         retrySettings = { settings().shiftStartPersistence },
         random = random,
     )
+    val boundaries = ru.ruscrafting.farms.paper.farm.protection.FarmBoundaryProtection(runtimes::snapshot, worldAdmin)
+    val playerProtection = ru.ruscrafting.farms.paper.farm.protection.FarmPlayerProtection(runtimes::snapshot, worldAdmin)
     val events = FarmEventRouter(
         locale = locale,
         debug = debug,

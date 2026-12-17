@@ -342,27 +342,20 @@ internal class FarmHarvestController(
         transitions.apply(runtime, result, player)
         val required = order.required[crop]
         if (result.accepted && required != null && before < required && (result.state.progress[crop] ?: 0) >= required) {
-            nextRequiredCrop(result.state, order)?.let { next ->
-                val zoneId = runtime.settings.id
-                val sequence = result.state.sequence
-                val announce = {
-                    if (access.isOperational() && player.isOnline && runtimes().any {
-                            it.settings.id == zoneId && it.state.sequence == sequence
-                        }
-                    ) {
-                        audience.showScreenTitle(
-                            player,
-                            MessageKey.FARM_CROP_COMPLETED,
-                            mapOf(
-                                "crop" to MaterialRules.cropComponent(MaterialRules.material(crop)),
-                                "next" to MaterialRules.cropComponent(MaterialRules.material(next.key)),
-                                "amount" to locale.text(next.value - (result.state.progress[next.key] ?: 0)),
-                            ),
-                        )
-                    }
-                }
-                if (FarmShiftEvent.INCIDENT_STARTED in result.events) tasks.runLater(settings().titleStaySeconds * 20L + 10L, announce)
-                else announce()
+            // A simultaneous incident owns the screen. A delayed hint would point back to a
+            // suspended crop after the player has already started another objective or left.
+            if (result.state.phase == FarmPhase.HARVESTING && result.state.tornado == null &&
+                FarmShiftEvent.INCIDENT_STARTED !in result.events && player.isOnline && runtime.region.contains(player.location)
+            ) nextRequiredCrop(result.state, order)?.let { next ->
+                audience.showScreenTitle(
+                    player,
+                    MessageKey.FARM_CROP_COMPLETED,
+                    mapOf(
+                        "crop" to MaterialRules.cropComponent(MaterialRules.material(crop)),
+                        "next" to MaterialRules.cropComponent(MaterialRules.material(next.key)),
+                        "amount" to locale.text(next.value - (result.state.progress[next.key] ?: 0)),
+                    ),
+                )
             }
         }
         if (!result.accepted && FarmShiftEvent.COMPLETED !in result.events) {

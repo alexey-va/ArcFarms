@@ -217,7 +217,7 @@ internal class FarmBirdIncident(
         } ?: return true
         val runtime = runtime(event.entity, runtimes) ?: return true
         val allowed = active(runtime) && access.hasAccess(player, runtime.settings.permission) &&
-            runtime.region.contains(event.entity.location)
+            runtime.region.contains(event.entity.location) && runtime.region.contains(player.location)
         debug.event(
             "farm_bird_damage_hit",
             "zone" to runtime.settings.id,
@@ -248,7 +248,7 @@ internal class FarmBirdIncident(
         val player = arrow.shooter as? Player ?: return true
         val runtime = runtime(bird, runtimes) ?: return true
         val allowed = active(runtime) && access.hasAccess(player, runtime.settings.permission) &&
-            runtime.region.contains(bird.location)
+            runtime.region.contains(bird.location) && runtime.region.contains(player.location)
         debug.event(
             "farm_bird_projectile_hit",
             "zone" to runtime.settings.id,
@@ -275,7 +275,8 @@ internal class FarmBirdIncident(
             is Projectile -> damager.shooter as? Player
             else -> null
         } ?: return true
-        if (!active(runtime) || !access.hasAccess(player, runtime.settings.permission)) return true
+        if (!active(runtime) || !access.hasAccess(player, runtime.settings.permission) ||
+            !runtime.region.contains(player.location) || !runtime.region.contains(event.entity.location)) return true
         event.entity.persistentDataContainer.set(defeatedKey, PersistentDataType.BYTE, 1)
         recordDefeat(runtime, player, ranged = damage?.damager is Projectile)
         return true

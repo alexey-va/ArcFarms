@@ -150,6 +150,8 @@ internal class FarmModule(
         registry.snapshot().forEach(frost::ensure)
     }
 
+    override fun beforeChunkUnload(chunk: Chunk) = special.beforeChunkUnload(chunk)
+
     override fun reconcileChunk(chunk: Chunk) {
         greenhouse.onChunkLoad(chunk, registry.snapshot())
         moles.onChunkLoad(chunk)
@@ -177,6 +179,7 @@ internal class FarmModule(
     }
 
     override fun beforeReload(reason: String) {
+        guidance.clearCompass()
         tornado.cleanup()
         greenhouse.cleanup()
         blockRegistry.cancelReindexes()
@@ -264,6 +267,7 @@ internal class FarmModule(
     }
 
     fun updateAmbient() {
+        guidance.refreshCompass()
         worldAdmin.renderInspectViews()
         registry.snapshot().forEach { runtime ->
             tasks.guarded("farm_animals:${runtime.settings.id}") {
@@ -353,7 +357,8 @@ internal class FarmModule(
         }
     }
 
-    fun updateHud(): MutableSet<ActivityBarKey> = hud.update(registry.snapshot()).also(moles::updateGuidance)
+    fun updateHud(): MutableSet<ActivityBarKey> = hud.update(registry.snapshot())
+        .also(moles::updateGuidance).also(guidance::updateCompass)
 
     fun hudRuntime(player: Player): FarmRuntime? =
         registry.at(player.location) ?: foodDelivery.participantRuntime(player, registry.snapshot())
@@ -461,6 +466,7 @@ internal class FarmModule(
     }
 
     override fun cleanup(reason: String) {
+        guidance.clearCompass()
         shiftStart.clearPending()
         orderCycle.clearPending()
         scene.cleanup(reason)

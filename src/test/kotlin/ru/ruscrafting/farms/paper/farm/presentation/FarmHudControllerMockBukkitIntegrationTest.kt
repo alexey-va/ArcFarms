@@ -60,6 +60,7 @@ class FarmHudControllerMockBukkitIntegrationTest : FunSpec({
                 access = access,
                 audience = audience,
                 tasks = mockk<WorksiteTaskPort>(relaxed = true),
+                care = mockk(relaxed = true),
                 delivery = delivery,
                 foodDelivery = foodDelivery,
                 actionIncidents = mockk(relaxed = true),

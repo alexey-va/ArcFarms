@@ -1,0 +1,274 @@
+package ru.ruscrafting.farms.paper.farm.presentation
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Location
+import org.bukkit.Material
+import org.bukkit.block.data.Ageable
+import org.bukkit.entity.Player
+import ru.arc.dungeons.api.CompassStrip
+import ru.ruscrafting.farms.config.CuboidBounds
+import ru.ruscrafting.farms.domain.FarmCareRole
+import ru.ruscrafting.farms.domain.FarmCareTarget
+import ru.ruscrafting.farms.domain.FarmCareType
+import ru.ruscrafting.farms.domain.FarmCropDamage
+import ru.ruscrafting.farms.domain.FarmIncidentType
+import ru.ruscrafting.farms.domain.FarmPhase
+import ru.ruscrafting.farms.domain.FarmPlotPosition
+import ru.ruscrafting.farms.domain.FarmPointKind
+import ru.ruscrafting.farms.domain.FarmPointPosition
+import ru.ruscrafting.farms.domain.FarmShiftState
+import ru.ruscrafting.farms.domain.FarmSpecialIncidentState
+import ru.ruscrafting.farms.paper.ActivityBarKey
+import ru.ruscrafting.farms.paper.CuboidActivityRegion
+import ru.ruscrafting.farms.paper.farm.FarmPointProvider
+import ru.ruscrafting.farms.paper.farm.care.FarmCareController
+import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
+import ru.ruscrafting.farms.paper.farm.incident.special.FarmSpecialIncidentController
+import ru.ruscrafting.farms.paper.fixtures.FarmIncidentScenarioFixture
+import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmBlockPassability
+import ru.ruscrafting.farms.paper.fixtures.requiredMockBukkitScenario
+
+class FarmCompassTest : FunSpec({
+    test("late arrival points to the nearest intact block and turns without rescanning the sculpture") {
+        compassScenario {
+            every { special.giantTargets(runtime) } returns listOf(cell(20, 8), cell(18, 8))
+            pulse() shouldBe setOf(hud, compassKey)
+            last().contains('←') shouldBe true
+            distance() shouldBe 10
+            compass.refresh()
+            rendered.size shouldBe 1
+            player.teleport(Location(world, 8.5, 65.5, 8.5, -90f, 0f))
+            compass.refresh()
+            val strip = last().substringAfter('<').substringBefore('>')
+            (strip.length < CompassStrip.WIDTH) shouldBe true
+            strip[strip.length / 2] shouldBe '◇'
+            verify(exactly = 1) { special.giantTargets(runtime) }
+            every { special.giantTargets(runtime) } returns listOf(cell(20, 8))
+            pulse()
+            distance() shouldBe 12
+            runtime.state = runtime.state.copy(phase = FarmPhase.HARVESTING)
+            player.teleport(Location(world, 10.5, 65.5, 8.5))
+            compass.refresh()
+            rendered.size shouldBe 3
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
+    test("compact bearings preserve the dungeon landmarks and fit a three-digit range at 320 GUI pixels") {
+        compassScenario {
+            runtime.region = CuboidActivityRegion(world, "wide_farm", CuboidBounds(0, 0, 0, 127, 128, 127))
+            world.getChunkAt(6, 0).load()
+            runtime.state = runtime.state.copy(specialIncident = FarmSpecialIncidentState(
+                points = listOf(point(108, 8)), crop = "PUMPKIN",
+            ))
+            every { special.giantTargets(runtime) } returns listOf(cell(108, 8))
+            for (yaw in listOf(0f, 27f, 90f, -54f, -57f, -90f, -123f, -127f, 177f)) {
+                player.teleport(Location(world, 8.5, 65.5, 8.5, yaw, 0f))
+                pulse() shouldBe setOf(hud, compassKey)
+                val original = CompassStrip.render(yaw, -90.0, "◇", 0xffcf70)
+                val landmarks = PlainTextComponentSerializer.plainText().serialize(original).replace(" ", "")
+                last().substringBeforeLast(' ').replace(" ", "") shouldBe landmarks
+                distance() shouldBe 100
+                val width = last().fold(0) { total, glyph ->
+                    total + when (glyph) {
+                        ' ' -> 4
+                        '<', '>' -> 5
+                        '←', '→' -> 8
+                        else -> 6
+                    }
+                }
+                (width <= 320) shouldBe true
+            }
+        }
+    }
+
+    test("the last overhead stem or leaf remains locatable for all six giant crops") {
+        compassScenario {
+            // Directly under the crown but a little off its centre: turning left will not help.
+            player.teleport(Location(world, 7.8, 65.5, 8.5))
+            every { special.giantTargets(runtime) } returns listOf(cell(8, 8).copy(y = 69))
+            for (crop in listOf("PUMPKIN", "MELON", "WHEAT", "POTATOES", "CARROTS", "BEETROOTS")) {
+                runtime.state = runtime.state.copy(
+                    incidentProgress = 84,
+                    specialIncident = FarmSpecialIncidentState(points = listOf(point(8, 8)), crop = crop),
+                )
+                pulse() shouldBe setOf(hud, compassKey)
+                last().contains('↑') shouldBe true
+                distance() shouldBe 4
+            }
+            runtime.state = runtime.state.copy(incidentProgress = 85)
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
+    test("a distant active anchor needs no forced chunk load and a missing loaded sculpture gets no stale pin") {
+        compassScenario {
+            every { special.giantTargets(runtime) } returns emptyList()
+            runtime.state = runtime.state.copy(specialIncident = FarmSpecialIncidentState(
+                points = listOf(point(54, 8)), crop = "PUMPKIN",
+            ))
+            pulse() shouldBe setOf(hud)
+            world.unloadChunk(3, 0, true) shouldBe true
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 46
+            world.isChunkLoaded(3, 0) shouldBe false
+            runtime.state = runtime.state.copy(specialIncident = FarmSpecialIncidentState(
+                points = listOf(point(54, 8).copy(world = "other")), crop = "PUMPKIN",
+            ))
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
+    test("the horse pin follows the live rig after dismount and disappears for the rider") {
+        compassScenario {
+            runtime.state = FarmShiftState(
+                phase = FarmPhase.CARE, careType = FarmCareType.SEEDER,
+                careTargets = listOf(FarmCareTarget(1, FarmCareRole.SEEDER_HORSE, point(10, 8), progress = 1)),
+            )
+            every { care.seederDestination(runtime, player) } returns Location(world, 8.5, 65.5, 23.5)
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 15
+            every { care.seederDestination(runtime, player) } returns Location(world, 8.5, 65.5, 28.5)
+            compass.refresh()
+            distance() shouldBe 20
+            every { care.seederDestination(runtime, player) } returns null
+            pulse() shouldBe setOf(hud)
+            runtime.state = runtime.state.copy(careType = FarmCareType.MOLES)
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
+    test("no extra bar survives editing, revocation, zone departure, cleanup or an absent HUD") {
+        compassScenario {
+            every { special.giantTargets(runtime) } returns listOf(cell(18, 8))
+            every { fixture.port.isAdminEditing(player) } returns true
+            pulse() shouldBe setOf(hud)
+            every { fixture.port.isAdminEditing(player) } returns false
+            every { fixture.port.hasAccess(player, any()) } returns false
+            pulse() shouldBe setOf(hud)
+            every { fixture.port.hasAccess(player, any()) } returns true
+            compass.update(listOf(runtime), mutableSetOf())
+            rendered.size shouldBe 0
+            pulse() shouldBe setOf(hud, compassKey)
+            player.teleport(Location(world, 67.5, 65.5, 8.5))
+            compass.refresh()
+            rendered.size shouldBe 1
+            pulse() shouldBe setOf(hud)
+            player.teleport(Location(world, 8.5, 65.5, 8.5))
+            pulse() shouldBe setOf(hud, compassKey)
+            compass.clear()
+            player.teleport(Location(world, 7.5, 65.5, 8.5))
+            compass.refresh()
+            rendered.size shouldBe 2
+        }
+    }
+
+    test("only undug soil and unharvested mature night plots are actionable") {
+        compassScenario {
+            val near = cell(10, 8).copy(y = 64)
+            val far = cell(18, 8).copy(y = 64)
+            for (plot in listOf(near, far)) world.getBlockAt(plot.x, plot.y, plot.z).type = Material.DIRT
+            runtime.state = runtime.state.copy(
+                incidentType = FarmIncidentType.CHANNELS,
+                specialIncident = FarmSpecialIncidentState(points = listOf(point(10, 8), point(18, 8)), solution = setOf(0)),
+            )
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 10
+            for (plot in listOf(near, far)) {
+                world.getBlockAt(plot.x, plot.y, plot.z).type = Material.FARMLAND
+                val wheat = world.getBlockAt(plot.x, plot.y + 1, plot.z)
+                wheat.type = Material.WHEAT
+                wheat.blockData = (wheat.blockData as Ageable).apply { age = maximumAge }
+            }
+            runtime.state = runtime.state.copy(
+                incidentType = FarmIncidentType.NIGHT_SHIFT,
+                specialIncident = FarmSpecialIncidentState(plots = listOf(near, far)),
+                specialDamagedCrops = listOf(FarmCropDamage(near, "WHEAT")),
+            )
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 10
+            world.getBlockAt(far.x, far.y + 1, far.z).type = Material.AIR
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
+    test("pollen, crate and market decisions select the player's next action") {
+        compassScenario {
+            runtime.state = FarmShiftState(
+                phase = FarmPhase.CARE, careType = FarmCareType.POLLINATION,
+                careTargets = listOf(
+                    FarmCareTarget(0, FarmCareRole.HIVE, point(23, 8), progress = 1),
+                    FarmCareTarget(1, FarmCareRole.FLOWER_PATCH, point(9, 8), progress = 1),
+                    FarmCareTarget(2, FarmCareRole.FLOWER_PATCH, point(12, 8)),
+                ),
+            )
+            every { care.hasPollen(player, runtime) } returns false
+            pulse()
+            distance() shouldBe 15
+            every { care.hasPollen(player, runtime) } returns true
+            pulse()
+            distance() shouldBe 4
+            runtime.state = FarmShiftState(phase = FarmPhase.DELIVERY)
+            every { delivery.uncarriedLocations(runtime) } returns listOf(Location(world, 14.5, 65.5, 8.5))
+            every { delivery.isCarrying(runtime.settings.id, player.uniqueId) } returns false
+            pulse()
+            distance() shouldBe 6
+            every { delivery.isCarrying(runtime.settings.id, player.uniqueId) } returns true
+            every { points.resolve(runtime, FarmPointKind.RECEIVING) } returns point(20, 8)
+            pulse()
+            distance() shouldBe 12
+            runtime.state = FarmShiftState(
+                phase = FarmPhase.INCIDENT, incidentType = FarmIncidentType.MARKET,
+                specialIncident = FarmSpecialIncidentState(),
+            )
+            every { points.resolve(runtime, FarmPointKind.CUSTOMER) } returns point(16, 8)
+            pulse()
+            distance() shouldBe 8
+            runtime.state = runtime.state.copy(specialIncident = FarmSpecialIncidentState(marketAccepted = true))
+            pulse() shouldBe setOf(hud)
+        }
+    }
+})
+
+private fun compassScenario(checks: CompassScenario.() -> Unit) = requiredMockBukkitScenario {
+    FarmIncidentScenarioFixture.open().use { CompassScenario(it).checks() }
+}
+
+private class CompassScenario(val fixture: FarmIncidentScenarioFixture) {
+    val world = fixture.world
+    val player = fixture.paper.addPlayer("CompassUser")
+    val runtime = fixture.runtime(FarmShiftState(
+        phase = FarmPhase.INCIDENT, sequence = 117, orderId = "harvest_festival",
+        incidentType = FarmIncidentType.GIANT_CROP, incidentRequired = 85,
+        specialIncident = FarmSpecialIncidentState(points = listOf(point(20, 8)), crop = "PUMPKIN"),
+    ))
+    val care = mockk<FarmCareController>()
+    val delivery = mockk<FarmDeliveryController>()
+    val special = mockk<FarmSpecialIncidentController>()
+    val points = mockk<FarmPointProvider>()
+    val compass = FarmCompass(fixture.port, fixture.port, care, delivery, special, points, MockBukkitFarmBlockPassability)
+    val hud = ActivityBarKey(player.uniqueId, "farm:${runtime.settings.id}")
+    val compassKey = ActivityBarKey(player.uniqueId, "farm-compass:${runtime.settings.id}")
+    val rendered = mutableListOf<String>()
+
+    init {
+        player.teleport(Location(world, 8.5, 65.5, 8.5))
+        every { fixture.port.updateBar(any(), any(), any(), any(), any(), any()) } answers {
+            val key = ActivityBarKey(firstArg<Player>().uniqueId, secondArg<String>())
+            arg<MutableSet<ActivityBarKey>>(5) += key
+            rendered += PlainTextComponentSerializer.plainText().serialize(arg<Component>(2))
+        }
+    }
+
+    fun pulse(): Set<ActivityBarKey> = mutableSetOf(hud).also { compass.update(listOf(runtime), it) }
+    fun last(): String = rendered.last()
+    fun distance(): Int = last().substringAfterLast(' ').toInt()
+    fun point(x: Int, z: Int) = FarmPointPosition(world.name, x + 0.5, 65.0, z + 0.5)
+    fun cell(x: Int, z: Int) = FarmPlotPosition(world.name, x, 65, z)
+}

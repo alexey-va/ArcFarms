@@ -8,8 +8,16 @@ import org.bukkit.block.Block
 import org.bukkit.block.data.type.Leaves
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
+import ru.arc.paper.display.PacketBlockDisplay
+import ru.arc.paper.display.PacketDisplayAudienceGroup
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.farms.domain.FarmGiantCropBlueprint
+import ru.ruscrafting.farms.domain.FarmIncidentType
+import ru.ruscrafting.farms.domain.FarmPhase
+import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
+import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
+import ru.ruscrafting.farms.paper.worksite.WorksiteBlockGlow
 import java.util.ArrayDeque
 import java.util.logging.Level
 
@@ -22,10 +30,18 @@ internal data class FarmGiantCropSync(
  * Owns physical giant-crop blocks and a chunk-PDC recovery journal. Every
  * original block state is durable before the sculpture mutates the world.
  */
-internal class FarmGiantCropController(private val plugin: Plugin) {
+internal class FarmGiantCropController(
+    private val plugin: Plugin,
+    private val displays: PaperPacketDisplays,
+    private val access: WorksiteAccessPort,
+    private val runtimes: () -> Collection<FarmRuntime>,
+) {
     private data class SceneKey(val world: String, val zoneId: String, val sequence: Long)
+    private data class Highlight(val scene: SceneKey, val display: PacketBlockDisplay)
 
     private val journalKey = NamespacedKey(plugin, "farm_giant_crop_blocks_v1")
+    private val highlights = mutableMapOf<FarmPlotPosition, Highlight>()
+    private val audiences = mutableMapOf<SceneKey, PacketDisplayAudienceGroup>()
     private val restoreQueue = ArrayDeque<FarmGiantCropJournalRecord>()
     private val queuedRestores = linkedSetOf<SceneKey>()
 
@@ -44,8 +60,7 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
     ): String? {
         if (!FarmGiantCropBlueprint.supports(crop)) return "unsupported_crop"
         if (anchor.world !== region.world) return "wrong_world"
-        val targets = targetBlocks(anchor, crop)
-        if (targets.any { !it.world.isChunkLoaded(it.x shr 4, it.z shr 4) }) return "unloaded_chunk"
+        val targets = targetBlocks(anchor, crop) ?: return "unloaded_chunk"
         if (targets.any { !region.contains(it.location) }) return "outside_region"
         val covered = targets.groupBy { it.x to it.z }.values.any { column ->
             !FarmSurfacePolicy.isOpenAbove(column.maxBy(Block::getY))
@@ -71,9 +86,9 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
     ): FarmGiantCropSync? {
         require(zoneId.matches(ZONE_ID)) { "Invalid giant crop zone id" }
         require(sequence >= 0) { "Invalid giant crop sequence" }
-        val targets = targetBlocks(anchor, crop)
+        val targets = targetBlocks(anchor, crop) ?: return null
         val targetPositions = targets.mapTo(linkedSetOf()) { Triple(it.x, it.y, it.z) }
-        val chunks = targets.map(Block::getChunk).distinctBy { it.x to it.z }
+        val chunks = targets.distinctBy { (it.x shr 4) to (it.z shr 4) }.map(Block::getChunk)
         val stored = chunks.flatMap { chunk -> read(chunk) ?: return null }
             .filter { it.zoneId == zoneId && it.sequence == sequence && Triple(it.x, it.y, it.z) in targetPositions }
         if (stored.size == targets.size && stored.map { Triple(it.x, it.y, it.z) }.toSet() == targetPositions) {
@@ -81,6 +96,7 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
             return FarmGiantCropSync(stored.size, stored.count(FarmGiantCropJournalRecord::broken))
         }
         if (stored.isNotEmpty()) {
+            clearHighlights(anchor.world, zoneId, sequence)
             restoreImmediately(stored)
             return null
         }
@@ -128,10 +144,12 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
         val updated = records.toMutableList().also { it[index] = it[index].copy(broken = true) }
         write(block.chunk, updated)
         block.setType(Material.AIR, false)
+        removeHighlight(block)
         return true
     }
 
     fun beginRestore(world: org.bukkit.World, zoneId: String, sequence: Long) {
+        clearHighlights(world, zoneId, sequence)
         val key = SceneKey(world.name, zoneId, sequence)
         if (!queuedRestores.add(key)) return
         world.loadedChunks.asSequence().flatMap { chunk -> read(chunk).orEmpty().asSequence() }
@@ -142,6 +160,7 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
     /** Immediate bounded admin recovery for all loaded journals owned by one farm. */
     fun restoreZoneNow(world: org.bukkit.World, zoneId: String): Set<Chunk> {
         require(zoneId.matches(ZONE_ID)) { "Invalid giant crop zone id" }
+        clearHighlights(world, zoneId)
         val touched = linkedSetOf<Chunk>()
         world.loadedChunks.forEach { chunk ->
             val current = read(chunk) ?: return@forEach
@@ -179,10 +198,19 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
         return touched
     }
 
-    fun onChunkLoad(chunk: Chunk, active: (String, Long) -> Boolean) {
+    private fun activeFarm(key: SceneKey): FarmRuntime? = runtimes().firstOrNull { runtime ->
+        runtime.region.world.name == key.world && runtime.settings.id == key.zoneId &&
+            runtime.state.sequence == key.sequence && runtime.state.phase == FarmPhase.INCIDENT &&
+            runtime.state.incidentType == FarmIncidentType.GIANT_CROP && runtime.state.specialIncident != null
+    }
+
+    fun onChunkLoad(chunk: Chunk) {
         val records = read(chunk) ?: return
-        val stale = records.filterNot { active(it.zoneId, it.sequence) }
-        records.filter { active(it.zoneId, it.sequence) }.forEach(::reconcile)
+        if (records.isEmpty()) return
+        val (current, stale) = records.partition {
+            activeFarm(SceneKey(it.world, it.zoneId, it.sequence))?.region?.world == chunk.world
+        }
+        current.forEach(::reconcile)
         if (stale.isNotEmpty()) {
             val restored = stale.filter(::restore).toSet()
             write(chunk, records - restored)
@@ -190,6 +218,7 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
     }
 
     fun restoreLoadedAll(reason: String) {
+        removeHighlights { _, _ -> true }
         var restored = 0
         Bukkit.getWorlds().forEach { world ->
             world.loadedChunks.forEach { chunk ->
@@ -219,16 +248,19 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
     private fun reconcile(record: FarmGiantCropJournalRecord): Boolean {
         val block = record.block() ?: return false
         if (record.broken) {
+            removeHighlight(block)
             if (!block.type.isAir) block.setType(Material.AIR, false)
         } else {
             val data = blockData(record, record.incidentData, "incident") ?: return false
             if (!block.blockData.matches(data)) block.setBlockData(data, false)
+            ensureHighlight(record, block)
         }
         return true
     }
 
     private fun restore(record: FarmGiantCropJournalRecord): Boolean {
         val block = record.block() ?: return false
+        removeHighlight(block)
         val data = blockData(record, record.originalData, "original") ?: return false
         block.setBlockData(data, false)
         return true
@@ -244,8 +276,80 @@ internal class FarmGiantCropController(private val plugin: Plugin) {
             null
         }
 
-    private fun targetBlocks(anchor: Block, crop: String): List<Block> = FarmGiantCropBlueprint.voxels(crop).map { voxel ->
-        anchor.world.getBlockAt(anchor.x + voxel.dx, anchor.y + voxel.dy, anchor.z + voxel.dz)
+    private fun targetBlocks(anchor: Block, crop: String): List<Block>? = FarmGiantCropBlueprint.voxels(crop).map { voxel ->
+        val x = anchor.x + voxel.dx
+        val z = anchor.z + voxel.dz
+        if (!anchor.world.isChunkLoaded(x shr 4, z shr 4)) return null
+        anchor.world.getBlockAt(x, anchor.y + voxel.dy, z)
+    }
+
+    /** One static outline per intact journal cell. Ordinary syncs never resend its transform. */
+    private fun ensureHighlight(record: FarmGiantCropJournalRecord, block: Block) {
+        val position = block.toFarmPlotPosition()
+        val scene = SceneKey(record.world, record.zoneId, record.sequence)
+        val current = highlights[position]
+        if (current?.scene == scene && current.display.isValid) return
+        if (current != null) removeHighlight(block)
+        val data = block.blockData
+        if (data.material.isAir) return
+        // Core evaluates the gate once per viewer and refresh, including border crossings and relogs.
+        val group = audiences.getOrPut(scene) {
+            displays.createAudienceGroup { player ->
+                val farm = activeFarm(scene) ?: return@createAudienceGroup false
+                farm.region.contains(player.location) && !access.isAdminEditing(player) &&
+                    access.hasAccess(player, farm.settings.permission)
+            }
+        }
+        var display: PacketBlockDisplay? = null
+        try {
+            display = displays.spawnBlock(block.location, data)
+            display.audienceGroup = group
+            WorksiteBlockGlow.apply(display, WorksiteBlockGlow.AMBER)
+            highlights[position] = Highlight(scene, display)
+        } catch (failure: Exception) {
+            display?.remove()
+            closeIfEmpty(scene)
+            throw failure
+        }
+    }
+
+    private fun removeHighlight(block: Block) {
+        val highlight = highlights.remove(block.toFarmPlotPosition()) ?: return
+        highlight.display.remove()
+        closeIfEmpty(highlight.scene)
+    }
+
+    private fun closeIfEmpty(scene: SceneKey) {
+        if (highlights.values.none { it.scene == scene }) audiences.remove(scene)?.close()
+    }
+
+    /** A detached snapshot of intact, loaded cells for guidance. No world or journal reads. */
+    fun targets(world: String, zoneId: String, sequence: Long): List<FarmPlotPosition> {
+        val scene = SceneKey(world, zoneId, sequence)
+        return highlights.mapNotNull { (position, highlight) ->
+            position.takeIf { highlight.scene == scene && highlight.display.isValid }
+        }
+    }
+
+    fun beforeChunkUnload(chunk: Chunk) {
+        removeHighlights { position, _ ->
+            position.world == chunk.world.name && position.x shr 4 == chunk.x && position.z shr 4 == chunk.z
+        }
+    }
+
+    fun clearHighlights(world: org.bukkit.World, zoneId: String, sequence: Long? = null) {
+        removeHighlights { _, scene ->
+            scene.world == world.name && scene.zoneId == zoneId && (sequence == null || scene.sequence == sequence)
+        }
+    }
+
+    private fun removeHighlights(matches: (FarmPlotPosition, SceneKey) -> Boolean) {
+        val changed = highlights.entries.removeIf { (position, highlight) ->
+            if (!matches(position, highlight.scene)) return@removeIf false
+            highlight.display.remove()
+            true
+        }
+        if (changed) audiences.keys.toList().forEach(::closeIfEmpty)
     }
 
     private fun incidentBlockData(materialName: String): String =

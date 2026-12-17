@@ -41,15 +41,15 @@ class FarmSeederFormationTest : FunSpec({
         FarmSeederFormation.recover(old, 2, 1413) shouldBe old
     }
 
-    test("three pigs form a centered row ahead of the horse") {
-        val positions = FarmSeederFormation.pigPositions(
+    test("three working sections form a centered row behind the horse") {
+        val positions = FarmSeederFormation.implementPositions(
             world = "world",
             horseX = 10.0,
             horseY = 65.0,
             horseZ = 20.0,
             directionX = 0.0,
             directionZ = 2.0,
-            pigCount = 3,
+            sections = 3,
             leadDistance = 2.5,
             spacing = 1.4,
         )
@@ -57,23 +57,23 @@ class FarmSeederFormationTest : FunSpec({
         positions.map(FarmMachinePosition::x) shouldBe listOf(11.4, 10.0, 8.6)
         positions.forEach { position ->
             position.y.shouldBeExactly(65.0)
-            position.z.shouldBeExactly(22.5)
+            position.z.shouldBeExactly(17.5)
         }
     }
 
     test("formation direction is normalized and zero direction falls back safely") {
-        FarmSeederFormation.pigPositions(
+        FarmSeederFormation.implementPositions(
             "world", 0.0, 65.0, 0.0, 3.0, 4.0, 1, 5.0, 1.0,
-        ).single() shouldBe FarmMachinePosition("world", 3.0, 65.0, 4.0)
+        ).single() shouldBe FarmMachinePosition("world", -3.0, 65.0, -4.0)
 
-        FarmSeederFormation.pigPositions(
+        FarmSeederFormation.implementPositions(
             "world", 0.0, 65.0, 0.0, 0.0, 0.0, 1, 2.0, 1.0,
-        ).single() shouldBe FarmMachinePosition("world", 0.0, 65.0, 2.0)
+        ).single() shouldBe FarmMachinePosition("world", 0.0, 65.0, -2.0)
     }
 
     test("formation rejects an unbounded team") {
         shouldThrow<IllegalArgumentException> {
-            FarmSeederFormation.pigPositions(
+            FarmSeederFormation.implementPositions(
                 "world", 0.0, 65.0, 0.0, 0.0, 1.0, 6, 2.0, 1.0,
             )
         }

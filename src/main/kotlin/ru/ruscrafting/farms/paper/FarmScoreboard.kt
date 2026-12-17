@@ -8,6 +8,8 @@ import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmSeederStage
 import ru.ruscrafting.farms.domain.FarmProcessingStage
+import ru.ruscrafting.farms.paper.farm.care.FarmSeederRole
+import ru.ruscrafting.farms.paper.farm.presentation.FarmSeederInstruction
 import ru.ruscrafting.farms.paper.worksite.SidebarLineWrapper
 
 internal data class FarmScoreboardView(
@@ -24,6 +26,7 @@ internal data class FarmScoreboardView(
     val incidentCrop: String? = null,
     val marketAccepted: Boolean = false,
     val carrying: Boolean = false,
+    val seederRole: FarmSeederRole? = null,
 )
 
 internal class FarmScoreboardRenderer(
@@ -91,6 +94,8 @@ internal class FarmScoreboardRenderer(
             FarmPhase.HARVESTING -> "scoreboard.objective.harvesting"
             FarmPhase.INCIDENT -> if (view.incidentType == FarmIncidentType.PROCESSING) {
                 "scoreboard.objective.processing-${view.processingStage?.name?.lowercase() ?: "loading"}"
+            } else if (view.incidentType == FarmIncidentType.GIANT_CROP && view.incidentCrop == null) {
+                "incident.giant-crop.name"
             } else if (view.incidentType == FarmIncidentType.MARKET) {
                 if (view.marketAccepted) "scoreboard.objective.market-active" else "scoreboard.objective.market-pending"
             } else {
@@ -119,12 +124,10 @@ internal class FarmScoreboardRenderer(
             FarmPhase.IDLE -> "scoreboard.hint.idle"
             FarmPhase.PREPARATION -> "scoreboard.hint.preparation"
             FarmPhase.PLANTING -> "scoreboard.hint.planting"
-            FarmPhase.CARE -> when (view.seederStage) {
-                FarmSeederStage.TILLING -> "scoreboard.hint.care.seeder-tilling"
-                FarmSeederStage.PLANTING -> "scoreboard.hint.care.seeder-planting"
-                null -> view.careType?.let { "scoreboard.hint.care.${it.name.lowercase()}" }
-                    ?: "scoreboard.hint.care.generic"
-            }
+            FarmPhase.CARE -> if (view.careType == FarmCareType.SEEDER) {
+                FarmSeederInstruction.scoreboardPath(view.seederStage, view.seederRole ?: FarmSeederRole.BOARD)
+            } else view.careType?.let { "scoreboard.hint.care.${it.name.lowercase()}" }
+                ?: "scoreboard.hint.care.generic"
             FarmPhase.HARVESTING -> "scoreboard.hint.harvesting"
             FarmPhase.INCIDENT -> if (view.incidentType == FarmIncidentType.PROCESSING) {
                 "scoreboard.hint.processing-${view.processingStage?.name?.lowercase() ?: "loading"}"
@@ -150,8 +153,8 @@ internal class FarmScoreboardRenderer(
         val id = when {
             view.phase == FarmPhase.PREPARATION -> "preparation"
             view.phase == FarmPhase.PLANTING -> "planting"
-            view.phase == FarmPhase.CARE && view.seederStage == FarmSeederStage.TILLING -> "seeder-tilling"
-            view.phase == FarmPhase.CARE && view.seederStage == FarmSeederStage.PLANTING -> "seeder-planting"
+            view.phase == FarmPhase.CARE && view.seederRole == FarmSeederRole.DRIVE && view.seederStage != null ->
+                "seeder-${view.seederStage.name.lowercase()}"
             view.phase == FarmPhase.INCIDENT && view.incidentType == FarmIncidentType.CHANNELS -> "channels"
             view.phase == FarmPhase.INCIDENT && view.incidentType == FarmIncidentType.NIGHT_SHIFT -> "night-shift"
             view.phase == FarmPhase.INCIDENT && view.incidentType == FarmIncidentType.MARKET && !view.marketAccepted ->

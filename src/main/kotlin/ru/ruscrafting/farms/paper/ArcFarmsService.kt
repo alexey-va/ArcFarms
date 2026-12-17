@@ -392,7 +392,8 @@ class ArcFarmsService(
     }
     fun onInteractEntityLowest(event: PlayerInteractEntityEvent) = farm.events.onInteractEntityLowest(event)
     fun onInteractEntity(event: PlayerInteractEntityEvent) = worksiteEvents.onInteractEntity(event) { farm.events.onInteractEntity(event) }
-    fun onAttackEntity(event: PrePlayerAttackEntityEvent) = worksiteEvents.onAttackEntity(event)
+    fun onAttackEntity(event: PrePlayerAttackEntityEvent) = farm.events.onSeederAttack(event) || worksiteEvents.onAttackEntity(event)
+    internal fun farmListeners() = listOf(farm.boundaries, farm.playerProtection)
     fun onVehicleEnter(event: VehicleEnterEvent) = farm.events.onVehicleEnter(event)
     fun onDismount(event: EntityDismountEvent) = farm.events.onDismount(event)
     fun onEntityDamage(event: EntityDamageEvent) = worksiteEvents.onEntityDamage(event) { farm.events.onEntityDamage(event) }

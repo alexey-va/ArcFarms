@@ -33,8 +33,11 @@ import ru.ruscrafting.farms.paper.FarmScoreboardView
 import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
+import ru.ruscrafting.farms.paper.worksite.WorksitePlayerReleaseReason
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteCooldownTimer
+import ru.ruscrafting.farms.paper.farm.care.FarmCareController
+import ru.ruscrafting.farms.paper.farm.care.FarmSeederRole
 import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
 import ru.ruscrafting.farms.paper.farm.harvest.FarmHarvestController
 import ru.ruscrafting.farms.paper.farm.incident.route.FarmFoodDeliveryIncident
@@ -58,6 +61,7 @@ internal class FarmHudController(
     private val access: WorksiteAccessPort,
     private val audience: WorksiteAudiencePort,
     private val tasks: WorksiteTaskPort,
+    private val care: FarmCareController,
     private val delivery: FarmDeliveryController,
     private val foodDelivery: FarmFoodDeliveryIncident,
     private val actionIncidents: FarmActionIncidentController,
@@ -71,14 +75,15 @@ internal class FarmHudController(
     ),
 ) {
     private val music = FarmMusicLoop()
+    private val activityTitles = FarmActivityTitles(locale, audience, debug, special, care)
 
     fun update(runtimes: Collection<FarmRuntime>): MutableSet<ActivityBarKey> {
+        val now = clock()
         val expectedBars = mutableSetOf<ActivityBarKey>()
         val expectedScoreboards = mutableSetOf<UUID>()
         runtimes.forEach { runtime ->
             if (runtime.state.phase !in VISIBLE_PHASES) return@forEach
             if (runtime.state.phase == FarmPhase.COOLDOWN) {
-                val now = clock()
                 players(runtime).filterNot(access::isAdminEditing).forEach { player ->
                     audience.updateBar(
                         player,
@@ -97,8 +102,15 @@ internal class FarmHudController(
             }
             val order = currentOrder(runtime) ?: return@forEach
             val done = runtime.state.completed(order)
-            players(runtime).filterNot(access::isAdminEditing).forEach { player ->
+            val onFarm = audience.players(runtime.region)
+            if (runtime.state.phase == FarmPhase.CARE || runtime.state.activeIncident() != null) {
+                // Also covers connecting or teleporting directly into an ongoing event.
+                onFarm.filterNot(access::isAdminEditing).forEach { activityTitles.enter(it, runtime, now) }
+            }
+            players(runtime, onFarm).filterNot(access::isAdminEditing).forEach { player ->
                 val carrying = delivery.isCarrying(runtime.settings.id, player.uniqueId)
+                val seederRole = seederRole(runtime, player)
+                if (seederRole != null) activityTitles.reconcileSeederHint(player, seederRole)
                 val phaseDone = phaseDone(runtime, done)
                 val phaseTotal = phaseTotal(runtime, order)
                 val key = bossBarKey(runtime, carrying)
@@ -111,11 +123,11 @@ internal class FarmHudController(
                             MaterialRules.material(requireNotNull(activeCrop(runtime, order))),
                         ),
                         "requirements" to requirements(runtime, order),
-                        "instruction" to instruction(runtime, player),
+                        "instruction" to instruction(runtime, player, seederRole),
                         "nests" to locale.text(runtime.state.pestNests.size),
                         "pests" to locale.text(runtime.state.pestAlive),
                         "event" to (runtime.state.incidentType?.takeIf { it in NAMED_INCIDENT_TYPES }
-                            ?.let { special.name(it, player) } ?: Component.empty()),
+                            ?.let { incidentName(runtime, it, player) } ?: Component.empty()),
                         "time" to (runtime.state.specialIncident?.takeIf {
                             runtime.state.incidentType == FarmIncidentType.MARKET && it.marketAccepted
                         }?.let { locale.text(special.marketTime(runtime, it)) }
@@ -145,42 +157,41 @@ internal class FarmHudController(
                     bossBarColor(runtime.state.phase),
                     expectedBars,
                 )
-                updateScoreboard(runtime, order, player, phaseDone, phaseTotal, carrying, expectedScoreboards)
+                updateScoreboard(runtime, order, player, phaseDone, phaseTotal, carrying, seederRole, expectedScoreboards)
             }
         }
+        activityTitles.expireAbsent(now, settings().taskTitleCooldownMillis)
         scoreboards.reconcile(expectedScoreboards)
         return expectedBars
     }
 
+    fun activityAnnounced(player: Player, runtime: FarmRuntime) = activityTitles.announced(player, runtime, clock())
+
+    fun showCareTitle(player: Player, runtime: FarmRuntime, plantingStarted: Boolean = false) =
+        activityTitles.showCare(player, runtime, clock(), plantingStarted)
+
+    fun incidentName(runtime: FarmRuntime, type: FarmIncidentType, player: Player): Component {
+        val crop = runtime.state.specialIncident?.crop
+        return if (type == FarmIncidentType.GIANT_CROP && crop != null) {
+            locale.render(MessageKey.FARM_GIANT_CROP_STARTED, player, mapOf("crop" to locale.renderPath("crop.${crop.lowercase()}", player)))
+        } else special.name(type, player)
+    }
+
     fun enter(player: Player, runtime: FarmRuntime) {
         if (access.isAdminEditing(player)) return
+        if (runtime.state.phase == FarmPhase.CARE || runtime.state.activeIncident() != null) {
+            activityTitles.enter(player, runtime, clock())
+            return
+        }
         val actionKey = when (runtime.state.phase) {
-            FarmPhase.IDLE, FarmPhase.COOLDOWN -> MessageKey.FARM_ENTRY_IDLE
             FarmPhase.PREPARATION -> MessageKey.FARM_ENTRY_PREPARATION
             FarmPhase.PLANTING -> MessageKey.FARM_ENTRY_PLANTING
-            FarmPhase.CARE -> null
             FarmPhase.HARVESTING -> MessageKey.FARM_ENTRY_HARVESTING
-            FarmPhase.INCIDENT -> when (runtime.state.incidentType ?: FarmIncidentType.PESTS) {
-                FarmIncidentType.DROUGHT -> MessageKey.FARM_ENTRY_DROUGHT
-                FarmIncidentType.PESTS -> MessageKey.FARM_ENTRY_PESTS
-                FarmIncidentType.BIRDS -> MessageKey.FARM_ENTRY_BIRDS
-                FarmIncidentType.FOOD_DELIVERY -> MessageKey.FARM_ENTRY_ROUTE
-                FarmIncidentType.PROCESSING -> MessageKey.FARM_ENTRY_PROCESSING
-                FarmIncidentType.BARN_FIRE -> MessageKey.FARM_ENTRY_BARN_FIRE
-                FarmIncidentType.FROST -> MessageKey.FARM_ENTRY_FROST
-                FarmIncidentType.BOAR_BREAKOUT -> MessageKey.FARM_ENTRY_BOAR_BREAKOUT
-                FarmIncidentType.RIVAL_RAID -> MessageKey.FARM_ENTRY_RIVAL_RAID
-                FarmIncidentType.TORNADO -> MessageKey.FARM_ENTRY_TORNADO
-                FarmIncidentType.HELL_GREENHOUSE -> MessageKey.FARM_ENTRY_HELL_GREENHOUSE
-                FarmIncidentType.GIANT_CROP,
-                FarmIncidentType.CHANNELS,
-                FarmIncidentType.NIGHT_SHIFT,
-                FarmIncidentType.MARKET,
-                -> null
-            }
             FarmPhase.DELIVERY -> MessageKey.FARM_ENTRY_DELIVERY
+            else -> return
         }
-        val action = if (actionKey == null) dynamicEntry(runtime, player) else locale.render(
+        if (audience.isScreenTitleActive(player)) return
+        val action = locale.render(
             actionKey,
             player,
             mapOf(
@@ -305,7 +316,10 @@ internal class FarmHudController(
         }
     }
 
-    fun removePlayer(player: Player, reason: String) {
+    fun removePlayer(player: Player, reason: String, releaseReason: WorksitePlayerReleaseReason? = null) {
+        if (releaseReason == WorksitePlayerReleaseReason.QUIT || releaseReason == WorksitePlayerReleaseReason.BACKEND_TRANSFER) {
+            activityTitles.disconnect(player)
+        }
         scoreboards.remove(player, reason)
         audience.removePlayerBars(player)
         stopMusic(player, reason)
@@ -347,6 +361,7 @@ internal class FarmHudController(
         phaseDone: Int,
         phaseTotal: Int,
         carrying: Boolean,
+        seederRole: FarmSeederRole?,
         expected: MutableSet<UUID>,
     ) {
         if (!settings().farmScoreboard.enabled) return
@@ -363,6 +378,7 @@ internal class FarmHudController(
                 cropProgress = runtime.state.progress,
                 careType = runtime.state.careType,
                 seederStage = runtime.state.seederStage(),
+                seederRole = seederRole,
                 incidentType = runtime.state.incidentType,
                 processingStage = runtime.state.processing?.stage,
                 incidentCrop = runtime.state.processing?.crop ?: runtime.state.specialIncident?.crop,
@@ -437,7 +453,14 @@ internal class FarmHudController(
         else -> order.required.keys.firstOrNull()
     }
 
-    private fun instruction(runtime: FarmRuntime, player: Player): Component {
+    private fun seederRole(runtime: FarmRuntime, player: Player): FarmSeederRole? =
+        runtime.state.seederStage()?.let { care.seederRole(runtime, player) }
+
+    private fun instruction(
+        runtime: FarmRuntime,
+        player: Player,
+        role: FarmSeederRole? = seederRole(runtime, player),
+    ): Component {
         runtime.state.tornado?.takeIf { runtime.state.phase == FarmPhase.HARVESTING }?.let { storm ->
             return locale.render(MessageKey.FARM_TORNADO_PROGRESS, player, mapOf(
                 "remaining" to locale.text((storm.durationSeconds - storm.elapsedSeconds).coerceAtLeast(0)),
@@ -467,33 +490,12 @@ internal class FarmHudController(
         }
         return runtime.state.careType?.let { type ->
             locale.renderPath(
-                if (type == FarmCareType.SEEDER) FarmSeederInstruction.path(runtime.state) else "care.${type.name.lowercase()}.instruction",
+                if (role != null) FarmSeederInstruction.path(runtime.state.seederStage(), role)
+                else "care.${type.name.lowercase()}.instruction",
                 player,
                 mapOf("total" to locale.text(runtime.state.careRequired())),
             )
         } ?: Component.empty()
-    }
-
-    private fun dynamicEntry(runtime: FarmRuntime, player: Player): Component = when (runtime.state.phase) {
-        FarmPhase.CARE -> runtime.state.careType?.let {
-            locale.renderPath(
-                "care.${it.name.lowercase()}.entry",
-                player,
-                mapOf("total" to locale.text(runtime.state.careRequired())),
-            )
-        } ?: Component.empty()
-        FarmPhase.INCIDENT -> runtime.state.incidentType?.let { type ->
-            if (type == FarmIncidentType.MARKET) {
-                runtime.state.specialIncident?.let { incident ->
-                    locale.renderPath(
-                        if (incident.marketAccepted) "farm.entry-market-active" else "farm.entry-market-pending",
-                        player,
-                        special.marketValues(runtime, incident, player),
-                    )
-                } ?: locale.renderPath("farm.entry-market", player)
-            } else locale.renderPath(ru.ruscrafting.farms.domain.FarmEventTypeRegistry.definition(type).hintPath, player)
-        } ?: Component.empty()
-        else -> Component.empty()
     }
 
     private fun incidentHint(player: Player, runtime: FarmRuntime) {
@@ -504,7 +506,7 @@ internal class FarmHudController(
             player,
             farmIncidentHintKey(type, runtime.state.processing?.stage, incident?.marketAccepted == true),
             buildMap {
-                if (type in NAMED_INCIDENT_TYPES) put("event", special.name(type, player))
+                if (type in NAMED_INCIDENT_TYPES) put("event", incidentName(runtime, type, player))
                 put("done", locale.text(runtime.state.incidentProgress))
                 put("total", locale.text(runtime.state.incidentRequired))
                 if (type == FarmIncidentType.MARKET && incident != null) {
@@ -526,8 +528,8 @@ internal class FarmHudController(
     )
 
     private fun currentOrder(runtime: FarmRuntime): FarmOrder? = runtime.state.orderId?.let(runtime.orders::get)
-    private fun players(runtime: FarmRuntime): List<Player> =
-        (audience.players(runtime.region) + foodDelivery.participants(runtime) + actionIncidents.participants(runtime) +
+    private fun players(runtime: FarmRuntime, onFarm: List<Player> = audience.players(runtime.region)): List<Player> =
+        (onFarm + foodDelivery.participants(runtime) + actionIncidents.participants(runtime) +
             runtime.region.world.players.filter { player -> player.location.let { at ->
                 runtime.state.hellGreenhouse?.containsRoom(at.world.name, at.x, at.y, at.z) == true
             } })

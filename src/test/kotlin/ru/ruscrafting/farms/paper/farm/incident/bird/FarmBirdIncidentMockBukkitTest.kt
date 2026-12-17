@@ -110,6 +110,11 @@ class FarmBirdIncidentMockBukkitTest : FunSpec({
             every { shooter } returns player
             every { type } returns EntityType.ARROW
         }
+        player.teleport(Location(world, 32.5, 65.0, 4.5))
+        controller.onProjectileHit(ProjectileHitEvent(arrow, bird), listOf(runtime)) shouldBe true
+        runtime.state.contributors[player.uniqueId] shouldBe null
+        bird.isValid shouldBe true
+        player.teleport(Location(world, 6.5, 65.0, 4.5))
         val event = ProjectileHitEvent(arrow, bird)
 
         controller.onProjectileHit(event, listOf(runtime)) shouldBe true
@@ -161,6 +166,7 @@ class FarmBirdIncidentMockBukkitTest : FunSpec({
 
     test("a WorldGuard-cancelled arrow damage event is resolved directly and only once") {
         val player = server.addPlayer("ProtectedArcher")
+        player.teleport(Location(world, 6.5, 65.0, 4.5))
         val special = mockk<FarmSpecialIncidentSettings>(relaxed = true) {
             every { birdRangedContribution } returns 3
             every { birdMeleeContribution } returns 1

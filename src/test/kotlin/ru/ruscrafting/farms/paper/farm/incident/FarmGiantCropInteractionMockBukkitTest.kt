@@ -51,36 +51,41 @@ import ru.ruscrafting.farms.config.CuboidBounds
 import java.util.concurrent.CompletableFuture
 
 class FarmGiantCropInteractionMockBukkitTest : FunSpec({
-    test("one left click routes an owned giant crop hit without requiring a tool") {
-        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
-            val runtime = fixture.runtime(
-                FarmShiftState(
-                    phase = FarmPhase.INCIDENT,
-                    sequence = 73,
-                    placementSequence = 24,
-                    orderId = "harvest_festival",
-                    incidentType = FarmIncidentType.GIANT_CROP,
-                ),
-            )
-            val player = fixture.paper.addPlayer("FruitBreaker")
-            val block = fixture.world.getBlockAt(8, 64, 8).also { it.type = Material.PUMPKIN }
-            val special = mockk<FarmSpecialIncidentController>(relaxed = true)
-            every { special.handleGiantCropHit(runtime, player, block) } returns true
-            val router = farmEventRouter(fixture, runtime, special = special)
-            val event = PlayerInteractEvent(
-                player,
-                Action.LEFT_CLICK_BLOCK,
-                ItemStack(Material.AIR),
-                block,
-                BlockFace.UP,
-                EquipmentSlot.HAND,
-            )
+    listOf(Action.LEFT_CLICK_BLOCK, Action.RIGHT_CLICK_BLOCK).forEach { action ->
+        test("one $action routes an owned giant crop hit without requiring a tool") {
+            requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+                val runtime = fixture.runtime(
+                    FarmShiftState(
+                        phase = FarmPhase.INCIDENT,
+                        sequence = 73,
+                        placementSequence = 24,
+                        orderId = "harvest_festival",
+                        incidentType = FarmIncidentType.GIANT_CROP,
+                    ),
+                )
+                val player = fixture.paper.addPlayer("FruitBreaker")
+                val block = fixture.world.getBlockAt(8, 64, 8).also { it.type = Material.PUMPKIN }
+                val special = mockk<FarmSpecialIncidentController>(relaxed = true)
+                every { special.handleGiantCropHit(runtime, player, block) } returns true
+                val supplies = mockk<FarmSupplyController>(relaxed = true)
+                every { supplies.serviceItemZone(any(), FarmSupplyKind.FIRE) } returns null
+                val router = farmEventRouter(fixture, runtime, special = special, supplies = supplies)
+                val event = PlayerInteractEvent(
+                    player,
+                    action,
+                    ItemStack(Material.AIR),
+                    block,
+                    BlockFace.UP,
+                    EquipmentSlot.HAND,
+                )
 
-            router.onInteract(event) shouldBe true
+                router.onInteract(event) shouldBe true
+                router.onInteract(PlayerInteractEvent(player, action, null, block, BlockFace.UP, EquipmentSlot.OFF_HAND))
 
-            event.isCancelled shouldBe true
-            verify(exactly = 1) { special.handleGiantCropHit(runtime, player, block) }
-        } }
+                event.isCancelled shouldBe true
+                verify(exactly = 1) { special.handleGiantCropHit(runtime, player, block) }
+            } }
+        }
     }
 
     listOf(Material.MELON, Material.PUMPKIN).forEach { material ->
@@ -226,6 +231,7 @@ internal fun farmEventRouter(
     harvest: FarmHarvestController = mockk(relaxed = true),
     frost: FarmFrostIncident = mockk(relaxed = true),
     worldAdmin: FarmWorldAdminService = mockk(relaxed = true),
+    care: FarmCareController = mockk(relaxed = true),
 ): FarmEventRouter = FarmEventRouter(
     locale = fixture.locale,
     debug = ArcFarmsDebug({ false }) {},
@@ -238,7 +244,7 @@ internal fun farmEventRouter(
     registry = mockk<FarmBlockRegistry>(relaxed = true),
     fixedCrops = mockk<FarmFixedCropRecoveryController>(relaxed = true),
     field = mockk<FarmFieldController>(relaxed = true),
-    care = mockk<FarmCareController>(relaxed = true),
+    care = care,
     drought = mockk<FarmDroughtIncident>(relaxed = true),
     pests = mockk<FarmPestIncident>(relaxed = true),
     birds = mockk<FarmBirdIncident>(relaxed = true),

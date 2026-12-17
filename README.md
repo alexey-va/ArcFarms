@@ -2,8 +2,11 @@
 
 Standalone RusCrafting Paper plugin that turns the existing shared farm,
 lumbermill, and regenerating mine into three cooperative activities.
-It uses the existing worlds and WorldGuard regions; it does not add a season,
-currency, payout, tract restoration, or another game mode.
+Activities use explicit cuboids or named WorldGuard regions. On Spawn, ArcFarms
+protects the entire dedicated farm world `sp11` with `protect-world: true`.
+Only the playable cuboid receives field indexing, normal objectives and HUD.
+The default is false for shared worlds. Editors must enter farm edit mode.
+Vanilla actions remain subject to other plugins and world-wide policies.
 
 Every active objective is deliberately solo-completable. If nobody is present,
 the objective pauses in place and resumes from the same shared progress when a
@@ -108,15 +111,19 @@ blocks before accepting more actions. On every configured Nth shift,
 `seeder-every-shifts` replaces both manual tilling and planting with
 horse-drawn field machinery; `0` disables this variant. It receives a separate,
 larger field bounded by `seeder-patch-size` and `seeder-patch-max-size`. The
-player calls the glowing horse, keeps its visible leash, and leads it through
-the field without checkpoints or a prescribed route. Every managed bed inside
-`seeder-working-radius` is processed where the horse physically travels; the
-field requires the configured completion percentage for each pass. The server
-finishes the remainder without awarding extra contributions. The rig is saved
-with the field before the first interaction. A legacy oversized hand-worked
-field on a machine shift resumes with its existing plots and contributions.
-The three saddled worker pigs also accept passengers; every mounted passenger
-receives the same processed-block contribution as the driver.
+driver mounts the glowing horse. The implement trails the horse and changes
+from plow to seeder at the start of planting. Each section works beds within
+`seeder-working-radius`. The former `seeder-pig-count`, `seeder-pig-spacing`
+and `seeder-pig-lead-distance` keys now set the seat count, section spacing
+and rear offset (minimum 1.85 blocks). The speed and catchup settings for
+pigs are accepted for backward compatibility. Each mounted helper receives
+the same contribution as the driver. The server finishes the last fraction
+at the configured completion threshold without extra credit.
+The rig is saved with the field before the first interaction. A legacy oversized
+hand-worked field resumes with its existing plots and contributions. The care
+tick replaces missing seats independently, repairs a lost horse and retries
+on loaded outdoor beds when the original anchor is unavailable. The compass
+points to the available horse or seat until the player mounts.
 After either planting path, the boss bar switches to one
 randomly selected field-care story before harvesting begins.
 Every story is spread across the active bed instead of clustering around its
@@ -229,11 +236,12 @@ At each selected threshold one of the farm incidents starts. Every order picks
 a deterministic count inside `incident-count.min..max`, so reloads cannot reroll
 an active order, then distributes that count across
 `incident-trigger-percents`. The spawn profile produces three to five distinct
-interruptions per harvest, with at most one classic field disaster. Four
-special incidents deliberately avoid repeating the same marker interaction: a
-giant crop is one large physical target hit with a hoe, with crop families and
-field positions rotated separately so a large wheat field cannot dominate every
-spawn; a blocked irrigation canal places configurable debris along the route,
+interruptions per harvest, with at most one classic field disaster. On entry an active
+incident shows its current action. A giant crop is a physical sculpture.
+Left- or right-click its outlined blocks with any item or an empty hand.
+A personal compass leads to a remaining block, including the stalk. Stable
+crop families and field positions rotate separately to vary the choice.
+A blocked irrigation canal places configurable debris along the route,
 lets players clear it cooperatively in any order, and advances a visible water
 trail only through the cleared prefix; night shift uses per-player night without changing the world clock,
 spreads highlighted mature crops across the farm, and releases bounded,
@@ -626,7 +634,7 @@ are available through commands such as `/arcfarms admin point <zone> help`,
   records from every managed bed or fixed crop inside the player's exact
   WorldEdit selection.
 - `/arcfarms admin blockreset <zone>` — while the farm is idle, rebuild its
-  durable block index from the current WorldGuard region. The bounded two-phase
+  durable block index from the playable region. The bounded two-phase
   scan records usable farmland, fixed melons/pumpkins, and open leaf anchors;
   it keeps indexed farmland wet and excludes beds covered by structures,
   stems, or fixed fruit. Use the optional `status` argument to inspect progress.

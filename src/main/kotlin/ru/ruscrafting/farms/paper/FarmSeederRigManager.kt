@@ -2,240 +2,228 @@ package ru.ruscrafting.farms.paper
 
 import net.kyori.adventure.text.Component
 import org.bukkit.Location
+import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.attribute.Attribute
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Horse
-import org.bukkit.entity.Pig
+import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
-import org.bukkit.entity.TextDisplay
 import org.bukkit.inventory.ItemStack
-import org.bukkit.Material
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
-import org.bukkit.util.Vector
+import ru.arc.paper.display.PaperPacketDisplays
+import ru.ruscrafting.farms.domain.FarmCareTarget
 import ru.ruscrafting.farms.domain.FarmMachinePosition
 import ru.ruscrafting.farms.domain.FarmSeederFormation
+import ru.ruscrafting.farms.domain.seederStage
+import ru.ruscrafting.farms.paper.farm.care.FarmCareEntityKey
+import ru.ruscrafting.farms.paper.farm.care.FarmImplementModel
+import ru.ruscrafting.farms.paper.farm.care.FarmImplementScene
+import ru.ruscrafting.farms.paper.farm.care.FarmSeederPlacement
+import ru.ruscrafting.farms.paper.farm.care.FarmSeederRole
+import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
+import ru.ruscrafting.farms.paper.platform.FarmMobDespawnPolicy
+import ru.ruscrafting.farms.paper.platform.PaperFarmMobDespawnPolicy
 
-internal data class FarmSeederRig(
+internal class FarmSeederRig(
     val horse: Horse,
-    val pigs: List<Pig>,
-    val label: TextDisplay,
+    val seats: Map<Int, Interaction>,
+    val label: Component,
 ) {
-    val entities: List<Entity> get() = listOf(horse, label) + pigs
+    val entities: List<Entity> get() = listOf(horse) + seats.values
+    val driver: Player? get() = horse.passengers.filterIsInstance<Player>().singleOrNull()
+    fun riders(): Set<Player> = buildSet {
+        driver?.let(::add)
+        seats.values.filter { it.isValid }.forEach { seat -> seat.passengers.filterIsInstance<Player>().forEach(::add) }
+    }
+
+    fun role(player: Player): FarmSeederRole = when {
+        driver == player -> FarmSeederRole.DRIVE
+        seats.values.any { player in it.passengers } -> FarmSeederRole.HELP
+        driver == null -> FarmSeederRole.BOARD
+        seats.values.any { it.isValid && it.passengers.isEmpty() } -> FarmSeederRole.JOIN_HELPER
+        else -> FarmSeederRole.FULL
+    }
 }
 
 internal enum class FarmSeederMountResult { MOUNTED, OCCUPIED, RIDER_BUSY, FAILED }
 
-/** Owns the non-persistent horse-and-pigs scene; shift state remains its source of truth. */
-internal class FarmSeederRigManager(plugin: Plugin) {
-    private val pigIndexKey = NamespacedKey(plugin, "farm_seeder_pig_index")
+/** Physical ownership stays with care. Replacement of a seat or a visual never recreates a healthy horse. */
+internal class FarmSeederRigManager(
+    plugin: Plugin,
+    private val displays: PaperPacketDisplays,
+    private val despawns: FarmMobDespawnPolicy = PaperFarmMobDespawnPolicy,
+) {
+    private val seatIndex = NamespacedKey(plugin, "farm_seeder_seat")
+    private val transport = FarmSeederSeatTransport()
 
-    fun resolve(entities: Collection<Entity>, pigCount: Int): FarmSeederRig? {
-        if (entities.size != pigCount + FIXED_ENTITY_COUNT) return null
-        val horse = entities.filterIsInstance<Horse>().singleOrNull() ?: return null
-        val label = entities.filterIsInstance<TextDisplay>().singleOrNull() ?: return null
-        val pigsByIndex = entities.filterIsInstance<Pig>().associateBy { pig ->
-            pig.persistentDataContainer.get(pigIndexKey, PersistentDataType.INTEGER) ?: return null
-        }
-        if (pigsByIndex.size != pigCount || pigsByIndex.keys != (0 until pigCount).toSet()) return null
-        return FarmSeederRig(horse, (0 until pigCount).map(pigsByIndex::getValue), label)
+    fun movingPassenger(player: Player, destination: Location) = transport.owns(player, destination)
+    private val rigs = mutableMapOf<FarmCareEntityKey, Scene>()
+
+    private class Scene(val sequence: Long, val visual: FarmImplementScene) {
+        var placement = FarmSeederPlacement()
+        var rig: FarmSeederRig? = null
+        var lastPosition: Location? = null
     }
 
-    fun spawn(
-        location: Location,
-        pigCount: Int,
-        leadDistance: Double,
-        spacing: Double,
-        horseSpeed: Double,
-        pigSpeed: Double,
-        labelText: Component,
-        labelViewRange: Float,
+    fun current(runtime: FarmRuntime, key: FarmCareEntityKey): FarmSeederRig? =
+        rigs[key]?.takeIf { it.sequence == runtime.state.sequence }?.rig?.takeIf { it.horse.isValid }
+
+    fun clear(key: FarmCareEntityKey) { rigs.remove(key)?.visual?.clear() }
+
+    fun clearAll() {
+        rigs.values.forEach { it.visual.clear() }
+        rigs.clear()
+    }
+
+    fun ensure(
+        runtime: FarmRuntime,
+        target: FarmCareTarget,
+        active: List<Entity>,
+        label: Component,
         mark: (Entity) -> Unit,
-        validPosition: (Location) -> Boolean,
-    ): FarmSeederRig {
-        val world = location.world
-        val spawned = mutableListOf<Entity>()
+        warn: (String) -> Unit,
+        spawned: (Location) -> Unit,
+    ): FarmSeederRig? {
+        val key = FarmCareEntityKey(runtime.settings.id, target.id)
+        if (rigs[key]?.sequence != runtime.state.sequence) clear(key)
+        val scene = rigs.getOrPut(key) { Scene(runtime.state.sequence, FarmImplementScene(displays)) }
+        val horse = active.filterIsInstance<Horse>().firstOrNull { it.isValid && usableHorse(runtime, it) }
+        val at = horse?.location ?: run {
+            scene.rig = null
+            scene.visual.clear()
+            val anchor = target.position
+            val world = runtime.region.world
+            if (anchor.world != world.name) return null
+            scene.placement.find(runtime, Location(world, anchor.x, anchor.y, anchor.z), warn) ?: return null
+        }
+        val added = mutableListOf<Entity>()
         try {
-            val horse = world.spawn(location, Horse::class.java) { entity ->
-                entity.setAdult()
-                entity.isPersistent = false
-                entity.removeWhenFarAway = false
-                entity.isInvulnerable = true
-                entity.isCollidable = false
-                entity.isGlowing = true
-                entity.isAware = false
-                entity.isTamed = true
-                entity.inventory.saddle = ItemStack(Material.SADDLE)
-                entity.getAttribute(Attribute.MOVEMENT_SPEED)?.baseValue = horseSpeed
-                mark(entity)
-            }.also(spawned::add)
-            val desired = positions(horse, pigCount, leadDistance, spacing)
-            val pigs = desired.mapIndexed { index, position ->
-                val target = position.location(world).takeIf(validPosition) ?: location
-                world.spawn(target, Pig::class.java) { entity ->
-                    entity.setAdult()
-                    entity.setSaddle(true)
-                    entity.isPersistent = false
-                    entity.removeWhenFarAway = false
-                    entity.isInvulnerable = true
-                    entity.isCollidable = false
-                    entity.isGlowing = true
-                    entity.isAware = false
-                    entity.setCanPickupItems(false)
-                    entity.getAttribute(Attribute.MOVEMENT_SPEED)?.baseValue = pigSpeed
-                    entity.persistentDataContainer.set(pigIndexKey, PersistentDataType.INTEGER, index)
-                    mark(entity)
-                }.also(spawned::add)
+            val mount = horse ?: at.world.spawn(at, Horse::class.java) {
+                it.setAdult()
+                it.isPersistent = false
+                despawns.setRemoveWhenFarAway(it, false)
+                it.isInvulnerable = true
+                it.isCollidable = false
+                it.isGlowing = true
+                it.isAware = false
+                it.isTamed = true
+                it.inventory.saddle = ItemStack(Material.SADDLE)
+                it.getAttribute(Attribute.MOVEMENT_SPEED)?.baseValue = runtime.settings.seederHorseSpeed
+                mark(it)
+            }.also { added += it }
+            if (!mount.isValid) {
+                added.forEach(Entity::remove)
+                return null
             }
-            pigs.forEach { pig -> pig.setLeashHolder(horse) }
-            val label = world.spawn(location.clone().add(0.0, 2.25, 0.0), TextDisplay::class.java) { entity ->
-                entity.text(labelText)
-                entity.billboard = org.bukkit.entity.Display.Billboard.VERTICAL
-                entity.alignment = TextDisplay.TextAlignment.CENTER
-                entity.backgroundColor = org.bukkit.Color.fromARGB(128, 16, 16, 16)
-                entity.isShadowed = true
-                entity.viewRange = labelViewRange
-                entity.teleportDuration = 1
-                entity.interpolationDuration = 1
-                entity.isPersistent = false
-                mark(entity)
-            }.also(spawned::add)
-            return FarmSeederRig(horse, pigs, label)
+            if (mount.inventory.saddle?.type != Material.SADDLE) mount.inventory.saddle = ItemStack(Material.SADDLE)
+            if (!mount.isGlowing) mount.isGlowing = true
+            val existing = active.filterIsInstance<Interaction>().associateBy {
+                it.persistentDataContainer.get(seatIndex, PersistentDataType.INTEGER)
+            }
+            val seats = mutableMapOf<Int, Interaction>()
+            positions(runtime, at).forEachIndexed { index, position ->
+                val destination = seatLocation(runtime, position, at.yaw) ?: return@forEachIndexed
+                val seat = existing[index]?.takeIf { horse != null && it.isValid && it.world == at.world }
+                    ?: at.world.spawn(destination, Interaction::class.java) {
+                        it.interactionWidth = minOf(1.1f, runtime.settings.seederPigSpacing.toFloat())
+                        it.interactionHeight = SEAT_HEIGHT
+                        it.isResponsive = true
+                        it.isPersistent = false
+                        it.setGravity(false)
+                        it.persistentDataContainer.set(seatIndex, PersistentDataType.INTEGER, index)
+                        mark(it)
+                    }.also { added += it }
+                seats[index] = seat
+            }
+            val rig = FarmSeederRig(mount, seats, label)
+            scene.rig = rig
+            scene.lastPosition = null
+            sync(runtime, scene, rig, mount.location)
+            if (horse == null) {
+                scene.placement = FarmSeederPlacement()
+                spawned(at)
+            }
+            return rig
         } catch (failure: Exception) {
-            spawned.forEach(Entity::remove)
+            added.forEach(Entity::remove)
+            scene.rig = null
+            scene.visual.clear()
             throw failure
         }
     }
 
+    private fun usableHorse(runtime: FarmRuntime, horse: Horse): Boolean {
+        val at = horse.location
+        if (!runtime.region.contains(at)) return false
+        // A rider may be jumping or crossing a ditch. Check the resting surface only when parked.
+        if (horse.passengers.isNotEmpty()) return true
+        // A farmland block carries a horse one sixteenth below the integer Y.
+        return FarmSurfacePolicy.isSurfaceSpawn(at.add(0.0, 0.1, 0.0))
+    }
+
     fun mount(rig: FarmSeederRig, clicked: Entity, player: Player): FarmSeederMountResult {
-        val seat = when (clicked.uniqueId) {
-            rig.horse.uniqueId -> rig.horse
-            else -> rig.pigs.firstOrNull { it.uniqueId == clicked.uniqueId } ?: return FarmSeederMountResult.FAILED
+        if (!clicked.isValid || (clicked != rig.horse && clicked !in rig.seats.values)) return FarmSeederMountResult.FAILED
+        if (player in clicked.passengers) return FarmSeederMountResult.MOUNTED
+        if (clicked.passengers.isNotEmpty()) return FarmSeederMountResult.OCCUPIED
+        if (player.isInsideVehicle) return FarmSeederMountResult.RIDER_BUSY
+        if (clicked is Horse) {
+            clicked.isTamed = true
+            clicked.owner = player
+            clicked.isAware = true
         }
-        val rider = seat.passengers.filterIsInstance<Player>().firstOrNull()
-        if (rider != null && rider.uniqueId != player.uniqueId) return FarmSeederMountResult.OCCUPIED
-        if (player.isInsideVehicle && player.vehicle?.uniqueId != seat.uniqueId) {
-            return FarmSeederMountResult.RIDER_BUSY
-        }
-        if (seat is Horse) {
-            seat.isTamed = true
-            seat.owner = player
-            seat.isAware = true
-        }
-        if (rider?.uniqueId == player.uniqueId || seat.addPassenger(player)) return FarmSeederMountResult.MOUNTED
-        return FarmSeederMountResult.FAILED
+        return if (clicked.addPassenger(player)) FarmSeederMountResult.MOUNTED else FarmSeederMountResult.FAILED
     }
 
-    fun rider(rig: FarmSeederRig): Player? = rig.horse.passengers.filterIsInstance<Player>().singleOrNull()
-
-    fun riders(rig: FarmSeederRig): Set<Player> = buildSet {
-        rig.horse.passengers.filterIsInstance<Player>().forEach(::add)
-        rig.pigs.forEach { pig -> pig.passengers.filterIsInstance<Player>().forEach(::add) }
+    fun update(runtime: FarmRuntime, key: FarmCareEntityKey, rig: FarmSeederRig): List<FarmMachinePosition> {
+        val scene = rigs[key] ?: return emptyList()
+        val at = rig.horse.location
+        return sync(runtime, scene, rig, at)
     }
 
-    fun park(rig: FarmSeederRig) {
-        rig.horse.isAware = false
-        rig.pigs.forEach { pig ->
-            pig.isAware = false
-            pig.pathfinder.stopPathfinding()
-            if (!pig.isLeashed || runCatching { pig.leashHolder }.getOrNull() != rig.horse) {
-                pig.setLeashHolder(rig.horse)
+    private fun sync(runtime: FarmRuntime, scene: Scene, rig: FarmSeederRig, at: Location): List<FarmMachinePosition> {
+        val settings = runtime.settings
+        val stage = runtime.state.seederStage() ?: return emptyList()
+        scene.visual.sync(at, stage, distance(runtime), settings.seederPigSpacing, settings.seederPigCount, rig.label, showLabel = rig.driver == null)
+        val sections = positions(runtime, at)
+        if (scene.lastPosition != at) {
+            rig.seats.forEach { (index, seat) ->
+                if (!seat.isValid) return@forEach
+                val destination = seatLocation(runtime, sections[index], at.yaw)
+                if (destination == null || (seat.location != destination && !transport.move(seat, destination, runtime.region))) {
+                    // Never drag a helper through terrain or credit them on a detached seat.
+                    if (seat.passengers.isNotEmpty()) seat.eject()
+                    seat.remove()
+                }
             }
+            scene.lastPosition = at
         }
+        return sections
     }
 
-    fun update(
-        rig: FarmSeederRig,
-        pigCount: Int,
-        leadDistance: Double,
-        spacing: Double,
-        catchupDistance: Double,
-        pigSpeed: Double,
-        validPosition: (Location) -> Boolean,
-    ): List<FarmMachinePosition> {
-        rig.label.teleport(rig.horse.location.clone().add(0.0, 2.25, 0.0))
-        rig.horse.isAware = true
-        val desired = positions(rig.horse, pigCount, leadDistance, spacing)
-        val catchupSquared = catchupDistance * catchupDistance
-        rig.pigs.zip(desired).forEach { (pig, position) ->
-            val target = position.location(rig.horse.world)
-            if (!pig.isLeashed || runCatching { pig.leashHolder }.getOrNull() != rig.horse) {
-                pig.setLeashHolder(rig.horse)
-            }
-            pig.isAware = false
-            if (pig.world != target.world || pig.location.distanceSquared(target) > catchupSquared) {
-                if (validPosition(target)) pig.teleport(target)
-            } else if (pig.location.distanceSquared(target) > MIN_MOVE_DISTANCE_SQUARED) {
-                pig.velocity = smoothSeederVelocity(
-                    current = pig.velocity,
-                    offset = target.toVector().subtract(pig.location.toVector()),
-                    maxSpeed = pigSpeed,
-                )
-            } else {
-                val current = pig.velocity
-                pig.velocity = Vector(current.x * 0.35, current.y, current.z * 0.35)
-            }
-        }
-        return currentPositions(rig)
+    private fun seatLocation(runtime: FarmRuntime, section: FarmMachinePosition, yaw: Float): Location? {
+        val y = section.y + FarmImplementModel.SEAT_HEIGHT - SEAT_HEIGHT
+        val at = Location(runtime.region.world, section.x, y, section.z, yaw, 0f)
+        if (!runtime.region.contains(at) || !at.world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return null
+        val feet = at.block
+        if (!feet.isPassable || !feet.getRelative(org.bukkit.block.BlockFace.UP).isPassable) return null
+        return at
     }
 
-    private fun currentPositions(rig: FarmSeederRig): List<FarmMachinePosition> = rig.pigs.asSequence()
-            .filter(Entity::isValid)
-            .map { pig -> FarmMachinePosition(pig.world.name, pig.location.x, pig.location.y, pig.location.z) }
-            .toList()
+    private fun distance(runtime: FarmRuntime) = runtime.settings.seederPigLeadDistance.coerceAtLeast(1.85)
 
-    fun release(rig: FarmSeederRig) {
-        rig.horse.eject()
-        rig.pigs.forEach(Pig::eject)
-        park(rig)
-    }
-
-    private fun positions(
-        horse: Horse,
-        pigCount: Int,
-        leadDistance: Double,
-        spacing: Double,
-    ): List<FarmMachinePosition> {
-        val location = horse.location
-        val direction = location.direction
-        return FarmSeederFormation.pigPositions(
-            world = horse.world.name,
-            horseX = location.x,
-            horseY = location.y,
-            horseZ = location.z,
-            directionX = direction.x,
-            directionZ = direction.z,
-            pigCount = pigCount,
-            leadDistance = leadDistance,
-            spacing = spacing,
+    private fun positions(runtime: FarmRuntime, at: Location): List<FarmMachinePosition> {
+        val direction = at.clone().also { it.pitch = 0f }.direction
+        return FarmSeederFormation.implementPositions(
+            at.world.name, at.x, at.y, at.z, direction.x, direction.z, runtime.settings.seederPigCount,
+            distance(runtime), runtime.settings.seederPigSpacing,
         )
     }
 
-    private fun FarmMachinePosition.location(world: org.bukkit.World): Location = Location(world, x, y, z)
-
     private companion object {
-        const val FIXED_ENTITY_COUNT = 2
-        const val MIN_MOVE_DISTANCE_SQUARED = 0.16
+        const val SEAT_HEIGHT = 0.8f
     }
 }
 
 internal fun shouldSpawnSeederRig(preparationReleased: Boolean): Boolean = preparationReleased
-
-internal fun smoothSeederVelocity(current: Vector, offset: Vector, maxSpeed: Double): Vector {
-    require(maxSpeed.isFinite() && maxSpeed > 0.0) { "Seeder pig speed must be positive and finite" }
-    val horizontalDistance = kotlin.math.hypot(offset.x, offset.z)
-    if (horizontalDistance <= 1.0e-6) return Vector(current.x * 0.35, current.y, current.z * 0.35)
-    val speed = (maxSpeed * 0.45 + horizontalDistance * 0.055).coerceAtMost(maxSpeed)
-    val desiredX = offset.x / horizontalDistance * speed
-    val desiredZ = offset.z / horizontalDistance * speed
-    val blendedX = current.x * 0.2 + desiredX * 0.8
-    val blendedZ = current.z * 0.2 + desiredZ * 0.8
-    val blendedSpeed = kotlin.math.hypot(blendedX, blendedZ)
-    val speedScale = if (blendedSpeed > maxSpeed) maxSpeed / blendedSpeed else 1.0
-    return Vector(
-        blendedX * speedScale,
-        current.y + offset.y.coerceIn(-0.18, 0.28) * 0.35,
-        blendedZ * speedScale,
-    )
-}
