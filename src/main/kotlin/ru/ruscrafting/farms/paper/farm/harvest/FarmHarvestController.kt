@@ -262,9 +262,13 @@ internal class FarmHarvestController(
                     runtime.state.sequence != sequence || runtimes().none { it === runtime } ||
                     !block.world.isChunkLoaded(block.x shr 4, block.z shr 4) || !block.type.isAir
                 ) return@runLater
+                // Another worker may have filled the quota or started an incident earlier in this same tick.
+                val order = currentOrder(runtime)
+                val eligible = order != null && FarmShiftEngine.canHarvest(runtime.state, order, crop.name)
+                if (!eligible) replantData.age = replantData.maximumAge
                 block.setBlockData(replantData, false)
                 if (soil.type == Material.FARMLAND) ledger.captureActiveCrop(soil, runtime.settings.id)
-                if (runtime.state.phase == FarmPhase.HARVESTING) {
+                if (eligible) {
                     progress(runtime, player, crop.name)
                     debug.event("farm_crop_committed", "player" to player.name, "zone" to runtime.settings.id,
                         "crop" to crop, "drops" to "consumed_by_order")

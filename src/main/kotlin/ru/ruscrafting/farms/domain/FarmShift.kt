@@ -523,6 +523,10 @@ object FarmShiftEngine {
         )
     }
 
+    internal fun canHarvest(state: FarmShiftState, order: FarmOrder, crop: String): Boolean =
+        state.phase == FarmPhase.HARVESTING && !FarmIncidentRecovery.pending(state) &&
+            (state.progress[crop] ?: 0) < (order.required[crop] ?: 0)
+
     fun harvest(
         current: FarmShiftState,
         order: FarmOrder,
@@ -535,18 +539,9 @@ object FarmShiftEngine {
         val advanced = tick(current, order, now)
         var state = advanced.state
         val events = advanced.events.toMutableList()
-        if (state.phase !in setOf(FarmPhase.HARVESTING, FarmPhase.INCIDENT)) {
-            return EngineResult(state, false, events = events)
-        }
-        if (state.phase == FarmPhase.INCIDENT) return EngineResult(state, false, events = events)
-        if (FarmIncidentRecovery.pending(state)) return EngineResult(state, false, events = events)
-        val required = order.required[crop] ?: return EngineResult(state, false, events = events)
-        val before = state.progress[crop] ?: 0
-        if (before >= required) return EngineResult(state, false, events = events)
-
-        val after = (before + 1).coerceAtMost(required)
-        val orderDelta = after - before
-        val contribution = orderDelta
+        if (!canHarvest(state, order, crop)) return EngineResult(state, false, events = events)
+        val after = (state.progress[crop] ?: 0) + 1
+        val contribution = 1
         state = state.copy(
             progress = state.progress + (crop to after),
             contributors = incrementContribution(state.contributors, playerId, contribution),
