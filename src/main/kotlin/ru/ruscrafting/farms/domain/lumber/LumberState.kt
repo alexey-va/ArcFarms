@@ -32,6 +32,11 @@ data class LumberTreeSnapshot(
     val fallZ: Int = 0,
     val cartHome: LumberPose? = null,
 ) {
+    // Derive from the snapshot, including saves made before wide trunks were grouped.
+    val trunkWidth: Int get() = if (logs.count {
+        val p = it.position
+        p.y == root.y && p.x in root.x..root.x + 1 && p.z in root.z..root.z + 1
+    } == 4) 2 else 1
     val blocks: List<LumberBlockSnapshot> get() = logs + leaves
     val maskedBlocks: List<LumberBlockSnapshot>
         get() = logs.filter { it.position.y >= root.y + 2 } + leaves

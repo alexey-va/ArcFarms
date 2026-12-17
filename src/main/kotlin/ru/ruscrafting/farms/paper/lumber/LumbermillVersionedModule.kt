@@ -63,7 +63,7 @@ internal class LumbermillVersionedModule(
     }
     fun reconfigure(settings: LumbermillSettings, persisted: Map<String, LumberState>) = rebuild(settings, persisted)
     private fun create(state: LumberState) = LumberController(rules, serverId, locale, access, audience, storage, tasks,
-        serviceItems, PacketLumberPresentation(plugin, displays, rules.world, LumbermillSettings.PERMISSION, rules.warehouse) { player ->
+        serviceItems, PacketLumberPresentation(plugin, displays, rules.world, LumbermillSettings.PERMISSION, rules.warehouse, rules.interactionRadius) { player ->
             controller.onDisplayInteract(player)
         }, state, clock, network = network,
         incidentTethers = WorksiteCrankTethers(NamespacedKey(plugin, "lumber_incident_crank_tether"), plugin))
@@ -95,6 +95,8 @@ internal class LumbermillVersionedModule(
         "active" to isAvailable(), "world" to rules.world, "phase" to phase.name, "round_id" to roundId,
         "pass" to sawPasses, "running" to sawRunning, "completed_rounds" to completedRounds,
         "index" to controller.indexStatus.name,
+        "tree_root" to (tree?.root?.toString() ?: "none"), "trunk_width" to (tree?.trunkWidth ?: 0),
+        "chop_hits" to chopHits, "required_hits" to rules.chopHits,
         "index_report" to controller.indexReport(),
         "pending" to controller.transitionPending, "incident" to (incident?.type?.name ?: "none"),
         "incident_generation" to incidentGeneration, "incident_handled_round_id" to incidentHandledRoundId,

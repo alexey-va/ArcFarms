@@ -1,5 +1,6 @@
 package ru.ruscrafting.farms.paper.lumber.scene
 
+import org.joml.Matrix4f
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import ru.ruscrafting.farms.domain.lumber.LumberAction
@@ -99,18 +100,31 @@ internal object LumberSceneGeometry {
             if (action == LumberAction.LOAD_CART) 1.3f else 1.5f, STOCK_LENGTH.toFloat() + .3f),
         Quaternionf().rotationY(Math.toRadians(-at.yaw.toDouble()).toFloat()), action = LumberInput(action))
 
-    fun felledStock(tree: LumberTreeSnapshot): LumberPose = LumberPose(tree.root.world,
-        tree.root.x + .5 + tree.fallX * (STOCK_LENGTH / 2 + .5),
-        tree.root.y + .5,
-        tree.root.z + .5 + tree.fallZ * (STOCK_LENGTH / 2 + .5),
-        Math.toDegrees(atan2(-tree.fallX.toDouble(), tree.fallZ.toDouble())).toFloat())
+    fun felledStock(tree: LumberTreeSnapshot): LumberPose {
+        val hinge = cutHinge(tree)
+        return LumberPose(tree.root.world, hinge.x + tree.fallX * STOCK_LENGTH / 2, tree.root.y + .5,
+            hinge.z + tree.fallZ * STOCK_LENGTH / 2,
+            Math.toDegrees(atan2(-tree.fallX.toDouble(), tree.fallZ.toDouble())).toFloat())
+    }
 
-    fun branchTargets(tree: LumberTreeSnapshot): List<LumberPose> = (0 until BRANCH_COUNT).map { index ->
-        val along = 1.85 + index * 2.2
-        val side = if (index % 2 == 0) .92 else -.92
-        LumberPose(tree.root.world, tree.root.x + .5 + tree.fallX * along + tree.fallZ * side,
-            tree.root.y + .85, tree.root.z + .5 + tree.fallZ * along - tree.fallX * side,
-            felledStock(tree).yaw)
+    fun branchTargets(tree: LumberTreeSnapshot): List<LumberPose> {
+        val hinge = cutHinge(tree)
+        val yaw = felledStock(tree).yaw
+        val offset = tree.trunkWidth * .5 + .42
+        return (0 until BRANCH_COUNT).map { index ->
+            val along = 1.35 + index * 2.2
+            val side = if (index % 2 == 0) offset else -offset
+            LumberPose(tree.root.world, hinge.x + tree.fallX * along + tree.fallZ * side,
+                tree.root.y + .85, hinge.z + tree.fallZ * along - tree.fallX * side, yaw)
+        }
+    }
+
+    private fun branch(index: Int, at: LumberPose): Part {
+        val direction = Quaternionf().rotationY(Math.toRadians(at.yaw.toDouble()).toFloat())
+            .rotateZ(if (index % 2 == 0) -.35f else .35f)
+        // The tilted tip fits inside the adjacent block and the base overlaps the bark by .14.
+        return Part("branch-$index", vector(at), Vector3f(1.08f, .32f, .32f), direction,
+            "minecraft:oak_log[axis=x]", action = LumberInput(LumberAction.CUT_BRANCH, index))
     }
 
     fun sample(view: LumberVisualView, warehouse: LumberPose? = null, craneReturnProgress: Double = 1.0): List<Part> = buildList {
@@ -125,6 +139,7 @@ internal object LumberSceneGeometry {
             // The forward cut edge keeps the rotating wood above the untouched stump. Only
             // once the quarter-turn finishes does the broken hinge settle beside it.
             val hinge = cutHinge(tree)
+            val wide = tree.trunkWidth == 2
             val drop = fallDrop(age).toFloat()
             val completed = state.branches?.targets.orEmpty().mapIndexedNotNull { index, target ->
                 index.takeIf { target.status == ObjectiveTargetStatus.COMPLETED }
@@ -133,10 +148,21 @@ internal object LumberSceneGeometry {
             for ((index, block) in tree.maskedBlocks.withIndex()) {
                 val relative = Vector3f(block.position.x + .5f, block.position.y + .5f, block.position.z + .5f).sub(hinge)
                 val wood = block.position in woodPositions
-                val selectedStem = wood && block.position.x == tree.root.x && block.position.z == tree.root.z && relative.y - .5 < STOCK_LENGTH
+                val withinStock = relative.y - .5 < STOCK_LENGTH
+                val selectedStem = wood && block.position.x == tree.root.x && block.position.z == tree.root.z && withinStock
                 val group = ((relative.y / 2).toInt().coerceAtLeast(0) % BRANCH_COUNT)
                 if (!falling && (!selectedStem && group in completed || state.phase == LumberPhase.LOADING_CART && !selectedStem)) continue
                 val size = Vector3f(1f)
+                // Shed low foliage during the final descent so it cannot hide the three branch handles.
+                if (!wood && withinStock) {
+                    if (drop >= 2f) continue
+                    size.mul(1f - drop * .5f)
+                }
+                // A trimmed section leaves one centered, ground-level log, regardless of fall direction.
+                if (wide && selectedStem && !falling && (group in completed || state.phase == LumberPhase.LOADING_CART)) {
+                    relative.x = -tree.fallX * .5f
+                    relative.z = -tree.fallZ * .5f
+                }
                 if (!falling && selectedStem && relative.y + .5 > STOCK_LENGTH) {
                     size.y = (STOCK_LENGTH - (relative.y - .5)).toFloat()
                     relative.y -= (1f - size.y) / 2
@@ -146,12 +172,7 @@ internal object LumberSceneGeometry {
                     action = if (state.phase == LumberPhase.LOADING_CART && selectedStem) LumberInput(LumberAction.LOAD_CART) else null))
             }
             if (!falling && state.phase == LumberPhase.DELIMBING) branchTargets(tree).forEachIndexed { index, at ->
-                if (index !in completed) {
-                    val direction = Quaternionf().rotationY(Math.toRadians(at.yaw.toDouble()).toFloat())
-                        .rotateZ(if (index % 2 == 0) -.35f else .35f)
-                    add(Part("branch-$index", vector(at), Vector3f(1.3f, .32f, .32f), direction,
-                        "minecraft:oak_log[axis=x]", action = LumberInput(LumberAction.CUT_BRANCH, index)))
-                }
+                if (index !in completed) add(branch(index, at))
             }
         }
         if (state.phase == LumberPhase.HAULING && state.cartCarrier != null || state.phase == LumberPhase.LOADING_SAWMILL) {
@@ -226,12 +247,18 @@ internal object LumberSceneGeometry {
         }
     }
 
-    /** Exact swept LOG-cell bounds of the same 61 fall poses; leaves are not solid timber. */
+    /** Swept log cells and the three exposed branch controls at rest. Leaves are not solid timber. */
     fun fallCollisionCells(tree: LumberTreeSnapshot): Set<WorksitePosition> = buildSet {
         val dx = tree.fallX.toDouble(); val dz = tree.fallZ.toDouble()
         require(kotlin.math.abs(dx) + kotlin.math.abs(dz) == 1.0)
         val hinge = cutHinge(tree)
         val logs = tree.logs.filter { it.position.y >= tree.root.y + 2 }
+        fun includeCells(low: DoubleArray, high: DoubleArray) {
+            for (x in floor(low[0] + .0001).toInt()..floor(high[0] - .0001).toInt())
+                for (y in floor(low[1] + .0001).toInt()..floor(high[1] - .0001).toInt())
+                    for (z in floor(low[2] + .0001).toInt()..floor(high[2] - .0001).toInt())
+                        add(WorksitePosition(tree.root.world, x, y, z))
+        }
         for (log in logs) for (tick in 0 until FALL_TICKS) {
             val low = DoubleArray(3) { Double.POSITIVE_INFINITY }
             val high = DoubleArray(3) { Double.NEGATIVE_INFINITY }
@@ -259,15 +286,23 @@ internal object LumberSceneGeometry {
                     for (angle in listOf(candidate, candidate + PI, candidate - PI))
                         if (angle > first && angle < last) include(angle, 0.0)
             }
-            for (x in floor(low[0] + .0001).toInt()..floor(high[0] - .0001).toInt())
-                for (y in floor(low[1] + .0001).toInt()..floor(high[1] - .0001).toInt())
-                    for (z in floor(low[2] + .0001).toInt()..floor(high[2] - .0001).toInt())
-                        add(WorksitePosition(tree.root.world, x, y, z))
+            includeCells(low, high)
+        }
+        branchTargets(tree).forEachIndexed { index, at ->
+            val part = branch(index, at)
+            val low = Vector3f()
+            val high = Vector3f()
+            Matrix4f().translationRotateScale(part.center, part.rotation, part.size)
+                .transformAab(Vector3f(-.5f), Vector3f(.5f), low, high)
+            includeCells(DoubleArray(3) { low[it].toDouble() }, DoubleArray(3) { high[it].toDouble() })
         }
     }
 
-    private fun cutHinge(tree: LumberTreeSnapshot) = Vector3f(tree.root.x + .5f + tree.fallX * .5f,
-        tree.root.y + 2f, tree.root.z + .5f + tree.fallZ * .5f)
+    private fun cutHinge(tree: LumberTreeSnapshot): Vector3f {
+        val half = tree.trunkWidth * .5f
+        return Vector3f(tree.root.x + half + tree.fallX * half, tree.root.y + 2f,
+            tree.root.z + half + tree.fallZ * half)
+    }
     private fun fallAngle(ticks: Double) = PI / 2 * smooth(ticks / FALL_TURN_TICKS)
     private fun fallDrop(ticks: Double) = 2 * smooth((ticks - FALL_TURN_TICKS) / (FALL_TICKS - FALL_TURN_TICKS))
 

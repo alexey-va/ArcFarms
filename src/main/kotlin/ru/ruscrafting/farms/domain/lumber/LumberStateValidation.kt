@@ -22,11 +22,13 @@ object LumberStateValidation {
             require((0..9).all { tree.root.copy(y = tree.root.y + it) in logs }) { "Lumber stock has no continuous usable trunk" }
             require(tree.logs.all { it.blockData.substringBefore('[').endsWith("_log") } &&
                 tree.leaves.all { it.blockData.substringBefore('[').endsWith("_leaves") }) { "Lumber snapshot has foreign materials" }
+            val canopyEdge = tree.trunkWidth + 3
             tree.blocks.forEach { block ->
+                val far = if (block.position in logs) 4 else canopyEdge
                 require(block.position.world == tree.root.world && block.blockData.length in 1..512)
                 ru.ruscrafting.farms.domain.worksite.WorksitePosition(block.position.world, block.position.x, block.position.y, block.position.z)
                 require(block.position.y in tree.root.y..tree.root.y + 44 &&
-                    kotlin.math.abs(block.position.x - tree.root.x) <= 4 && kotlin.math.abs(block.position.z - tree.root.z) <= 4)
+                    block.position.x - tree.root.x in -4..far && block.position.z - tree.root.z in -4..far)
             }
             tree.cartHome?.let { home -> require(home.world == tree.root.world && listOf(home.x, home.y, home.z).all(Double::isFinite) && home.yaw.isFinite()) }
         }

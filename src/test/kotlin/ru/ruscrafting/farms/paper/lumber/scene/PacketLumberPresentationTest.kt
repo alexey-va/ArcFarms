@@ -2,14 +2,19 @@ package ru.ruscrafting.farms.paper.lumber.scene
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.every
 import io.mockk.mockk
 import org.bukkit.Bukkit
 import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.World
+import org.bukkit.attribute.Attribute
+import org.bukkit.attribute.AttributeInstance
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
+import org.bukkit.entity.Player
 import org.bukkit.util.Transformation
+import org.bukkit.util.Vector
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import ru.arc.paper.display.PaperPacketDisplays
@@ -21,12 +26,55 @@ import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillDisplays
 
 class PacketLumberPresentationTest : FunSpec({
+    test("masked trunk input follows the player's block reach to each visible face, including above the cut") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val world = paper.addSimpleWorld("lumber_reach")
+            val player = paper.server.addPlayer()
+            val root = WorksitePosition(world.name, 104, 73, 212)
+            // This MockBukkit version omits BLOCK_INTERACTION_RANGE. Exercise the fallback and an override.
+            val shortReach = mockk<Player> {
+                every { eyeLocation } answers { player.eyeLocation }
+                every { getAttribute(Attribute.BLOCK_INTERACTION_RANGE) } returns mockk<AttributeInstance> {
+                    every { value } returns 2.0
+                }
+            }
+            for (width in 1..2) {
+                val logs = buildList {
+                    for (x in 0 until width) for (z in 0 until width) for (y in 0 until 10 + x) {
+                        add(LumberBlockSnapshot(root.copy(x = root.x + x, y = root.y + y, z = root.z + z), "minecraft:spruce_log[axis=y]"))
+                    }
+                }
+                val targets = LumberChopGeometry.targets(LumberTreeSnapshot(root, logs, emptyList()))
+                val controls = targets.flatMap { lumberControls(world, it) }
+                controls.size shouldBe width * width
+                controls.all { it.nativeTarget != null && it.action == LumberInput(LumberAction.CHOP_TREE) } shouldBe true
+                for ((dx, dz) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) for (column in 0 until width) {
+                    fun aimed(distance: Double, side: Double = column + .5): Boolean {
+                        val x = root.x + if (dx == 0) side else width * .5 + dx * (width * .5 + distance)
+                        val z = root.z + if (dz == 0) side else width * .5 + dz * (width * .5 + distance)
+                        val at = Location(world, x, root.y + 2.0, z)
+                        at.direction = Vector(-dx, 0, -dz)
+                        player.teleport(at)
+                        return trunkInReach(player, controls)
+                    }
+                    aimed(4.49) shouldBe true
+                    aimed(4.51) shouldBe false
+                    aimed(1.0, width + .05) shouldBe false
+                    aimed(2.01) shouldBe true
+                    trunkInReach(shortReach, controls) shouldBe false
+                    aimed(1.99) shouldBe true
+                    trunkInReach(shortReach, controls) shouldBe true
+                }
+            }
+        }
+    }
+
     test("shared workpiece styles preserve every rendered field for both glow inputs and content types") {
         MockBukkitTestRuntime.open().use { paper ->
             val world = paper.addSimpleWorld("lumber_style")
             val presentation = PacketLumberPresentation(paper.createSimplePlugin("LumberStyle"),
                 mockk<PaperPacketDisplays>(relaxed = true), world.name, "arcfarms.use",
-                LumberPose(world.name, 188.5, 73.0, 182.2)) {}
+                LumberPose(world.name, 188.5, 73.0, 182.2), 5.5) {}
             val render = PacketLumberPresentation::class.java.getDeclaredMethod(
                 "rendered", World::class.java, LumberSceneGeometry.Part::class.java, LumberVisualView::class.java,
             ).apply { isAccessible = true }

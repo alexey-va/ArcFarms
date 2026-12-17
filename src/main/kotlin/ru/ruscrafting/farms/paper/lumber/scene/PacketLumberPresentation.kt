@@ -5,11 +5,13 @@ import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.Particle
 import org.bukkit.World
+import org.bukkit.attribute.Attribute
 import org.bukkit.block.Block
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
+import org.bukkit.util.BoundingBox
 import org.bukkit.util.Transformation
 import org.bukkit.util.Vector
 import org.joml.Quaternionf
@@ -44,14 +46,17 @@ import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillController
 import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillDisplays
 import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillGeometry
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.sign
 
-/** Packet visuals with private right-click proxies; axe input remains owned by the worksite. */
+/** Private packet visuals and interaction proxies. The worksite owns accepted actions. */
 internal class PacketLumberPresentation(
     plugin: Plugin,
     private val displays: PaperPacketDisplays,
     private val worldName: String,
     private val permission: String,
     private val warehouse: LumberPose,
+    private val interactionRadius: Double,
     private val onUse: (Player) -> Unit,
 ) : SpatialControlController<Long, LumberInput>(), LumberPresentation {
     private var viewers: Set<UUID> = emptySet()
@@ -99,7 +104,8 @@ internal class PacketLumberPresentation(
             targets(view, parts).flatMap { part -> lumberControls(world, part) },
             // Existing worksite profile accepts owned targets in protected regions;
             // every activation still re-enters the permission check in the controller.
-            SpatialInputProfile.ENTITY_BOTH, SpatialReach.NativeInteraction, true, emptyList())
+            SpatialInputProfile.ENTITY_BOTH,
+            if (view.state.phase == LumberPhase.CHOPPING) SpatialReach.Fixed(interactionRadius) else SpatialReach.NativeInteraction)
         controls.apply(KEY, requireNotNull(frame))
     }
 
@@ -119,11 +125,19 @@ internal class PacketLumberPresentation(
     private fun renderChopDust(view: LumberVisualView, world: World) {
         val tree = view.state.tree ?: return
         val material = tree.logs.firstOrNull { it.position == tree.root }?.blockData ?: return
-        val point = Location(world, tree.root.x + .5 + tree.fallX * .52, tree.root.y + 1.73,
-            tree.root.z + .5 + tree.fallZ * .52)
+        val half = tree.trunkWidth * .5
         val data = blocks.getOrPut(material) { Bukkit.createBlockData(material) }
-        viewers.mapNotNull(Bukkit::getPlayer).filter(::eligible).forEach {
-            it.spawnParticle(Particle.BLOCK, point, 5, .12, .09, .12, .04, data)
+        viewers.mapNotNull(Bukkit::getPlayer).filter(::eligible).forEach { viewer ->
+            val point = Location(world, tree.root.x + half, tree.root.y + 1.73, tree.root.z + half)
+            val eye = viewer.eyeLocation
+            val dx = eye.x - point.x
+            val dz = eye.z - point.z
+            when {
+                half == .5 || dx == 0.0 && dz == 0.0 -> point.add(tree.fallX * (half + .02), 0.0, tree.fallZ * (half + .02))
+                abs(dx) > abs(dz) -> point.add(sign(dx) * (half + .02), 0.0, dz.coerceIn(-half, half))
+                else -> point.add(dx.coerceIn(-half, half), 0.0, sign(dz) * (half + .02))
+            }
+            viewer.spawnParticle(Particle.BLOCK, point, 5, .12, .09, .12, .04, data)
         }
     }
 
@@ -143,7 +157,8 @@ internal class PacketLumberPresentation(
     }
 
     override fun current(player: Player, scene: SpatialSceneKey): SpatialControlFrame<Long, LumberInput>? =
-        frame?.takeIf { scene == KEY && eligible(player) && it.context == view?.state?.roundId }
+        frame?.takeIf { scene == KEY && eligible(player) && it.context == view?.state?.roundId &&
+            (view?.state?.phase != LumberPhase.CHOPPING || trunkInReach(player, it.controls)) }
 
     // The owner re-targets the current frame and rechecks authority before accepting a transition.
     override fun activate(player: Player, scene: SpatialSceneKey, context: Long, action: LumberInput) {
@@ -213,9 +228,7 @@ internal class PacketLumberPresentation(
         }
         when (state.phase) {
             LumberPhase.MARKING_STACK, LumberPhase.SIGNALING_CRANE -> addAll(parts.filter { it.action != null })
-            LumberPhase.CHOPPING -> state.tree?.root?.let { root ->
-                box("trunk", LumberPose(root.world, root.x + .5, root.y + 1.0, root.z + .5), Vector3f(1f, 2f, 1f), LumberAction.CHOP_TREE)
-            }
+            LumberPhase.CHOPPING -> state.tree?.let { addAll(LumberChopGeometry.targets(it)) }
             LumberPhase.DELIMBING -> addAll(parts.filter { it.action?.action == LumberAction.CUT_BRANCH })
             LumberPhase.LOADING_CART -> state.tree?.let {
                 add(LumberSceneGeometry.pickupTarget(LumberSceneGeometry.felledStock(it), LumberAction.LOAD_CART))
@@ -245,11 +258,25 @@ internal class PacketLumberPresentation(
     }
 }
 
+/** A masked log still has block reach on air gestures. Core checks the configured cap and occlusion. */
+internal fun trunkInReach(player: Player, controls: List<SpatialControl<LumberInput>>): Boolean {
+    val reach = player.getAttribute(Attribute.BLOCK_INTERACTION_RANGE)?.value ?: 4.5
+    if (!reach.isFinite() || reach <= 0.0) return false
+    val eye = player.eyeLocation
+    return controls.any { control ->
+        val target = control.nativeTarget ?: return@any false
+        val half = target.width * .5
+        val h = target.height * .5
+        val bounds = BoundingBox.of(target.location().add(0.0, h, 0.0), half, h, half)
+        bounds.rayTrace(eye.toVector(), eye.direction, reach) != null
+    }
+}
+
 /** Six small client targets cover the log without a single oversized square interaction. */
 internal fun lumberControls(world: World, part: LumberSceneGeometry.Part): List<SpatialControl<LumberInput>> {
     val action = requireNotNull(part.action)
     val planes = lumberHitPlanes(world, part)
-    if (action.action in setOf(LumberAction.CHOP_TREE, LumberAction.CUT_BRANCH, LumberAction.LOAD_SAWMILL))
+    if (action.action in setOf(LumberAction.CUT_BRANCH, LumberAction.LOAD_SAWMILL))
         return listOf(SpatialControl(part.id, action, planes, null))
     val count = if (part.id == "pickup-log") 6 else 1
     return (0 until count).map { index ->

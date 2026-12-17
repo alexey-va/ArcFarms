@@ -38,19 +38,21 @@ internal class LumberTreeIndex(private val tasks: WorksiteTaskPort) {
         WorksiteAsyncBlockScanner(tasks).submit(world, chunks, { generation === request },
             { snapshot -> discover(snapshot, settings) },
             { result ->
-                result.onSuccess { candidates = it.candidates; report = it.report; ready = true }
+                result.onSuccess { candidates = it.candidates; report = it.report; ready = candidates.isNotEmpty() }
                 complete(result.map { it.candidates.size })
             })
     }
 
-    fun select(world: World, roundId: Long, complete: (Result<LumberTreeSnapshot?>) -> Unit) {
+    fun select(world: World, roundId: Long, resumeRoot: WorksitePosition? = null, complete: (Result<LumberTreeSnapshot?>) -> Unit) {
         val request = generation
-        val ordered = WorksitePlacementPlanner.seededOrder(candidates, roundId) { it.root.toPlacementPoint() }.iterator()
+        val ordered = if (resumeRoot == null)
+            WorksitePlacementPlanner.seededOrder(candidates, roundId) { it.root.toPlacementPoint() }.iterator()
+        else candidates.filter { resumeRoot in it.logs }.iterator()
         val token = tasks.lifecycleToken()
         fun attempt() {
             if (!ordered.hasNext()) { complete(Result.success(null)); return }
             val candidate = ordered.next()
-            val positions = (candidate.logs + candidate.leaves + candidate.clearance).distinct().iterator()
+            val positions = (candidate.logs + candidate.leaves + candidate.clearance).iterator()
             val captured = mutableListOf<LumberBlockSnapshot>()
             var valid = true
             tasks.capture(token, { generation === request }) {
@@ -60,10 +62,9 @@ internal class LumberTreeIndex(private val tasks: WorksiteTaskPort) {
                     else {
                         val block = world.getBlockAt(point.x, point.y, point.z)
                         when {
-                            point in candidate.clearance -> if (!fallPassable(block.type)) valid = false
-                            point in candidate.logs -> if (!isLog(block.type)) valid = false else captured += LumberBlockSnapshot(point, block.blockData.asString)
-                            point in candidate.leaves -> if (!isLeaves(block.type)) valid = false else captured += LumberBlockSnapshot(point, block.blockData.asString)
-                            block.type.isSolid -> valid = false
+                            captured.size < candidate.logs.size -> if (!isLog(block.type)) valid = false else captured += LumberBlockSnapshot(point, block.blockData.asString)
+                            captured.size < candidate.logs.size + candidate.leaves.size -> if (!isLeaves(block.type)) valid = false else captured += LumberBlockSnapshot(point, block.blockData.asString)
+                            !fallPassable(block.type) -> valid = false
                         }
                     }
                     !valid || !positions.hasNext()
@@ -84,7 +85,6 @@ internal class LumberTreeIndex(private val tasks: WorksiteTaskPort) {
     private fun discover(snapshot: WorksiteBlockSnapshot, settings: LumbermillSettings): Discovery {
         val b = settings.forest
         val found = mutableListOf<Candidate>()
-        val covered = mutableSetOf<WorksitePosition>()
         val roots = mutableListOf<WorksitePosition>()
         var tallTrunks = 0
         var clearCorridors = 0
@@ -94,12 +94,30 @@ internal class LumberTreeIndex(private val tasks: WorksiteTaskPort) {
             val point = WorksitePosition(settings.world, x, y, z)
             if (isLog(snapshot.type(point)) && snapshot.type(point.copy(y = y - 1)) in GROUND) roots += point
         }
-        fun owner(point: WorksitePosition): WorksitePosition? = roots.minWithOrNull(compareBy<WorksitePosition>(
-            { root -> val dx = point.x - root.x; val dz = point.z - root.z; dx * dx + dz * dz }, { it.x }, { it.z }, { it.y }))
-        for (x in b.minX..b.maxX) for (z in b.minZ..b.maxZ) for (y in b.minY..b.maxY) {
-            val root = WorksitePosition(settings.world, x, y, z)
-            if (root in covered || !isLog(snapshot.type(root))) continue
-            if (snapshot.type(root.copy(y = y - 1)) !in GROUND || !settings.worksite.contains(x, y, z)) continue
+        // Ownership is measured from the nearest physical column. All four columns of a
+        // full square share the NW root, including the case where no fall direction is safe.
+        val bases = roots.associateWithTo(linkedMapOf()) { it }
+        for (root in roots) {
+            if (bases[root] != root) continue
+            val square = listOf(root, root.copy(x = root.x + 1), root.copy(z = root.z + 1),
+                root.copy(x = root.x + 1, z = root.z + 1))
+            if (square.all { column -> bases[column] == column &&
+                    (0..9).all { dy -> snapshot.type(column.copy(y = root.y + dy)) == snapshot.type(root) } })
+                square.forEach { bases[it] = root }
+        }
+        val owners = mutableMapOf<Pair<Int, Int>, WorksitePosition>()
+        fun owner(point: WorksitePosition) = owners.getOrPut(point.x to point.z) {
+            // The first pass collects roots in x/z/y order, which also breaks distance ties.
+            bases.getValue(roots.minBy { column ->
+                val dx = point.x - column.x; val dz = point.z - column.z
+                dx * dx + dz * dz
+            })
+        }
+        for (root in roots) {
+            val x = root.x; val y = root.y; val z = root.z
+            if (bases[root] != root || !settings.worksite.contains(x, y, z)) continue
+            // A partial capture must not turn a wide trunk on a chunk seam into a thin one.
+            if ((-1..1).any { dx -> (-1..1).any { dz -> snapshot.type(root.copy(x = x + dx, z = z + dz)) == null } }) continue
             val trunk = (0..39).map { root.copy(y = y + it) }.takeWhile { isLog(snapshot.type(it)) }
             if (trunk.size < 10) continue // Two untouched stump blocks plus the machine's full-length stock.
             tallTrunks++
@@ -116,7 +134,8 @@ internal class LumberTreeIndex(private val tasks: WorksiteTaskPort) {
             }
             if (queue.isNotEmpty()) continue
             val leaves = mutableListOf<WorksitePosition>()
-            for (lx in x - 4..x + 4) for (lz in z - 4..z + 4) for (ly in y + 2..trunk.last().y + 5) {
+            val far = if (bases[root.copy(x = x + 1, z = z + 1)] == root) 5 else 4
+            for (lx in x - 4..x + far) for (lz in z - 4..z + far) for (ly in y + 2..trunk.last().y + 5) {
                 val point = WorksitePosition(settings.world, lx, ly, lz)
                 if (isLeaves(snapshot.type(point)) && owner(point) == root) leaves += point
             }
@@ -139,7 +158,6 @@ internal class LumberTreeIndex(private val tasks: WorksiteTaskPort) {
                 usableLogs++
                 Candidate(root, logs.toList(), leaves, dx, dz, LumberSceneGeometry.groundStock(directedTree), clearance)
             } ?: continue
-            covered += logs
             found += selected
             if (found.size == MAX_TREES) return Discovery(found, Report(roots.size, tallTrunks, clearCorridors, usableLogs, rejectedFallSamples.toList()))
         }

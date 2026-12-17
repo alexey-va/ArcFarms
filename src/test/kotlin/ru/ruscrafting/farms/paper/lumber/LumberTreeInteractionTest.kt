@@ -13,6 +13,8 @@ import org.bukkit.event.Event
 import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.block.BlockDamageEvent
+import org.bukkit.event.player.PlayerAnimationEvent
+import org.bukkit.event.player.PlayerAnimationType
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
@@ -28,6 +30,77 @@ import ru.ruscrafting.farms.paper.worksite.*
 import java.util.concurrent.CompletableFuture
 
 class LumberTreeInteractionTest : FunSpec({
+    test("a resumed corner finds its whole spruce after chunk load and takes both buttons on all faces") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val f = TreeInteractionFixture(paper, scan = true)
+            val player = f.player
+            val se = f.world.getBlockAt(139, 74, 202)
+            f.controller.onDamage(BlockDamageEvent(player, se, player.inventory.itemInMainHand, false)) shouldBe true
+            val saved = f.controller.state
+            saved.chopHits shouldBe 1
+            f.controller.tick(f.now)
+            f.controller.indexStatus shouldBe LumberIndexStatus.NO_LOADED_TREE
+
+            f.loadWideTree()
+            f.controller.onChunkChanged()
+            f.controller.tick(f.now)
+            val restored = f.controller.state
+            restored.tree?.trunkWidth shouldBe 2
+            restored.tree?.logs?.size shouldBe 44
+            restored.roundId shouldBe saved.roundId
+            restored.chopHits shouldBe 1
+            restored.contributors shouldBe saved.contributors
+
+            for ((i, face) in listOf(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST).withIndex()) {
+                player.gameMode = if (i < 2) org.bukkit.GameMode.SURVIVAL else org.bukkit.GameMode.CREATIVE
+                val block = f.world.getBlockAt(if (i in 1..2) 139 else 138, 74, if (i >= 2) 202 else 201)
+                player.teleport(block.location.clone().add(.5 + face.modX * 2, -1.0, .5 + face.modZ * 2))
+                val click = if (i % 2 == 0) Action.LEFT_CLICK_BLOCK else Action.RIGHT_CLICK_BLOCK
+                val axe = player.inventory.itemInMainHand
+                f.now += 400L
+                val offhand = PlayerInteractEvent(player, click, axe, block, face, EquipmentSlot.OFF_HAND)
+                f.controller.onInteract(offhand)
+                f.controller.state.chopHits shouldBe i + 1
+                val event = PlayerInteractEvent(player, click, axe, block, face, EquipmentSlot.HAND)
+                f.controller.onInteract(event) shouldBe true
+                f.controller.onDamage(BlockDamageEvent(player, block, axe, false))
+                f.controller.state.chopHits shouldBe i + 2
+                block.type shouldBe Material.OAK_LOG
+            }
+            f.controller.state.phase shouldBe LumberPhase.FALLING
+            f.now += 3_000
+            f.controller.tickFast()
+            f.controller.state.phase shouldBe LumberPhase.DELIMBING
+            f.controller.state.branches?.targets?.size shouldBe 3
+        }
+    }
+
+    test("a fifth chop waits for the full saved trunk and an off-arm swing never advances it") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val f = TreeInteractionFixture(paper, scan = true)
+            every { f.presentation.target(f.player) } returns LumberInput(LumberAction.CHOP_TREE)
+            val swing = mockk<PlayerAnimationEvent> {
+                every { player } returns f.player
+                every { animationType } returns PlayerAnimationType.OFF_ARM_SWING
+            }
+            f.controller.onSwing(swing) shouldBe false
+            f.controller.state.chopHits shouldBe 0
+            every { swing.animationType } returns PlayerAnimationType.ARM_SWING
+            repeat(5) {
+                f.controller.onSwing(swing) shouldBe true
+                f.now += 400L
+            }
+            f.controller.state.chopHits shouldBe 4
+            f.controller.state.phase shouldBe LumberPhase.CHOPPING
+            f.loadWideTree()
+            f.controller.tick(f.now)
+            f.controller.state.tree?.trunkWidth shouldBe 2
+            f.controller.onSwing(swing) shouldBe true
+            f.controller.state.chopHits shouldBe 5
+            f.controller.state.phase shouldBe LumberPhase.FALLING
+        }
+    }
+
     test("a solo worker with a full inventory gets one working axe after freeing a slot") {
         MockBukkitTestRuntime.open().use { paper ->
             val f = TreeInteractionFixture(paper, fullInventory = true)
@@ -143,7 +216,8 @@ class LumberTreeInteractionTest : FunSpec({
     }
 })
 
-private class TreeInteractionFixture(paper: MockBukkitTestRuntime, fullInventory: Boolean = false) {
+private class TreeInteractionFixture(paper: MockBukkitTestRuntime, fullInventory: Boolean = false, scan: Boolean = false) {
+    var now = 1_000L
     private val rules = LumbermillSettings()
     val world = paper.server.addSimpleWorld(rules.world)
     private val plugin = paper.createSimplePlugin("LumberTreeInput")
@@ -156,7 +230,7 @@ private class TreeInteractionFixture(paper: MockBukkitTestRuntime, fullInventory
         (0..9).map { LumberBlockSnapshot(root.copy(y = root.y + it), "minecraft:oak_log[axis=y]") },
         listOf(LumberBlockSnapshot(root.copy(x = 140, y = 82), "minecraft:oak_leaves[persistent=false]")))
     private val token = mockk<RuntimeTaskSupervisor.Token>()
-    private val tasks = mockk<WorksiteTaskPort>(relaxed = true) {
+    private val tasks = if (scan) immediateTreeTasks() else mockk<WorksiteTaskPort>(relaxed = true) {
         every { lifecycleToken() } returns token
         every { runSync(token, any()) } answers { secondArg<() -> Unit>().invoke(); true }
     }
@@ -169,10 +243,19 @@ private class TreeInteractionFixture(paper: MockBukkitTestRuntime, fullInventory
     }
     private val itemOwner = mockk<WorksiteServiceItemOwner>()
     private val items = WorksiteServiceItemController(plugin, itemOwner)
+    fun loadWideTree() {
+        for (x in 7..9) for (z in 11..13) world.getChunkAt(x, z)
+        for (x in 138..139) for (z in 201..202) {
+            world.getBlockAt(x, 72, z).type = Material.DIRT
+            for (y in 73..83) world.getBlockAt(x, y, z).type = Material.OAK_LOG
+            world.getBlockAt(x, 84, z).type = Material.OAK_LEAVES
+        }
+    }
+    val presentation = mockk<LumberPresentation>(relaxed = true) { every { target(any()) } returns null }
     val controller = LumberController(rules, "spawn", locale, access, audience,
         mockk<WorksiteStatePort>(relaxed = true) { every { persistAsync() } returns CompletableFuture.completedFuture(Unit) },
-        tasks, items, mockk<LumberPresentation>(relaxed = true) { every { target(any()) } returns null },
-        LumberEngine.start(LumberState(), tree, rules.cart, 0), { 1_000L }, mockk(relaxed = true), mockk(relaxed = true),
+        tasks, items, presentation,
+        LumberEngine.start(LumberState(), tree, rules.cart, 0), { now }, LumberTreeIndex(tasks), mockk(relaxed = true),
         network = mockk(relaxed = true), incidentTethers = mockk(relaxed = true),
     )
 

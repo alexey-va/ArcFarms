@@ -14,6 +14,7 @@ import org.bukkit.entity.Player
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.block.BlockDamageEvent
 import org.bukkit.event.player.PlayerAnimationEvent
+import org.bukkit.event.player.PlayerAnimationType
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.block.Action
 import org.bukkit.inventory.EquipmentSlot
@@ -66,6 +67,9 @@ internal class LumberController(
     val transitionPending: Boolean get() = pending
     private var incidentCommit: Pair<Long, CompletableFuture<Boolean>>? = null
     private var planning = false
+    private var resumeRoot = initial.tree?.root?.takeIf {
+        initial.phase == LumberPhase.CHOPPING && rules.worksite.contains(it.x, it.y, it.z)
+    }
     private var retryIndexAt = 0L
     private var lastPersistWarning = Long.MIN_VALUE
     private var visualTick = 0L
@@ -84,9 +88,7 @@ internal class LumberController(
 
     fun activate() {
         active = serverId == "spawn"
-        if (!active) return
-        beginIndex()
-        if (state != LumberState()) stage(state)
+        if (active && state != LumberState()) stage(state)
     }
 
     fun tick(now: Long) {
@@ -106,9 +108,11 @@ internal class LumberController(
             }
             return
         }
-        if (planning) return
-        if (!index.ready && now >= retryIndexAt) beginIndex()
-        if (committed.phase == LumberPhase.IDLE && index.ready && now >= retryIndexAt) beginRound()
+        if (planning || now < retryIndexAt) return
+        // Loaded-only capture must wait for a participant, including after a cold start.
+        if (committed.phase != LumberPhase.IDLE && (committed.phase != LumberPhase.CHOPPING || resumeRoot == null)) return
+        if (!index.ready) beginIndex()
+        if (index.ready) beginRound(if (committed.phase == LumberPhase.CHOPPING) resumeRoot else null)
     }
 
     fun tickFast() {
@@ -190,7 +194,7 @@ internal class LumberController(
     fun onInteract(event: PlayerInteractEvent): Boolean {
         if (event.action == Action.PHYSICAL) return false
         val left = event.action == Action.LEFT_CLICK_AIR || event.action == Action.LEFT_CLICK_BLOCK
-        val handled = event.hand == EquipmentSlot.HAND && handle(event.player, axeOnly = left, nativeBlock = event.clickedBlock.takeIf { left })
+        val handled = event.hand == EquipmentSlot.HAND && handle(event.player, axeOnly = left, nativeBlock = event.clickedBlock)
         if (!handled && (left || event.item?.type?.name?.endsWith("_AXE") != true ||
                 !eligible(event.player) || event.clickedBlock?.let(::protectedTimber) != true)) return false
         event.isCancelled = true
@@ -200,7 +204,8 @@ internal class LumberController(
 
     fun onDisplayInteract(player: Player): Boolean = handle(player, axeOnly = false)
 
-    fun onSwing(event: PlayerAnimationEvent): Boolean = handle(event.player, axeOnly = true)
+    fun onSwing(event: PlayerAnimationEvent): Boolean =
+        event.animationType == PlayerAnimationType.ARM_SWING && handle(event.player, axeOnly = true)
 
     fun onMove(player: Player): Boolean {
         if (!eligible(player)) {
@@ -236,6 +241,11 @@ internal class LumberController(
             return true
         }
         if (pending) return true
+        // Never start a fall from the saved quarter while its full footprint is still loading.
+        if (resumeRoot != null && input.action == LumberAction.CHOP_TREE && committed.chopHits + 1 >= rules.chopHits) {
+            taskHint(player, MessageKey.LUMBER_WAIT)
+            return true
+        }
         val now = clock()
         if (now - (lastActions[player.uniqueId] ?: Long.MIN_VALUE / 2) < rules.actionCooldownMillis) return true
         if (!withinActionReach(player, input)) return true
@@ -293,11 +303,12 @@ internal class LumberController(
         }
     }
 
-    private fun beginRound() {
+    private fun beginRound(resume: WorksitePosition?) {
         val world = Bukkit.getWorld(rules.world) ?: return
         planning = true
-        index.select(world, committed.roundId + 1) { result ->
+        index.select(world, committed.roundId + 1, resume) { result ->
             planning = false
+            if (resume != null && (state.phase != LumberPhase.CHOPPING || state.tree?.root != resume)) return@select
             val tree = result.getOrNull()
             if (tree == null) {
                 indexStatus = if (index.report.roots > 0) LumberIndexStatus.NO_SAFE_TREE else LumberIndexStatus.NO_LOADED_TREE
@@ -306,12 +317,14 @@ internal class LumberController(
                 index.clear()
                 retryIndexAt = clock() + 10_000L
                 result.exceptionOrNull()?.let { storage.log(Level.WARNING, "Lumber tree validation failed: world=${rules.world}; retry=10s", it) }
-                participants().forEach { audience.sendActionBar(it, MessageKey.LUMBER_NO_TREE) }
+                if (resume == null) participants().forEach { audience.sendActionBar(it, MessageKey.LUMBER_NO_TREE) }
                 return@select
             }
             // The first leash pickup starts at the actual fallen stem.
             cartHome = LumberSceneGeometry.groundStock(tree)
-            stage(LumberEngine.start(committed, tree, cartHome, clock()))
+            resumeRoot = null
+            if (resume == null) stage(LumberEngine.start(committed, tree, cartHome, clock()))
+            else if (tree != state.tree) stage(state.copy(tree = tree, cart = cartHome, progressVersion = state.progressVersion + 1))
         }
     }
 
@@ -490,7 +503,10 @@ internal class LumberController(
         val crossing = committed.phase.inYard && (player.location.x < 217 || player.location.z >= 203)
         val hint = if (crossing) MessageKey.LUMBER_CROSS_BRIDGE_HINT else hintKey(playerId)
         val target = when (committed.phase) {
-            LumberPhase.CHOPPING -> committed.tree?.root?.let { LumberPose(it.world, it.x + .5, it.y + 1.0, it.z + .5) }
+            LumberPhase.CHOPPING -> committed.tree?.let { tree ->
+                val root = tree.root
+                LumberPose(root.world, root.x + tree.trunkWidth * .5, root.y + 1.0, root.z + tree.trunkWidth * .5)
+            }
             LumberPhase.DELIMBING -> committed.tree?.let(LumberSceneGeometry::branchTargets)?.getOrNull(
                 committed.branches?.targets?.indexOfFirst { it.status != ObjectiveTargetStatus.COMPLETED } ?: 0)
             LumberPhase.LOADING_CART -> committed.tree?.let(LumberSceneGeometry::felledStock)

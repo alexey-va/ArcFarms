@@ -6,6 +6,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.floats.plusOrMinus
 import org.joml.Vector3f
+import ru.ruscrafting.farms.domain.lumber.LumberAction
 import ru.ruscrafting.farms.domain.lumber.LumberBlockSnapshot
 import ru.ruscrafting.farms.domain.lumber.LumberPhase
 import ru.ruscrafting.farms.domain.lumber.LumberPose
@@ -20,6 +21,59 @@ import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillController
 class LumberSceneGeometryTest : FunSpec({
     val root = WorksitePosition("rc_atelier_cedar_sawmill", 140, 72, 204)
     val tree = LumberTreeSnapshot(root, (0..11).map { LumberBlockSnapshot(root.copy(y = root.y + it), "minecraft:oak_log[axis=y]") }, emptyList())
+    val wide = tree.copy(logs = tree.logs.flatMap { log ->
+        (0..3).map { i -> log.copy(position = log.position.copy(x = root.x + i % 2, z = root.z + i / 2)) }
+    })
+
+    test("a broad trunk is notched along all outside faces and throws chips clear of every column") {
+        val state = LumberState(phase = LumberPhase.CHOPPING, tree = wide, chopHits = 3)
+        val view = LumberVisualView(state, 0, emptySet(), 0, 0, chopHitAgeTicks = 0)
+        val pieces = LumberChopGeometry.tree(view)
+        val cuts = pieces.filter { it.block == "minecraft:stripped_oak_log[axis=y]" }
+        val midX = root.x + 1f
+        val midZ = root.z + 1f
+        for (side in listOf(-1, 1)) {
+            cuts.count { it.size.x < .01f && (it.center.x - midX) * side > .5f } shouldBe 12
+            cuts.count { it.size.z < .01f && (it.center.z - midZ) * side > .5f } shouldBe 12
+        }
+        pieces.all { it.highlight } shouldBe true
+        LumberChopGeometry.chips(view).map { chip ->
+            val x = chip.center.x - midX
+            val z = chip.center.z - midZ
+            (maxOf(kotlin.math.abs(x), kotlin.math.abs(z)) > 1.08f) shouldBe true
+            x.toInt() to z.toInt()
+        }.toSet().size shouldBe 8
+    }
+
+    test("the whole broad tree clears its stump, exposes three branches and yields one centered stock in every direction") {
+        for ((dx, dz) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+            val directed = wide.copy(fallX = dx, fallZ = dz)
+            fun sample(phase: LumberPhase, age: Int = 0) = LumberSceneGeometry.sample(
+                LumberVisualView(LumberState(phase = phase, tree = directed), age, emptySet(), 0, 0))
+            val swept = LumberSceneGeometry.fallCollisionCells(directed)
+            val stump = directed.logs.filter { it.position.y < root.y + 2 }
+            stump.size shouldBe 8
+            stump.none { it.position in swept } shouldBe true
+            val landed = sample(LumberPhase.FALLING, LumberSceneGeometry.FALL_TICKS)
+            landed.size shouldBe directed.logs.size - stump.size
+            landed.all { part ->
+                root.copy(x = part.center.x.toInt(), y = part.center.y.toInt(), z = part.center.z.toInt()) in swept
+            } shouldBe true
+            landed.minOf { it.center.y } shouldBe (root.y + .5f plusOrMinus .0001f)
+            landed.maxOf { it.center.y } shouldBe (root.y + 1.5f plusOrMinus .0001f)
+            val branches = sample(LumberPhase.DELIMBING).filter { it.action?.action == LumberAction.CUT_BRANCH }
+            branches.size shouldBe 3
+            val stock = LumberSceneGeometry.felledStock(directed)
+            fun across(part: LumberSceneGeometry.Part) = (part.center.x - stock.x) * dz - (part.center.z - stock.z) * dx
+            branches.all { kotlin.math.abs(across(it)) in 1.3..1.5 } shouldBe true
+            val stem = sample(LumberPhase.LOADING_CART)
+            stem.all { it.action?.action == LumberAction.LOAD_CART } shouldBe true
+            stem.sumOf { it.size.y.toDouble() } shouldBe (LumberSceneGeometry.STOCK_LENGTH plusOrMinus .0001)
+            stem.all { kotlin.math.abs(across(it)) < .0001 && kotlin.math.abs(it.center.y - stock.y) < .0001 } shouldBe true
+            val start = stem.minOf { (it.center.x - stock.x) * dx + (it.center.z - stock.z) * dz - it.size.y / 2 }
+            start shouldBe (-LumberSceneGeometry.STOCK_LENGTH / 2 plusOrMinus .0001)
+        }
+    }
 
     test("fall starts at captured blocks and lands away from the two-block visible stump") {
         fun parts(age: Int) = LumberSceneGeometry.sample(LumberVisualView(LumberState(phase = LumberPhase.FALLING, tree = tree), age, emptySet(), 0, 0))
@@ -34,6 +88,31 @@ class LumberSceneGeometryTest : FunSpec({
         LumberSceneGeometry.fallCollisionCells(tree).any {
             it.x == root.x && it.z == root.z && it.y < root.y + 2
         } shouldBe false
+    }
+
+    test("northward clearance includes the third branch tip beside the log, but not the next cell") {
+        for (trunk in listOf(tree, wide)) {
+            val cells = LumberSceneGeometry.fallCollisionCells(trunk.copy(fallX = 0, fallZ = -1))
+            val third = root.copy(x = root.x - 1, z = root.z - 6)
+            (third in cells) shouldBe true
+            (third.copy(y = root.y + 1) in cells) shouldBe true
+            (third.copy(x = root.x - 2) in cells) shouldBe false
+        }
+    }
+
+    test("landing clears low foliage from branch targets but keeps the crown until trimming") {
+        for (trunk in listOf(tree, wide)) {
+            val leaves = listOf(5, 7, 11).map { dy ->
+                LumberBlockSnapshot(root.copy(y = root.y + dy, z = root.z - 1), "minecraft:spruce_leaves")
+            }
+            val topped = trunk.copy(leaves = leaves)
+            fun foliage(phase: LumberPhase, age: Int) = LumberSceneGeometry.sample(LumberVisualView(
+                LumberState(phase = phase, tree = topped), age, emptySet(), 0, 0)).filter { it.block == "minecraft:spruce_leaves" }
+            foliage(LumberPhase.FALLING, 0).count { it.size.x == 1f } shouldBe 3
+            foliage(LumberPhase.FALLING, 52).count { it.size.x in .01f.. .99f } shouldBe 2
+            foliage(LumberPhase.DELIMBING, 0).single().size shouldBe Vector3f(1f)
+            foliage(LumberPhase.LOADING_CART, 0) shouldBe emptyList()
+        }
     }
 
     test("outdoor transfer meets every exact saw input section without changing stock length") {

@@ -588,7 +588,10 @@ moving the workpiece. Motion and transport are never interrupted by this route.
 
 Trees and cargo are private packet displays. The selected tree is replaced by
 a private glowing clone during chopping, with a notch, recoil and wood chips
-on accepted hits. Falling leaves a two-block stump. These are per-viewer block
+on accepted hits. A 2×2 trunk is one target from every side. Either mouse
+button with the work axe counts toward the same five hits. A recovered chop
+uses the current trunk and crown without discarding the crew's progress.
+Falling leaves a two-block-high stump. These are per-viewer block
 overlays; no terrain blocks are written. The roof-mounted crane works below the
 existing ceiling and moves the sawn stack from the west receiving table into
 the warehouse. Players do not carry the boards.

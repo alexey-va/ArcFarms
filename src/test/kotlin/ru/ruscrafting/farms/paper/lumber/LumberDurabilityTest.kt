@@ -54,11 +54,18 @@ class LumberDurabilityTest : FunSpec({
                 every { identity(any()) } returns axeIdentity
             }
             val masks = mockk<LumberBlockMask>(relaxed = true)
+            val index = mockk<LumberTreeIndex> {
+                every { ready } returns true
+                every { select(world, any(), root, any()) } answers {
+                    lastArg<(Result<LumberTreeSnapshot?>) -> Unit>()(Result.success(tree))
+                }
+            }
             val controller = LumberController(rules, "spawn", mockk(relaxed = true), mockk(relaxed = true),
-                mockk(relaxed = true), storage, tasks, items, scene, initial, { now }, mockk(relaxed = true), masks,
+                mockk(relaxed = true), storage, tasks, items, scene, initial, { now }, index, masks,
                 network = mockk(relaxed = true), incidentTethers = mockk(relaxed = true))
             controller.activate()
             writes.removeFirst().complete(Unit)
+            controller.tick(now) // Finish revalidating the restored tree before exercising storage retries.
             val breaking = BlockBreakEvent(world.getBlockAt(139, 74, 202), player)
             controller.onBreakHigh(breaking) shouldBe true
             controller.state.chopHits shouldBe 1

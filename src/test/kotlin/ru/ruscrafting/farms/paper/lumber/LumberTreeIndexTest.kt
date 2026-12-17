@@ -1,5 +1,6 @@
 package ru.ruscrafting.farms.paper.lumber
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -9,6 +10,8 @@ import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.LumbermillSettings
 import ru.ruscrafting.farms.domain.lumber.LumberPose
+import ru.ruscrafting.farms.domain.lumber.LumberState
+import ru.ruscrafting.farms.domain.lumber.LumberStateValidation
 import ru.ruscrafting.farms.domain.lumber.LumberTreeSnapshot
 import ru.ruscrafting.farms.paper.RuntimeTaskSupervisor
 import ru.ruscrafting.farms.paper.lumber.scene.LumberSceneGeometry
@@ -16,6 +19,41 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import java.util.concurrent.CompletableFuture
 
 class LumberTreeIndexTest : FunSpec({
+    test("a broad spruce is one candidate and a missing log invalidates the whole tree") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val rules = LumbermillSettings()
+            val world = paper.server.addSimpleWorld(rules.world)
+            for (x in 5..9) for (z in 10..14) world.getChunkAt(x, z)
+            for (x in 104..105) for (z in 212..213) {
+                world.getBlockAt(x, 72, z).type = Material.GRASS_BLOCK
+                for (y in 73..87) world.getBlockAt(x, y, z).type = Material.SPRUCE_LOG
+                world.getBlockAt(x, 88, z).type = Material.SPRUCE_LEAVES
+            }
+            world.getBlockAt(109, 85, 213).type = Material.SPRUCE_LEAVES
+            val index = LumberTreeIndex(immediateTreeTasks())
+            var count = -1
+            index.rebuild(world, rules) { count = it.getOrThrow() }
+            count shouldBe 1
+            var tree: LumberTreeSnapshot? = null
+            index.select(world, 11) { tree = it.getOrThrow() }
+            val selected = requireNotNull(tree)
+            selected.root shouldBe ru.ruscrafting.farms.domain.worksite.WorksitePosition(rules.world, 104, 73, 212)
+            selected.trunkWidth shouldBe 2
+            val oldColumn = selected.root.copy(x = 105, z = 213)
+            index.select(world, 11, oldColumn) { it.getOrThrow() shouldBe selected }
+            index.select(world, 11, oldColumn.copy(x = 108)) { it.getOrThrow() shouldBe null }
+            selected.logs.size shouldBe 60
+            selected.leaves.size shouldBe 5
+            selected.maskedBlocks.size shouldBe 57
+            LumberStateValidation.validate(LumberState(tree = selected))
+            val narrow = selected.copy(logs = selected.logs.filter { it.position.x == 104 && it.position.z == 212 })
+            shouldThrow<IllegalArgumentException> { LumberStateValidation.validate(LumberState(tree = narrow)) }
+            world.getBlockAt(105, 78, 213).type = Material.AIR
+            index.select(world, 11) { tree = it.getOrThrow() }
+            tree shouldBe null
+        }
+    }
+
     test("captured forest discover and select accept the existing north-falling tree without a separate cart footprint") {
         MockBukkitTestRuntime.open().use { paper ->
             val captured = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(
@@ -33,17 +71,7 @@ class LumberTreeIndexTest : FunSpec({
                         block[3].asString.substringAfter(':').substringBefore('[').uppercase())
                 }
             }
-            val token = mockk<RuntimeTaskSupervisor.Token>()
-            val tasks = mockk<WorksiteTaskPort>(relaxed = true) {
-                every { lifecycleToken() } returns token
-                every { runAsync(token, any()) } answers { secondArg<() -> Unit>().invoke(); true }
-                every { runSync(token, any()) } answers { secondArg<() -> Unit>().invoke(); true }
-                every { capture(token, any(), any()) } answers {
-                    val valid = secondArg<() -> Boolean>(); val step = thirdArg<() -> Boolean>()
-                    while (valid() && !step()) Unit
-                    CompletableFuture.completedFuture(Unit)
-                }
-            }
+            val tasks = immediateTreeTasks()
             val rules = LumbermillSettings().copy(forest = CuboidBounds(135, 71, 160, 147, 92, 215))
             val index = LumberTreeIndex(tasks)
             var count = 0
@@ -61,6 +89,7 @@ class LumberTreeIndexTest : FunSpec({
             selected!!.fallZ shouldBe -1
             val stock = LumberSceneGeometry.felledStock(selected!!)
             selected!!.cartHome shouldBe stock.copy(y = selected!!.root.y.toDouble())
+            selected!!.trunkWidth shouldBe 1
             selected!!.logs.size shouldBe 15
             selected!!.leaves.size shouldBe 114
             val brush = ru.ruscrafting.farms.domain.worksite.WorksitePosition(worldName, 139, 76, 200)
@@ -90,17 +119,7 @@ class LumberTreeIndexTest : FunSpec({
             world.getBlockAt(110, 73, 178).type = Material.STONE
             // Third clearance cell belongs to a neighbour; it is above both the cart and the worker.
             world.getBlockAt(110, 75, 184).type = Material.OAK_LEAVES
-            val token = mockk<RuntimeTaskSupervisor.Token>()
-            val tasks = mockk<WorksiteTaskPort>(relaxed = true) {
-                every { lifecycleToken() } returns token
-                every { runAsync(token, any()) } answers { secondArg<() -> Unit>().invoke(); true }
-                every { runSync(token, any()) } answers { secondArg<() -> Unit>().invoke(); true }
-                every { capture(token, any(), any()) } answers {
-                    val valid = secondArg<() -> Boolean>(); val step = thirdArg<() -> Boolean>()
-                    while (valid() && !step()) Unit
-                    CompletableFuture.completedFuture(Unit)
-                }
-            }
+            val tasks = immediateTreeTasks()
             val pose = LumberPose("cedar", 114.5, 73.0, 183.5)
             val rules = LumbermillSettings(world = "cedar", forest = CuboidBounds(105, 70, 175, 120, 87, 190),
                 worksite = CuboidBounds(100, 64, 170, 130, 100, 195), cart = pose, warehouse = pose)
@@ -136,3 +155,17 @@ class LumberTreeIndexTest : FunSpec({
         }
     }
 })
+
+internal fun immediateTreeTasks(): WorksiteTaskPort {
+    val token = mockk<RuntimeTaskSupervisor.Token>()
+    return mockk<WorksiteTaskPort>(relaxed = true) {
+        every { lifecycleToken() } returns token
+        every { runAsync(token, any()) } answers { secondArg<() -> Unit>().invoke(); true }
+        every { runSync(token, any()) } answers { secondArg<() -> Unit>().invoke(); true }
+        every { capture(token, any(), any()) } answers {
+            val valid = secondArg<() -> Boolean>(); val step = thirdArg<() -> Boolean>()
+            while (valid() && !step()) Unit
+            CompletableFuture.completedFuture(Unit)
+        }
+    }
+}
