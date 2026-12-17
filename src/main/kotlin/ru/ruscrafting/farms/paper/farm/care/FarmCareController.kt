@@ -10,6 +10,7 @@ import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.Sound
+import org.bukkit.block.Block
 import org.bukkit.entity.Entity
 import org.bukkit.entity.EntityType
 import org.bukkit.entity.FishHook
@@ -36,12 +37,10 @@ import ru.ruscrafting.farms.domain.FarmCarePlanner
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareTarget
 import ru.ruscrafting.farms.domain.FarmCareType
-import ru.ruscrafting.farms.domain.FarmMachinePlanner
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.domain.FarmPollenCharges
 import ru.ruscrafting.farms.domain.FarmPlotPosition
-import ru.ruscrafting.farms.domain.FarmSeederStage
 import ru.ruscrafting.farms.domain.FarmShiftEngine
 import ru.ruscrafting.farms.domain.FarmShiftEvent
 import ru.ruscrafting.farms.domain.seederStage
@@ -112,7 +111,7 @@ internal class FarmCareController(
     )
     private val irrigation = FarmIrrigationController(settings, debug, audience, transitions)
     private val seederRig = FarmSeederRigManager(plugin, displays)
-    private val machineBlocks = FarmMachineBlockProcessor(ledger)
+    private val seederWork = FarmSeederWork(FarmMachineBlockProcessor(ledger), presentation, locale, access, audience, transitions)
     private val entities = mutableMapOf<FarmCareEntityKey, MutableSet<UUID>>()
     private val animalFollowers = mutableMapOf<FarmCareEntityKey, UUID>()
     private val reconciledSequences = mutableMapOf<String, Long>()
@@ -143,6 +142,7 @@ internal class FarmCareController(
         removeEntities(FarmCareEntityKey(zoneId, targetId), reason)
 
     fun releasePlayer(player: Player, reason: String) {
+        seederRig.releaseDriver(player)
         moles.releasePlayer(player, reason)
         scarecrows.releasePlayer(player, reason)
         animalFollowers.filterValues { it == player.uniqueId }.keys.toList().forEach { key ->
@@ -336,6 +336,7 @@ internal class FarmCareController(
             audience.sendChat(player, MessageKey.ZONE_LOCKED)
             return
         }
+        if (role == FarmCareRole.SEEDER_HORSE && markSeederPlot(player, null)) return
         if (!access.allowInteraction(
                 "farm-care-target:$zoneId:$targetId:${player.uniqueId}", runtime.settings.inputCooldowns.careTargetMillis,
             )) return
@@ -558,8 +559,17 @@ internal class FarmCareController(
         return when (rig.role(player)) {
             FarmSeederRole.BOARD -> rig.horse.location
             FarmSeederRole.JOIN_HELPER -> rig.seats.values.firstOrNull { it.isValid && it.passengers.isEmpty() }?.location
+            FarmSeederRole.DRIVE -> rig.guidance.destination(runtime, player.uniqueId, clock())
             else -> null
         }
+    }
+
+    fun markSeederPlot(player: Player, clicked: Block?): Boolean {
+        val seat = player.vehicle as? Interaction ?: return false
+        val id = identity(seat)?.takeIf { it.role == FarmCareRole.SEEDER_HORSE } ?: return false
+        val runtime = runtimes().firstOrNull { it.settings.id == id.zoneId && it.state.sequence == id.sequence } ?: return false
+        val rig = seeder(runtime) ?: return false
+        return seat in rig.seats.values && seederWork.mark(runtime, rig, player, clicked, clock())
     }
 
     private fun ensureFarmCareTarget(runtime: FarmRuntime, target: FarmCareTarget) {
@@ -850,54 +860,16 @@ internal class FarmCareController(
         }
         if (actor == null) {
             if (horse.isAware) horse.isAware = false
+            seederRig.park(key)
             return
         }
-        if (!actor.isOnline || !access.hasAccess(actor, runtime.settings.permission) ||
-            !runtime.region.contains(actor.location) || access.isAdminEditing(actor)) {
+        if (!seederWork.eligible(runtime, actor)) {
             horse.eject()
+            seederRig.park(key)
             return
         }
-        val sections = seederRig.update(runtime, key, rig).filter { position ->
-            runtime.region.contains(Location(runtime.region.world, position.x, position.y, position.z))
-        }
-        if (sections.isEmpty() || !processField) return
-        val participants = rig.riders().filterTo(linkedSetOf()) { player ->
-            player.isOnline && !access.isAdminEditing(player) && access.hasAccess(player, runtime.settings.permission) &&
-                runtime.region.contains(player.location)
-        }
-        if (participants.isEmpty()) return
-        val stage = requireNotNull(runtime.state.seederStage())
-        val candidates = when (stage) {
-            FarmSeederStage.TILLING -> runtime.state.preparationPatch.filterNot(runtime.state.tilledPlots::contains)
-            FarmSeederStage.PLANTING -> runtime.state.tilledPlots.filterNot(runtime.state.plantedPlots::contains)
-        }
-        val reachable = FarmMachinePlanner.plotsInWorkingRadius(
-            candidates = candidates,
-            machines = sections,
-            radius = runtime.settings.seederWorkingRadius,
-        )
-        val mutation = when (stage) {
-            FarmSeederStage.TILLING -> machineBlocks.till(
-                runtime.settings.id,
-                reachable,
-                runtime.settings.seederBlocksPerUpdate,
-            )
-            FarmSeederStage.PLANTING -> machineBlocks.restoreRecordedCrops(
-                runtime.settings.id,
-                reachable,
-                runtime.settings.seederBlocksPerUpdate,
-                runtime.state.preparationCrop?.let(MaterialRules::material),
-            )
-        }
-        if (mutation.processed.isNotEmpty()) {
-            presentation.machineSwath(runtime, mutation.processed, stage)
-            transitions.apply(
-                runtime,
-                FarmShiftEngine.workSeeder(runtime.state, mutation.processed, participants.mapTo(linkedSetOf(), Player::getUniqueId)),
-                actor,
-            )
-        }
-        if (runtime.state.phase != FarmPhase.CARE || runtime.state.careType != FarmCareType.SEEDER || !horse.isValid) return
+        val sections = seederRig.update(runtime, key, rig, actor)
+        if (processField) seederWork.pass(runtime, rig, actor, sections, clock())
     }
 
     fun updateDisease(runtime: FarmRuntime, now: Long) = disease.update(runtime, now)

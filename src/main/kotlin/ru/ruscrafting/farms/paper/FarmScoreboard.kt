@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component
 import org.bukkit.command.CommandSender
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.domain.FarmCareType
+import ru.ruscrafting.farms.domain.FarmHarvestBatch
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmSeederStage
@@ -49,6 +50,13 @@ internal class FarmScoreboardRenderer(
             add(locale.renderPath("scoreboard.objective-line", audience, mapOf("objective" to objective(view, audience))))
             if (view.phase == FarmPhase.INCIDENT && view.incidentType == FarmIncidentType.MARKET && !view.marketAccepted) {
                 add(locale.renderPath("scoreboard.market-pending", audience))
+            } else if (view.phase == FarmPhase.HARVESTING && view.total > 150) {
+                val batch = FarmHarvestBatch.at(view.done, view.total)
+                val line = locale.renderPath("farm.batch-progress", audience, mapOf(
+                    "batch" to locale.text(batch.number), "batches" to locale.text(batch.count),
+                    "done" to locale.text(batch.collected), "total" to locale.text(batch.size),
+                ))
+                add(locale.renderPath("scoreboard.hint-line", audience, mapOf("hint" to line)))
             } else {
                 add(locale.renderPath(
                     "scoreboard.progress",

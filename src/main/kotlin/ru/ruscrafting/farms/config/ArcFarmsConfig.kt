@@ -230,6 +230,7 @@ data class FarmZoneSettings(
     val rareOrderChancePercent: Int,
     val orders: List<FarmOrderSettings>,
     val protectWorld: Boolean = false,
+    val harvestWorkers: Boolean = false,
     val droughtWaterRadius: Int = 5,
     val droughtWaterSettleTicks: Long = 21L,
     val placementReceivingExclusionPadding: Double = 1.5,
@@ -1942,7 +1943,7 @@ class ArcFarmsConfig private constructor(
                         20.0,
                     ),
                     nightPatrolHeldItem = materialName(
-                        section.string("special-incidents.night-shift.patrols.held-item", "TORCH"),
+                        section.string("special-incidents.night-shift.patrols.held-item", "LANTERN"),
                     ),
                     nightPatrolLightLevel = section.int("special-incidents.night-shift.patrols.light-level", 15)
                         .checked("special-incidents.night-shift.patrols.light-level", 0, 15),
@@ -2196,6 +2197,7 @@ class ArcFarmsConfig private constructor(
                     proceduralCareFixtures = section.boolean("procedural-care-fixtures", true),
                     careVisuals = careVisuals,
                     showContractCustomer = section.boolean("contract-scene.show-customer", true),
+                    harvestWorkers = section.boolean("contract-scene.harvest-workers", false),
                     contractCartVisual = contractCartVisual,
                     music = FarmMusicSettings(
                         enabled = section.boolean("music.enabled", false),

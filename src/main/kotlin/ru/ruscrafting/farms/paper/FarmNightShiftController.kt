@@ -6,7 +6,6 @@ import org.bukkit.Chunk
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
-import org.bukkit.Particle
 import org.bukkit.WeatherType
 import org.bukkit.attribute.Attribute
 import org.bukkit.block.Block
@@ -24,6 +23,7 @@ import org.bukkit.plugin.Plugin
 import ru.ruscrafting.farms.config.FarmSpecialIncidentSettings
 import ru.ruscrafting.farms.domain.FarmPlayerTimeTransition
 import ru.ruscrafting.farms.domain.FarmPointPosition
+import ru.ruscrafting.farms.paper.farm.incident.special.FarmNightShiftEffects
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
 import java.util.UUID
 import kotlin.math.cos
@@ -157,19 +157,7 @@ internal class FarmNightShiftController(
             }
             patrol.fireTicks = 0
             updateLight(key, patrol, region, settings.nightPatrolLightLevel)
-            if (particles) {
-                players.filter { it.world == patrol.world }.forEach { player ->
-                    player.spawnParticle(
-                        Particle.SMALL_FLAME,
-                        patrol.location.clone().add(0.25, 1.25, 0.0),
-                        1,
-                        0.04,
-                        0.06,
-                        0.04,
-                        0.0,
-                    )
-                }
-            }
+            if (particles) FarmNightShiftEffects.lantern(patrol, players, settings.nightPatrolHeldItem)
             active++
         }
         return FarmNightShiftSyncResult(active, spawned, removed)

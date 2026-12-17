@@ -394,7 +394,7 @@ class ArcFarmsService(
     fun onInteractEntityLowest(event: PlayerInteractEntityEvent) = farm.events.onInteractEntityLowest(event)
     fun onInteractEntity(event: PlayerInteractEntityEvent) = worksiteEvents.onInteractEntity(event) { farm.events.onInteractEntity(event) }
     fun onAttackEntity(event: PrePlayerAttackEntityEvent) = farm.events.onSeederAttack(event) || worksiteEvents.onAttackEntity(event)
-    internal fun farmListeners() = listOf(farm.boundaries, farm.playerProtection)
+    internal fun farmListeners() = listOf(farm.boundaries, farm.playerProtection, farm.workerProtection)
     fun onVehicleEnter(event: VehicleEnterEvent) = farm.events.onVehicleEnter(event)
     fun onDismount(event: EntityDismountEvent) = farm.events.onDismount(event)
     fun onEntityDamage(event: EntityDamageEvent) = worksiteEvents.onEntityDamage(event) { farm.events.onEntityDamage(event) }
@@ -457,6 +457,8 @@ class ArcFarmsService(
                 "stage=${state.seederStage() ?: "none"} tilled=${state.preparationProgress}/${state.preparationRequired} " +
                 "planted=${state.plantingProgress}/${state.preparationRequired}")
             if (state.seederStage() != null) add(farm.seederDiagnostics(runtime))
+            if (runtime.settings.harvestWorkers) add("harvest_workers=" + farm.workerDiagnostics(runtime))
+            if (state.incidentType == ru.ruscrafting.farms.domain.FarmIncidentType.BOAR_BREAKOUT) add(farm.boarDiagnostics(runtime))
         }
     }
 

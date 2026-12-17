@@ -8,9 +8,49 @@ import org.joml.Vector3f
 import ru.ruscrafting.farms.domain.FarmSeederFormation
 import ru.ruscrafting.farms.domain.FarmSeederStage
 import kotlin.math.cos
+import kotlin.math.abs
 import kotlin.math.sin
 
 class FarmImplementModelTest : FunSpec({
+    test("the driver's translucent guide spans each real working radius and leaves gaps between isolated lanes") {
+        fun ranges(radius: Double, spacing: Double, mask: Int) =
+            FarmImplementModel.swath(FarmSeederStage.TILLING, spacing, 3, radius, mask).chunked(3).map { group ->
+                group.all { part -> part.material == Material.YELLOW_STAINED_GLASS && part.corners().all { it.z > 0 } } shouldBe true
+                val corners = group.flatMap { it.corners() }
+                corners.minOf { it.x } to corners.maxOf { it.x }
+            }
+        val full = ranges(8.0, 1.4, 7).single()
+        (abs(full.first + 9.4f) < .001f && abs(full.second - 9.4f) < .001f) shouldBe true
+        ranges(1.0, 3.0, 7) shouldBe listOf(-4f to -2f, -1f to 1f, 2f to 4f)
+        ranges(1.0, 3.0, 1) shouldBe listOf(2f to 4f)
+        ranges(1.0, 3.0, 0) shouldBe emptyList()
+        FarmImplementModel.swath(FarmSeederStage.PLANTING, .6, 1, 1.0, 1)
+            .all { it.material == Material.LIME_STAINED_GLASS } shouldBe true
+    }
+
+    test("wheel faces roll by distance in reverse and round the yaw seam without moving the axle") {
+        val parts = FarmImplementModel.parts(FarmSeederStage.TILLING, 2.5, 1.4, 3)
+        val rotors = parts.filter { it.axleX != null }
+        rotors.size shouldBe 4
+        val travel = FarmWheelTravel()
+        travel.move(0.0, Math.PI / 4, 0f, 0f)
+        for (part in rotors) {
+            val angle = travel.angle(requireNotNull(part.axleX))
+            (abs(angle - Math.PI / 2) < .0001) shouldBe true
+            val rolled = part.copy(transform = part.rolling(angle, 2.5))
+            val center = rolled.at(.5f, .5f, .5f)
+            (abs(center.x - requireNotNull(part.axleX)) < .001f && abs(center.y - .5f) < .001f) shouldBe true
+            val z = if (part.material == Material.COPPER_BLOCK) -2.38f else -2.5f
+            (abs(center.z - z) < .001f) shouldBe true
+            rolled.corners().all { it.y in 0f..1f } shouldBe true
+        }
+        travel.move(0.0, -Math.PI / 4, 0f, 0f)
+        travel.angle(1f) shouldBe 0f
+        travel.move(0.0, 0.0, 179f, -179f)
+        (abs(travel.angle(1f) - Math.toRadians(4.0)) < .0001) shouldBe true
+        travel.angle(1f) shouldBe -travel.angle(-1f)
+    }
+
     test("tilling and planting keep the same seats and replace every share with a grain feed") {
         val plough = FarmImplementModel.parts(FarmSeederStage.TILLING, 2.5, 1.4, 3)
         val drill = FarmImplementModel.parts(FarmSeederStage.PLANTING, 2.5, 1.4, 3)

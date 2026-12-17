@@ -1,13 +1,36 @@
 package ru.ruscrafting.farms.domain
 
-import ru.ruscrafting.farms.domain.worksite.WorksiteDeterministicSeed
-
 import ru.ruscrafting.farms.domain.placement.WorksitePlacementPlanner
 import ru.ruscrafting.farms.domain.placement.WorksitePlacementProfiles
 import ru.ruscrafting.farms.domain.placement.WorksitePlacementRequest
+import ru.ruscrafting.farms.domain.worksite.WorksiteDeterministicSeed
+
+enum class FarmIncidentOrderVersion {
+    LEGACY,
+    SHUFFLED_SPECIALS,
+}
 
 object FarmIncidentPlanner {
     fun sequence(
+        configured: Collection<FarmIncidentType>,
+        count: Int,
+        selectionIndex: Long,
+        orderVersion: FarmIncidentOrderVersion,
+    ): List<FarmIncidentType> {
+        val selected = selectTypes(configured, count, selectionIndex)
+        return when (orderVersion) {
+            FarmIncidentOrderVersion.LEGACY -> selected
+            FarmIncidentOrderVersion.SHUFFLED_SPECIALS -> {
+                val reordered = selected.filter(SPECIAL_TYPES::contains)
+                    .sortedBy { WorksiteDeterministicSeed.orderScore(selectionIndex, it.name.hashCode().toLong()) }
+                    .iterator()
+                selected.map { if (it in SPECIAL_TYPES) reordered.next() else it }
+            }
+        }
+    }
+
+    /** Selects the same incident types for every order version. */
+    fun selectTypes(
         configured: Collection<FarmIncidentType>,
         count: Int,
         selectionIndex: Long,

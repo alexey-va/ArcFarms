@@ -10,14 +10,21 @@ import org.bukkit.inventory.ItemStack
 import ru.arc.menu.MenuElementId
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.MessageKey
+import ru.ruscrafting.farms.domain.FarmIncidentType
+import ru.ruscrafting.farms.domain.FarmPhase
+import ru.ruscrafting.farms.domain.FarmShiftState
 
 internal enum class FarmMarketMode { PENDING, ACTIVE }
 
 internal enum class FarmMarketDecision { ACCEPT, DECLINE }
 
+internal data class FarmMarketOffer(val zoneId: String, val sequence: Long, val placement: Long) {
+    fun matches(state: FarmShiftState): Boolean = state.sequence == sequence && state.placementSequence == placement &&
+        state.phase == FarmPhase.INCIDENT && state.incidentType == FarmIncidentType.MARKET
+}
+
 internal data class FarmMarketClick(
-    val zoneId: String,
-    val sequence: Long,
+    val offer: FarmMarketOffer,
     val mode: FarmMarketMode,
     val decision: FarmMarketDecision,
 )
@@ -26,34 +33,31 @@ internal data class FarmMarketClick(
 internal class FarmMarketMenu(
     private val locale: ArcFarmsLocale,
     private val menus: ArcFarmsMenuPlatform,
-    private val refreshView: (Player, String, Long) -> Unit,
+    private val refreshView: (Player, FarmMarketOffer) -> Unit,
     private val onDecision: (Player, FarmMenuSession, FarmMarketClick) -> Unit,
 ) {
     fun openPending(
         player: Player,
-        zoneId: String,
-        sequence: Long,
+        offer: FarmMarketOffer,
         crop: Material,
         required: Int,
         bonusPercent: Int,
         time: String,
-    ) = open(player, zoneId, sequence, crop, 0, required, bonusPercent, time, FarmMarketMode.PENDING)
+    ) = open(player, offer, crop, 0, required, bonusPercent, time, FarmMarketMode.PENDING)
 
     fun openActive(
         player: Player,
-        zoneId: String,
-        sequence: Long,
+        offer: FarmMarketOffer,
         crop: Material,
         progress: Int,
         required: Int,
         bonusPercent: Int,
         time: String,
-    ) = open(player, zoneId, sequence, crop, progress, required, bonusPercent, time, FarmMarketMode.ACTIVE)
+    ) = open(player, offer, crop, progress, required, bonusPercent, time, FarmMarketMode.ACTIVE)
 
     private fun open(
         player: Player,
-        zoneId: String,
-        sequence: Long,
+        offer: FarmMarketOffer,
         crop: Material,
         progress: Int,
         required: Int,
@@ -61,7 +65,7 @@ internal class FarmMarketMenu(
         time: String,
         mode: FarmMarketMode,
     ) {
-        menus.open(player, MENU, { refreshView(player, zoneId, sequence) }) {
+        menus.open(player, MENU, { refreshView(player, offer) }) {
             val elements = linkedMapOf<MenuElementId, FarmMenuEntry>()
             elements[ORDER] = FarmMenuEntry(
                 item = item(
@@ -89,6 +93,9 @@ internal class FarmMarketMenu(
                             player,
                             mapOf("time" to locale.text(time)),
                         ))
+                        if (mode == FarmMarketMode.PENDING) {
+                            add(locale.render(MessageKey.FARM_MARKET_MENU_SHARED_TIMER, player))
+                        }
                     },
                 ),
                 enabled = false,
@@ -97,11 +104,11 @@ internal class FarmMarketMenu(
                 val lore = listOf(locale.render(MessageKey.FARM_MARKET_MENU_CHOOSE, player))
                 elements[ACCEPT] = decisionEntry(
                     ACCEPT, player, locale.render(MessageKey.FARM_MARKET_MENU_ACCEPT, player), lore,
-                    FarmMarketClick(zoneId, sequence, mode, FarmMarketDecision.ACCEPT),
+                    FarmMarketClick(offer, mode, FarmMarketDecision.ACCEPT),
                 )
                 elements[DECLINE] = decisionEntry(
                     DECLINE, player, locale.render(MessageKey.FARM_MARKET_MENU_DECLINE, player), lore,
-                    FarmMarketClick(zoneId, sequence, mode, FarmMarketDecision.DECLINE),
+                    FarmMarketClick(offer, mode, FarmMarketDecision.DECLINE),
                 )
             }
             FarmMenuContent(

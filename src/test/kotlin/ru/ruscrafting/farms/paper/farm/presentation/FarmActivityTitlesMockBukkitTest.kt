@@ -174,7 +174,7 @@ class FarmActivityTitlesMockBukkitTest : FunSpec({
             role = FarmSeederRole.BOARD
             hud.update(listOf(runtime))
             titles.single().second.first shouldBe "Вспашка"
-            titles.single().second.second shouldContain "ПКМ"
+            titles.single().second.second shouldContain "ЛКМ или ПКМ"
             sidebar shouldContain "Сядьте на подсвеченного коня"
             role = FarmSeederRole.DRIVE
             hud.update(listOf(runtime))
@@ -192,10 +192,10 @@ class FarmActivityTitlesMockBukkitTest : FunSpec({
             role = FarmSeederRole.HELP
             hud.showCareTitle(player, runtime, plantingStarted = true)
             hud.update(listOf(runtime))
-            titles.last().second.second shouldContain "помогаете"
-            bar shouldContain "помогаете"
-            sidebar shouldContain "задней скамьи"
-            bar shouldNotContain "ПКМ"
+            val markHint = "ЛКМ или ПКМ — отметить пропуск"
+            titles.last().second.second shouldContain markHint
+            bar shouldContain markHint
+            sidebar shouldContain markHint
             sidebar shouldNotContain "Сядьте"
             role = FarmSeederRole.FULL
             hud.update(listOf(runtime))

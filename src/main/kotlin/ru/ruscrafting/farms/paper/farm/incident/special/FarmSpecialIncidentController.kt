@@ -50,6 +50,7 @@ import ru.ruscrafting.farms.paper.FarmGiantCropController
 import ru.ruscrafting.farms.paper.FarmMarketClick
 import ru.ruscrafting.farms.paper.FarmMarketDecision
 import ru.ruscrafting.farms.paper.FarmMarketMenu
+import ru.ruscrafting.farms.paper.FarmMarketOffer
 import ru.ruscrafting.farms.paper.FarmNightShiftController
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.FarmSpecialIncidentSceneManager
@@ -70,7 +71,6 @@ import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
 import ru.ruscrafting.farms.paper.farm.field.FARM_SOIL_TYPES
-import ru.ruscrafting.farms.paper.farm.harvest.FarmCropBreakEffects
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
 import ru.ruscrafting.farms.paper.toFarmPlotPosition
 import ru.ruscrafting.farms.paper.preparationChunksLoaded
@@ -163,6 +163,7 @@ internal class FarmSpecialIncidentController(
                 enabledOrderTypes,
                 runtime.rules.incidentTargetCount(runtime.state.sequence),
                 runtime.state.sequence,
+                orderVersion = runtime.state.incidentOrderVersion,
             )
         }.orEmpty()
         val candidateTypes = if (type == FarmIncidentType.CHANNELS && !specialSettings.channelAutomaticEnabled) {
@@ -394,13 +395,14 @@ internal class FarmSpecialIncidentController(
 
     private fun showMarket(player: Player, runtime: FarmRuntime, special: FarmSpecialIncidentState) {
         val crop = MaterialRules.material(requireNotNull(special.crop))
+        val offer = FarmMarketOffer(runtime.settings.id, runtime.state.sequence, runtime.state.placementSequence)
         if (special.marketAccepted) marketMenu.openActive(
-            player, runtime.settings.id, runtime.state.sequence, crop,
+            player, offer, crop,
             runtime.state.incidentProgress, runtime.state.incidentRequired,
             runtime.settings.specialIncidents.marketMoneyBonusPercent,
             marketTime(runtime, special),
         ) else marketMenu.openPending(
-            player, runtime.settings.id, runtime.state.sequence, crop, runtime.state.incidentRequired,
+            player, offer, crop, runtime.state.incidentRequired,
             runtime.settings.specialIncidents.marketMoneyBonusPercent,
             marketTime(runtime, special),
         )
@@ -416,12 +418,11 @@ internal class FarmSpecialIncidentController(
         )
     }
 
-    private fun refreshMarketView(player: Player, zoneId: String, sequence: Long) {
-        val runtime = runtimes().firstOrNull { it.settings.id == zoneId }
+    private fun refreshMarketView(player: Player, offer: FarmMarketOffer) {
+        val runtime = runtimes().firstOrNull { it.settings.id == offer.zoneId }
         val special = runtime?.state?.specialIncident
-        if (
-            runtime == null || runtime.state.sequence != sequence || runtime.state.phase != FarmPhase.INCIDENT ||
-            runtime.state.incidentType != FarmIncidentType.MARKET || special == null
+        if (runtime == null || !offer.matches(runtime.state) || special == null ||
+            !access.hasAccess(player, runtime.settings.permission) || !runtime.region.contains(player.location)
         ) {
             player.closeInventory()
             return
@@ -572,11 +573,13 @@ internal class FarmSpecialIncidentController(
 
     private fun ensureNightShift(runtime: FarmRuntime, special: FarmSpecialIncidentState) {
         scene.clearZone(runtime.settings.id, "night_shift")
+        val players = audience.players(runtime.region)
+        if (settings().sounds) FarmNightShiftEffects.ambience(players, access, runtime.settings.permission)
         val sync = nightShift.sync(
             runtime.settings.id,
             runtime.state.sequence,
             runtime.region,
-            audience.players(runtime.region),
+            players,
             runtime.settings.specialIncidents.nightPlayerTime,
             special.points,
             points.resolve(runtime, FarmPointKind.RECEIVING),
@@ -859,32 +862,29 @@ internal class FarmSpecialIncidentController(
                 runtime.settings.specialIncidents.giantCropHitCooldownMillis,
             )
         ) return true
-        val result = FarmSpecialIncidentEngine.damageGiantCrop(runtime.state, player.uniqueId)
-        if (!result.accepted || !giantCrop.breakBlock(block, runtime.settings.id, runtime.state.sequence)) return true
-        FarmCropBreakEffects.emitGiantHit(
-            block,
-            MaterialRules.material(runtime.state.specialIncident?.crop ?: "PUMPKIN"),
-            result.state.incidentProgress,
-            settings().particles,
-            settings().sounds,
-            runtime.settings.cropEffects,
-        )
+        val before = runtime.state
+        val result = FarmSpecialIncidentEngine.damageGiantCrop(before, player.uniqueId)
+        if (!result.accepted) return true
+        val struck = block.blockData
+        if (!giantCrop.breakBlock(block, runtime.settings.id, before.sequence)) return true
         debug.event(
             "farm_giant_crop_hit",
             "zone" to runtime.settings.id,
             "player" to player.name,
-            "progress" to result.state.incidentProgress,
-            "required" to result.state.incidentRequired,
+            "progress" to before.incidentProgress + 1,
+            "required" to before.incidentRequired,
+            "material" to struck.material,
             "x" to block.x,
             "y" to block.y,
             "z" to block.z,
         )
         transitions.apply(runtime, result, player)
+        FarmGiantCropEffects.emit(block.location.toCenterLocation(), player.eyeLocation, struck, before, settings(), runtime.settings.cropEffects)
         return true
     }
 
     private fun handleMarketDecision(player: Player, expectedSession: FarmMenuSession, click: FarmMarketClick) {
-        val runtime = runtimes().firstOrNull { it.settings.id == click.zoneId } ?: run {
+        val runtime = runtimes().firstOrNull { it.settings.id == click.offer.zoneId } ?: run {
             menus.transition(player, expectedSession) { menus.close(player) }
             return
         }
@@ -892,16 +892,13 @@ internal class FarmSpecialIncidentController(
             menus.transition(player, expectedSession) { menus.close(player) }
             return
         }
-        if (
-            runtime.state.sequence != click.sequence || runtime.state.phase != FarmPhase.INCIDENT ||
-            runtime.state.incidentType != FarmIncidentType.MARKET
-        ) {
+        if (!click.offer.matches(runtime.state)) {
             menus.transition(player, expectedSession) { menus.close(player) }
             audience.sendActionBar(player, MessageKey.FARM_MARKET_CHANGED)
             debug.event(
                 "farm_market_stale_decision",
-                "zone" to click.zoneId,
-                "sequence" to click.sequence,
+                "zone" to click.offer.zoneId,
+                "sequence" to click.offer.sequence,
                 "current_sequence" to runtime.state.sequence,
                 "player" to player.name,
                 "decision" to click.decision,
@@ -910,7 +907,7 @@ internal class FarmSpecialIncidentController(
         }
         val special = runtime.state.specialIncident ?: return
         if (special.marketAccepted) {
-            menus.transition(player, expectedSession) { refreshMarketView(player, click.zoneId, click.sequence) }
+            menus.transition(player, expectedSession) { refreshMarketView(player, click.offer) }
             audience.sendActionBar(player, MessageKey.FARM_MARKET_ACTIVE, marketValues(runtime, special, player))
             return
         }
@@ -919,7 +916,7 @@ internal class FarmSpecialIncidentController(
             FarmMarketDecision.DECLINE -> FarmSpecialIncidentEngine.declineMarket(runtime.state)
         }
         if (!result.accepted) {
-            menus.transition(player, expectedSession) { refreshMarketView(player, click.zoneId, click.sequence) }
+            menus.transition(player, expectedSession) { refreshMarketView(player, click.offer) }
             return
         }
         menus.transition(player, expectedSession) { menus.close(player) }
@@ -937,8 +934,8 @@ internal class FarmSpecialIncidentController(
         } else audience.broadcast(listOf(runtime.region), MessageKey.FARM_MARKET_DECLINED, sound = Sound.ENTITY_VILLAGER_NO)
         debug.event(
             "farm_market_decision",
-            "zone" to click.zoneId,
-            "sequence" to click.sequence,
+            "zone" to click.offer.zoneId,
+            "sequence" to click.offer.sequence,
             "player" to player.name,
             "decision" to click.decision,
         )

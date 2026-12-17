@@ -131,11 +131,19 @@ internal class FarmBarnFireIncident(
             val materializedCount = blocks.keys.count { it.zoneId == runtime.settings.id }
             if (materializedCount < activeCount || tick % 10L == 0L) ensure(runtime)
             if (!settings().particles || tick % runtime.settings.barnFire.flameParticleIntervalTicks != 0L) return@forEach
-            particleHotspots(runtime, tick).forEach { index ->
-                val location = runtime.state.specialIncident?.points?.getOrNull(index)?.location() ?: return@forEach
-                if (!location.world.isChunkLoaded(location.blockX shr 4, location.blockZ shr 4)) return@forEach
-                location.world.spawnParticle(Particle.FLAME, location.clone().add(0.0, 0.65, 0.0), 2, 0.32, 0.45, 0.32, 0.012)
-                location.world.spawnParticle(Particle.LARGE_SMOKE, location.clone().add(0.0, 1.05, 0.0), 1, 0.2, 0.25, 0.2, 0.015)
+            val viewers = audience.players(runtime.region)
+            if (viewers.isEmpty()) return@forEach
+            particleHotspots(runtime, tick).forEach plume@ { index ->
+                val base = runtime.state.specialIncident?.points?.getOrNull(index)?.location() ?: return@plume
+                if (!base.world.isChunkLoaded(base.blockX shr 4, base.blockZ shr 4) || base.block.type != Material.FIRE) return@plume
+                val smoke = base.clone().add(0.0, 0.95, 0.0)
+                val plume = base.clone().add(0.12, 1.8, 0.0)
+                viewers.forEach { viewer ->
+                    if (viewer.location.distanceSquared(base) <= 48.0 * 48.0) {
+                        viewer.spawnParticle(Particle.LARGE_SMOKE, smoke, 2, 0.13, 0.16, 0.13, 0.02)
+                        viewer.spawnParticle(Particle.LARGE_SMOKE, plume, 1, 0.22, 0.22, 0.22, 0.012)
+                    }
+                }
             }
         }
     }
@@ -178,23 +186,31 @@ internal class FarmBarnFireIncident(
                 config.sprayCooldownTicks * 50L,
             )
         ) return true
-        val start = player.eyeLocation.clone().add(player.eyeLocation.direction.normalize().multiply(0.45))
-        val direction = player.eyeLocation.direction.normalize()
-        if (settings().particles) {
-            WorksiteWaterJet.renderJet(start, direction, config.sprayRange, config.particleStep, config.waterSideStreams)
-        }
+        val eye = player.eyeLocation
+        val direction = eye.direction.normalize()
+        val start = eye.add(direction.clone().multiply(0.45))
         val hits = hitsInSpray(runtime, start, direction, config.sprayRange, config.sprayHitRadius)
+        val viewers = if (settings().particles) audience.players(runtime.region).filter {
+            it.world === start.world && it.location.distanceSquared(start) <= 48.0 * 48.0
+        } else emptyList()
+        if (viewers.isNotEmpty()) {
+            val end = hits.lastOrNull()?.let { runtime.state.specialIncident?.points?.getOrNull(it)?.location() }
+            FarmFireHoseVisual.render(start, direction, player.mainHand, end, config, viewers)
+        }
         if (hits.isEmpty()) {
             audience.sendActionBar(player, MessageKey.FARM_BARN_FIRE_AIM_HINT)
             if (settings().sounds) player.playSound(player.location, Sound.ITEM_BUCKET_EMPTY, 0.35f, 1.35f)
             return true
         }
-        hits.forEach { hit ->
-            val location = runtime.state.specialIncident?.points?.getOrNull(hit)?.location() ?: return@forEach
+        hits.forEachIndexed { index, hit ->
+            val location = runtime.state.specialIncident?.points?.getOrNull(hit)?.location() ?: return@forEachIndexed
             remove(FireKey(runtime.settings.id, hit), "sprayed")
-            if (settings().particles) {
-                location.world.spawnParticle(Particle.SPLASH, location.clone().add(0.0, 0.65, 0.0), 26, 0.45, 0.55, 0.45, 0.12)
-                location.world.spawnParticle(Particle.CLOUD, location.clone().add(0.0, 0.45, 0.0), 10, 0.35, 0.25, 0.35, 0.035)
+            if (index < MAX_IMPACTS || hit == hits.last()) {
+                val at = location.clone().add(0.0, 0.55, 0.0)
+                viewers.forEach { viewer ->
+                    viewer.spawnParticle(Particle.SPLASH, at, 10, 0.36, 0.34, 0.36, 0.09)
+                    viewer.spawnParticle(Particle.CLOUD, at, 3, 0.25, 0.22, 0.25, 0.025)
+                }
             }
             if (settings().sounds) location.world.playSound(location, Sound.BLOCK_FIRE_EXTINGUISH, 1.1f, 0.9f)
             transitions.apply(runtime, FarmShiftEngine.extinguishBarnFire(runtime.state, hit, player.uniqueId), player)
@@ -345,7 +361,11 @@ internal class FarmBarnFireIncident(
         WorksiteWaterJet.hitTargets(
             incident.active.mapNotNull { index ->
                 if (FireKey(runtime.settings.id, index) !in blocks) return@mapNotNull null
-                incident.points.getOrNull(index)?.location()?.let { index to it }
+                val point = incident.points.getOrNull(index)?.location() ?: return@mapNotNull null
+                if (point.world !== start.world || !point.world.isChunkLoaded(point.blockX shr 4, point.blockZ shr 4) ||
+                    point.block.type != Material.FIRE
+                ) return@mapNotNull null
+                index to point
             },
             start,
             direction,
@@ -401,5 +421,6 @@ internal class FarmBarnFireIncident(
         runtime.state.incidentType == FarmIncidentType.BARN_FIRE
 
     private companion object {
+        const val MAX_IMPACTS = 8
     }
 }

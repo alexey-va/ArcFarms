@@ -158,9 +158,10 @@ internal class FarmTornadoIncident(
             participants.forEach { player -> affect(player, active, options.hitDamage) }
         }
         val storm = runtime.state.tornado ?: return
-        val fade = ((storm.durationSeconds - storm.elapsedSeconds) / 4.0).coerceIn(0.25, 1.0)
+        val partialSecond = if (pursuing) ((active.ticks - warningTicks - 1) % 20 + 1) / 20.0 else 0.0
+        val fade = ((storm.durationSeconds - storm.elapsedSeconds - partialSecond) / 4.0).coerceIn(0.15, 1.0)
         val strength = if (pursuing) fade else (active.ticks.toDouble() / warningTicks).coerceAtLeast(0.15)
-        scene.render(zone, active.center, options, active.ticks, strength, players, settings().particles)
+        scene.render(runtime, active.center, active.ticks, strength, players, settings().particles)
         if (settings().sounds && active.ticks % 40 == 0) players.forEach { player ->
             player.playSound(active.center, Sound.ENTITY_BREEZE_IDLE_GROUND, 1.4f, 0.55f)
             player.playSound(active.center, Sound.ITEM_ELYTRA_FLYING, 0.8f, 0.6f)
@@ -182,10 +183,10 @@ internal class FarmTornadoIncident(
         val dx = location.x - session.center.x
         val dz = location.z - session.center.z
         val distance = sqrt(dx * dx + dz * dz)
-        if (distance > 5.0) return
+        if (distance > PULL_RADIUS) return
         val nx = if (distance > 0.01) dx / distance else 1.0
         val nz = if (distance > 0.01) dz / distance else 0.0
-        if (distance <= 2.8) {
+        if (distance <= LIFT_RADIUS) {
             val last = session.lastHits[player.uniqueId]
             if (last == null || session.ticks - last >= 20) {
                 session.lastHits[player.uniqueId] = session.ticks
@@ -225,8 +226,10 @@ internal class FarmTornadoIncident(
 
     private fun atmosphereOwner(zone: String) = "tornado:$zone"
 
-    private companion object {
-        const val STORM_EVENING_TIME = 13_000L
-        const val LIFT_HEIGHT = 10.0
+    companion object {
+        const val PULL_RADIUS = 5.0
+        const val LIFT_RADIUS = 2.8
+        private const val STORM_EVENING_TIME = 13_000L
+        private const val LIFT_HEIGHT = 10.0
     }
 }

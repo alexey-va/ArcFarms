@@ -198,6 +198,50 @@ class FarmCompassTest : FunSpec({
         }
     }
 
+    test("accepted market follows ripe managed wheat after the initial sample is exhausted") {
+        compassScenario {
+            val wrong = cell(9, 8).copy(y = 64)
+            val growing = cell(10, 8).copy(y = 64)
+            val patch = cell(12, 8).copy(y = 64)
+            val indexed = cell(18, 8).copy(y = 64)
+            for (plot in listOf(wrong, growing, patch, indexed)) {
+                world.getBlockAt(plot.x, plot.y, plot.z).type = Material.FARMLAND
+                val crop = world.getBlockAt(plot.x, plot.y + 1, plot.z)
+                crop.type = if (plot == wrong) Material.CARROTS else Material.WHEAT
+                crop.blockData = (crop.blockData as Ageable).apply { age = if (plot == growing) 1 else maximumAge }
+            }
+            every { index.beds(runtime.settings.id) } returns setOf(wrong, growing, indexed)
+            runtime.state = runtime.state.copy(
+                incidentType = FarmIncidentType.MARKET, incidentRequired = 256, incidentProgress = 128,
+                preparationPatch = listOf(patch),
+                specialIncident = FarmSpecialIncidentState(crop = "WHEAT", plots = listOf(wrong, growing), marketAccepted = true),
+            )
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 4
+            world.getBlockAt(patch.x, 65, patch.z).type = Material.AIR
+            runtime.state = runtime.state.copy(incidentProgress = 129)
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 10
+            world.getBlockAt(indexed.x, 65, indexed.z).type = Material.AIR
+            runtime.state = runtime.state.copy(incidentProgress = 130)
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
+    test("the boar compass follows a moving animal and switches to the pen while leading") {
+        compassScenario {
+            runtime.state = runtime.state.copy(incidentType = FarmIncidentType.BOAR_BREAKOUT)
+            every { actions.boarDestination(runtime, player) } returns Location(world, 14.5, 65.5, 8.5)
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 6
+            every { actions.boarDestination(runtime, player) } returns Location(world, 11.5, 65.5, 8.5)
+            compass.refresh()
+            distance() shouldBe 3
+            every { actions.boarDestination(runtime, player) } returns null
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
     test("pollen, crate and market decisions select the player's next action") {
         compassScenario {
             runtime.state = FarmShiftState(
@@ -252,7 +296,10 @@ private class CompassScenario(val fixture: FarmIncidentScenarioFixture) {
     val delivery = mockk<FarmDeliveryController>()
     val special = mockk<FarmSpecialIncidentController>()
     val points = mockk<FarmPointProvider>()
-    val compass = FarmCompass(fixture.port, fixture.port, care, delivery, special, points, MockBukkitFarmBlockPassability)
+    val actions = mockk<ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController>()
+    val index = mockk<ru.ruscrafting.farms.paper.FarmHarvestCropIndex>()
+    val compass = FarmCompass(fixture.port, fixture.port, care, delivery, special, points, actions,
+        FarmMarketGuidance(index), MockBukkitFarmBlockPassability)
     val hud = ActivityBarKey(player.uniqueId, "farm:${runtime.settings.id}")
     val compassKey = ActivityBarKey(player.uniqueId, "farm-compass:${runtime.settings.id}")
     val rendered = mutableListOf<String>()

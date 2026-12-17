@@ -18,6 +18,7 @@ import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmMusicLoop
 import ru.ruscrafting.farms.domain.FarmOrder
+import ru.ruscrafting.farms.domain.FarmHarvestBatch
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmSeederStage
 import ru.ruscrafting.farms.domain.FarmProcessingStage
@@ -330,6 +331,18 @@ internal class FarmHudController(
     fun active(playerId: UUID): Boolean = scoreboards.active(playerId)
     fun title(playerId: UUID): String = scoreboards.tabTitle(playerId)
     fun line(playerId: UUID, line: Int): String = scoreboards.tabLine(playerId, line)
+
+    fun reportBatch(runtime: FarmRuntime, batch: FarmHarvestBatch) {
+        val values = mapOf("batch" to locale.text(batch.finished), "batches" to locale.text(batch.count))
+        players(runtime).filter { access.hasAccess(it, runtime.settings.permission) && !access.isAdminEditing(it) }
+            .forEach { player ->
+                audience.sendActionBar(player, MessageKey.FARM_BATCH_DONE, values)
+                if (settings().particles) {
+                    player.spawnParticle(org.bukkit.Particle.COMPOSTER, player.location.add(0.0, 1.0, 0.0), 5, 0.35, 0.3, 0.35, 0.02)
+                }
+            }
+        playMilestone(runtime, Sound.BLOCK_NOTE_BLOCK_HAT, 0.85f + 0.35f * batch.finished / batch.count)
+    }
 
     fun playMilestone(runtime: FarmRuntime, sound: Sound, pitch: Float = 1.0f) {
         if (!settings().sounds) return

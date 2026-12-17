@@ -10,6 +10,7 @@ import ru.ruscrafting.farms.domain.FarmCropDamage
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmPhase
+import ru.ruscrafting.farms.domain.FarmIncidentOrderVersion
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmHellGreenhouseEngine
 import ru.ruscrafting.farms.domain.FarmPlotPosition
@@ -255,6 +256,7 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
             require(farm.harvestCheckpoint in 0..10) { "Farm harvest checkpoint is invalid" }
             require(farm.harvestMilestone in 0..4) { "Farm harvest milestone is invalid" }
             require(farm.incidentsResolved in 0..MAX_FARM_INCIDENTS) { "Farm incident completion count is invalid" }
+            require(farm.incidentOrderVersion in FarmIncidentOrderVersion.entries) { "Farm incident order version is invalid" }
             listOf(farm.preparationCrop, farm.incidentCrop).filterNotNull().forEach {
                 require(CONTENT_ID.matches(it)) { "Farm crop id is invalid" }
             }

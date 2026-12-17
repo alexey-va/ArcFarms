@@ -24,6 +24,7 @@ class FarmShiftEngineTest : FunSpec({
         started.accepted shouldBe true
         started.events shouldContainExactly listOf(FarmShiftEvent.STARTED)
         started.state.phase shouldBe FarmPhase.PREPARATION
+        started.state.incidentOrderVersion shouldBe FarmIncidentOrderVersion.SHUFFLED_SPECIALS
 
         FarmShiftEngine.harvest(started.state, order, rules, "WHEAT", player, 1_500).accepted shouldBe false
         val firstBed = FarmShiftEngine.till(started.state, patch[0], player)

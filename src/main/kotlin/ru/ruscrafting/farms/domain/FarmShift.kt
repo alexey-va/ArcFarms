@@ -396,6 +396,8 @@ data class FarmShiftState(
     val deliveredCrates: Set<Int> = emptySet(),
     val outcome: ShiftOutcome = ShiftOutcome.NONE,
     val contributors: Map<UUID, Int> = emptyMap(),
+    /** Saves written before incident order versioning use the legacy order. */
+    val incidentOrderVersion: FarmIncidentOrderVersion = FarmIncidentOrderVersion.LEGACY,
 ) {
     init {
         require(placementSequence in 0 until Long.MAX_VALUE) { "Farm placement sequence is invalid" }
@@ -449,6 +451,7 @@ object FarmShiftEngine {
             preparationCrop = preparationCrop,
             preparationRequired = FarmFieldQuota.required(patch.size, completionPercent),
             startedAt = now,
+            incidentOrderVersion = FarmIncidentOrderVersion.SHUFFLED_SPECIALS,
         )
         return EngineResult(next, true, events = listOf(FarmShiftEvent.STARTED))
     }

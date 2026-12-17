@@ -6,6 +6,14 @@ import ru.ruscrafting.farms.paper.farm.care.FarmSeederRole
 
 /** One presentation mapping for every HUD or transition that explains the active seeder stage. */
 internal object FarmSeederInstruction {
+    fun gain(count: Int, locale: String): MessageKey = when {
+        locale.startsWith("en", ignoreCase = true) && count != 1 -> MessageKey.FARM_CARE_SEEDER_GAIN_MANY
+        count % 100 in 11..14 -> MessageKey.FARM_CARE_SEEDER_GAIN_MANY
+        count % 10 == 1 -> MessageKey.FARM_CARE_SEEDER_GAIN_ONE
+        count % 10 in 2..4 -> MessageKey.FARM_CARE_SEEDER_GAIN_FEW
+        else -> MessageKey.FARM_CARE_SEEDER_GAIN_MANY
+    }
+
     fun path(stage: FarmSeederStage?, role: FarmSeederRole): String = when (role) {
         FarmSeederRole.BOARD -> "care.seeder.entry"
         FarmSeederRole.DRIVE -> when (stage) {

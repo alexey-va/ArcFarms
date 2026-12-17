@@ -11,6 +11,11 @@ import ru.arc.paper.display.PacketBlockDisplay
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.Particle
+import org.bukkit.entity.Player
+import org.bukkit.block.data.BlockData
+import kotlin.math.hypot
+import kotlin.math.round
 import org.bukkit.WeatherType
 import ru.ruscrafting.farms.config.FarmTornadoSettings
 import ru.ruscrafting.farms.domain.FarmTornadoState
@@ -146,12 +151,56 @@ class FarmTornadoIncidentMockBukkitTest : FunSpec({
                 viewerParticles = io.mockk.mockk(relaxed = true),
             )
             val center = Location(fixture.world, 24.5, 65.0, 24.5)
-            scene.render("test", center, FarmTornadoSettings(debrisCount = 8), 3, 1.0, listOf(player), false)
+            runtime.settings = runtime.settings.copy(specialIncidents = runtime.settings.specialIncidents.copy(
+                tornado = FarmTornadoSettings(debrisCount = 8),
+            ))
+            scene.render(runtime, center, 3, 1.0, listOf(player), false)
             verify(exactly = 8) { displays.spawnBlock(any(), any()) }
             fixture.world.entities.count(scene::owns) shouldBe 0
-            scene.render("test", center, FarmTornadoSettings(debrisCount = 8), 6, 1.0, emptyList(), false)
+            scene.render(runtime, center, 6, 1.0, emptyList(), false)
             fixture.world.entities.count(scene::owns) shouldBe 0
             scene.cleanup()
+        }
+    }
+
+    test("funnel stays visible without particles, marks both active radii during fade, reuses parts and destroys every handle") {
+        FarmIncidentScenarioFixture.open().use { fixture ->
+            val runtime = fixture.runtime(FarmShiftState(phase = FarmPhase.HARVESTING, tornado = FarmTornadoState()))
+            val center = Location(fixture.world, 24.5, 65.0, 24.5)
+            val viewer = mockk<Player>(relaxed = true)
+            every { viewer.world } returns fixture.world
+            every { viewer.location } returns center
+            val rings = mutableListOf<Pair<Int, Int>>()
+            every { viewer.spawnParticle(Particle.DUST, any<Location>(), 1, 0.0, 0.0, 0.0, 0.0, any<Particle.DustOptions>()) } answers {
+                val point = secondArg<Location>()
+                val radius = hypot(point.x - center.x, point.z - center.z)
+                rings += round(radius * 10).toInt() to lastArg<Particle.DustOptions>().color.asRGB()
+            }
+            val handles = mutableListOf<PacketBlockDisplay>()
+            val materials = mutableListOf<Material>()
+            val displays = fixture.displays
+            every { displays.spawnBlock(any(), any()) } answers {
+                val at = firstArg<Location>().clone()
+                materials += secondArg<BlockData>().material
+                mockk<PacketBlockDisplay>(relaxed = true) {
+                    every { isValid } returns true
+                    every { location } returns at
+                }.also(handles::add)
+            }
+            val scene = FarmTornadoScene(fixture.plugin, displays, mockk(relaxed = true))
+            scene.render(runtime, center, 120, 1.0, listOf(viewer), false)
+            handles.size shouldBe runtime.settings.specialIncidents.tornado.debrisCount
+            materials.contains(Material.GRAY_STAINED_GLASS) shouldBe true
+            materials.contains(Material.HAY_BLOCK) shouldBe true
+            rings.size shouldBe 0
+            scene.render(runtime, center, 123, 1.0, listOf(viewer), true)
+            scene.render(runtime, center, 126, 0.25, listOf(viewer), true)
+            handles.size shouldBe runtime.settings.specialIncidents.tornado.debrisCount
+            rings.count { it == (50 to 0xffc353) } shouldBe 64
+            rings.count { it == (28 to 0xff5b30) } shouldBe 40
+            scene.render(runtime, center, 129, 1.0, emptyList(), true)
+            scene.cleanup()
+            handles.forEach { handle -> verify(exactly = 1) { handle.remove() } }
         }
     }
 

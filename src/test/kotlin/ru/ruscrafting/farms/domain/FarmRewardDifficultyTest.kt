@@ -28,6 +28,10 @@ class FarmRewardDifficultyTest : FunSpec({
         FarmRewardDifficulty.multiplierPercent(common, rules, sequence = 0) shouldBeGreaterThanOrEqual 150
     }
 
+    test("difficulty retains the existing values for different selected incident counts") {
+        (0L..2L).map { FarmRewardDifficulty.multiplierPercent(common, rules, it) } shouldBe listOf(157, 168, 172)
+    }
+
     test("more and harder events plus a rare larger order pay more") {
         val shorter = FarmRewardDifficulty.multiplierPercent(common, rules, sequence = 0)
         val longer = FarmRewardDifficulty.multiplierPercent(common, rules, sequence = 2)

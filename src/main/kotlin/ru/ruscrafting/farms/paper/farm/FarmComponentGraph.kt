@@ -423,6 +423,10 @@ internal class FarmComponentGraph(
         transitions = transitions,
         blockPassability = blockPassability,
     )
+    private val workers = ru.ruscrafting.farms.paper.farm.harvest.workers.FarmHarvestWorkers(
+        plugin, blockRegistry, basePoints, mobNavigation, mobDespawns, blockPassability, settings, debug,
+    )
+    val workerProtection = ru.ruscrafting.farms.paper.farm.harvest.workers.FarmHarvestWorkerProtection(workers)
     private val scene = FarmContractSceneController(
         plugin = plugin,
         settings = settings,
@@ -436,6 +440,8 @@ internal class FarmComponentGraph(
         textDisplays = textDisplays,
         runtimes = runtimes::snapshot,
         enterprise = enterprise,
+        workers = workers,
+        displays = displays,
     )
     private val pests = FarmPestIncident(
         plugin = plugin,
@@ -453,6 +459,8 @@ internal class FarmComponentGraph(
         random = random,
     )
     fun seederDiagnostics(runtime: FarmRuntime) = care.seederDiagnostics(runtime)
+    fun workerDiagnostics(runtime: FarmRuntime) = workers.diagnostics(runtime.settings.id)
+    fun boarDiagnostics(runtime: FarmRuntime) = actionIncidents.boarDiagnostics(runtime)
 
     val hud = FarmHudController(
         care = care,
@@ -471,6 +479,7 @@ internal class FarmComponentGraph(
         clock = clock,
     )
     private val guidance = FarmGuidanceController(
+        actions = actionIncidents,
         special = special,
         settings = settings,
         access = ports.access,

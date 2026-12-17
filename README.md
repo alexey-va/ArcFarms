@@ -167,8 +167,16 @@ shared objective waiting. Finishing field care starts normal harvesting. Its
 boss bar shows every unfinished crop with its current and required amount;
 other active boss bars show only the current action and progress. The contract
 name stays in the roomier farm scoreboard instead of consuming boss-bar space.
-Only requested mature crops fill the order, and accepted crops are consumed
-instead of dropping.
+Only requested mature crops fill the order. The sidebar splits a large harvest into
+even batches near 128 crops, with a small celebration on each completed batch.
+All batches, the four cargo stages and the nearby barn meter derive from the
+shared order total. They award no extra items, credits, money or experience.
+
+The implement draws its working width as it moves. Its wheels turn with travel,
+and the driver sees the actual number of newly worked beds. Moving for three
+seconds without reaching a fresh bed brings up directions to a missed plot.
+A seated helper can point out another missed bed with either mouse button.
+A mark alone never earns work credit.
 
 While a player is inside an active farm, the optional `ui.farm-scoreboard`
 sidebar expands that compact guidance into the contract name, current action,
@@ -236,23 +244,31 @@ At each selected threshold one of the farm incidents starts. Every order picks
 a deterministic count inside `incident-count.min..max`, so reloads cannot reroll
 an active order, then distributes that count across
 `incident-trigger-percents`. The spawn profile produces three to five distinct
-interruptions per harvest, with at most one classic field disaster. On entry an active
+interruptions per harvest, with at most one classic field disaster. New shifts
+shuffle the selected special incidents with a stable seed. This preserves the
+field disaster slot, difficulty, thresholds and final delivery. Saved shifts
+without an order version keep their existing sequence. On entry an active
 incident shows its current action. A giant crop is a physical sculpture.
 Left- or right-click its outlined blocks with any item or an empty hand.
 A personal compass leads to a remaining block, including the stalk. Stable
-crop families and field positions rotate separately to vary the choice.
+crop families and field positions rotate separately to vary the choice. Crop
+fragments reflect the block hit and the last one triggers a final burst.
+Barn fires show remaining work and a reusable spray. Frost recedes as warmth
+returns. Wild boars leave tracks and can be led to the pen with sneak and a
+click, or stopped with a shield. A travelling funnel marks tornado danger.
 A blocked irrigation canal places configurable debris along the route,
 lets players clear it cooperatively in any order, and advances a visible water
 trail only through the cleared prefix; night shift uses per-player night without changing the world clock,
 spreads highlighted mature crops across the farm, and releases bounded,
-non-persistent torch patrols across the full indexed field. Patrol count scales
+non-persistent lantern patrols across the full indexed field. Fireflies and
+short glints mark ripe targets. Patrol count scales
 with the number of indexed usable beds between configured minimum and maximum
 bounds, and patrols walk between in-region waypoints through Paper pathfinding
 instead of being teleported. Each patrol carries an actual temporary `LIGHT`
-block with chunk-PDC recovery instead of pretending that particles emit light;
-and the living market
-offers an optional timed rush order through the existing customer for a
-configured final money bonus. Declining or timing out the market has no penalty
+block with chunk-PDC recovery. The market buyer offers a timed rush order
+with a configured final money bonus. The shared clock starts on acceptance.
+The compass then leads to ripe beds of that crop, including managed beds
+outside the initial sample. Old menu clicks expire with their offer. Declining or timing out the market has no penalty
 and never resets the main order. Market deadlines and every target or decision
 are persisted; all non-timed goals still wait indefinitely when zero players
 are present. Crop processing builds one temporary 9×5 workshop from a single
@@ -287,13 +303,20 @@ until the entire drought is resolved, then their captured state is restored at
 the configured number of blocks per tick. Completed-order field recovery uses
 the same batch limit, so a large mechanized field cannot produce one restoration
 lag spike. Every incident pauses harvesting without resetting the main order.
-Resolving it resumes the ordinary crop order at the next unfinished crop. At
-each quarter of the harvest quota another visible cargo bundle appears in the
-stationary order cart. The tagged cart and its customer are reconstructed from
+Resolving it resumes the ordinary crop order at the next unfinished crop. The
+first complete batch loads the parked cart. Subsequent batches fill it in
+up to four stages. Handing in the last crate sends a short-lived display cart
+down a clear lane while the crew is still beside it. Reconnecting, loading a
+chunk or finishing the distant route cannot replay the departure. The tagged cart and its customer are reconstructed from
 persisted shift state after reload or restart. Clicking the cart reports its
 fill percentage; clicking the baker, mine supplier, or market trader repeats
 the current order. Set `contract-scene.show-customer: false` in a farm zone to
 hide the regular customer, badge and sign. The MARKET buyer stays available.
+With `contract-scene.harvest-workers: true`, two local farmers walk to separate
+ripe beds, gather a visual bundle and carry it back to the cart. They leave the
+actual plants, inventory and counters untouched. The workers disappear when
+the field empties or harvesting pauses. A blocked worker backs off after three
+failed walks. The feature is enabled on Spawn and defaults to off elsewhere.
 The customer waits beside receiving by default, while both
 `cart` and `customer` support administrator point overrides. The final route
 portal uses the exact `food-delivery-portal` point and falls back to receiving.

@@ -25,7 +25,7 @@ import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.FarmShiftEngine
 import ru.ruscrafting.farms.domain.FarmSpecialIncidentEngine
 import ru.ruscrafting.farms.domain.FarmShiftEvent
-import ru.ruscrafting.farms.domain.seederStage
+import ru.ruscrafting.farms.domain.FarmHarvestBatch
 import ru.ruscrafting.farms.network.NetworkSignal
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.ArcProductTelemetryBridge
@@ -112,8 +112,18 @@ internal class FarmShiftCoordinator(
         }
         val incidentType = result.state.incidentType ?: runtime.state.incidentType ?: FarmIncidentType.PESTS
         val careType = result.state.careType ?: runtime.state.careType
+        val previous = runtime.state
         runtime.state = result.state
         val order = currentOrder(runtime)
+        if (order != null && previous.phase == FarmPhase.HARVESTING && FarmShiftEvent.PROGRESS in result.events &&
+            result.accepted && previous.sequence == result.state.sequence && previous.orderId == order.id
+        ) {
+            val batch = FarmHarvestBatch.at(runtime.state.completed(order), order.totalRequired)
+            if (batch.finished > FarmHarvestBatch.at(previous.completed(order), order.totalRequired).finished) {
+                hud.reportBatch(runtime, batch)
+                state.persistAsync()
+            }
+        }
         state.traceResult(
             ActivityKind.FARM,
             runtime.settings.id,
@@ -138,10 +148,10 @@ internal class FarmShiftCoordinator(
                 FarmShiftEvent.PREPARATION_COMPLETED -> preparationCompleted(runtime, actor)
                 FarmShiftEvent.CARE_STARTED -> careStarted(runtime, requireNotNull(careType))
                 FarmShiftEvent.CARE_PROGRESS -> careProgress(runtime, careType, actor)
-                FarmShiftEvent.SEEDER_PROGRESS -> seederProgress(runtime, actor)
+                FarmShiftEvent.SEEDER_PROGRESS -> state.persistAsync()
                 FarmShiftEvent.SEEDER_PLANTING_STARTED -> seederPlantingStarted(runtime)
                 FarmShiftEvent.CARE_RESOLVED -> careResolved(runtime, careType, actor)
-                FarmShiftEvent.HARVEST_CHECKPOINT -> harvestCheckpoint(runtime, actor)
+                FarmShiftEvent.HARVEST_CHECKPOINT -> harvestCheckpoint(runtime)
                 FarmShiftEvent.HARVEST_MILESTONE -> harvestMilestone(runtime)
                 FarmShiftEvent.TORNADO_STARTED -> tornadoStarted(runtime)
                 FarmShiftEvent.TORNADO_RESOLVED -> {
@@ -164,7 +174,11 @@ internal class FarmShiftCoordinator(
                 else -> Unit
             }
         }
-        scene.ensure(runtime)
+        // The last crate starts the route. By the time the route finishes the crew is far from the barn.
+        val shipped = previous.phase == FarmPhase.DELIVERY && result.accepted && actor != null &&
+            FarmShiftEvent.INCIDENT_STARTED in result.events && result.state.incidentType == FarmIncidentType.FOOD_DELIVERY &&
+            previous.deliveredCrates.size < result.state.deliveredCrates.size
+        scene.ensure(runtime, depart = shipped)
     }
 
     private fun started(runtime: FarmRuntime) {
@@ -297,24 +311,6 @@ internal class FarmShiftCoordinator(
         state.persistAsync()
     }
 
-    private fun seederProgress(runtime: FarmRuntime, actor: Player?) {
-        actor?.let { player ->
-            val stage = requireNotNull(runtime.state.seederStage())
-            port.sendActionBar(
-                player,
-                MessageKey.FARM_CARE_SEEDER_PROGRESS,
-                mapOf(
-                    "stage" to locale.renderPath("care.seeder.stage.${stage.name.lowercase()}", player),
-                    "done" to locale.text(
-                        if (stage == FarmSeederStage.TILLING) runtime.state.preparationProgress else runtime.state.plantingProgress,
-                    ),
-                    "total" to locale.text(runtime.state.preparationRequired),
-                ),
-            )
-        }
-        state.persistAsync()
-    }
-
     private fun seederPlantingStarted(runtime: FarmRuntime) {
         runtime.state.careTargets.filter { it.role == FarmCareRole.SEEDER_WAYPOINT }.forEach { target ->
             care.removeTarget(runtime.settings.id, target.id, "seeder_planting_route")
@@ -355,15 +351,8 @@ internal class FarmShiftCoordinator(
         state.persistAsync()
     }
 
-    private fun harvestCheckpoint(runtime: FarmRuntime, actor: Player?) {
+    private fun harvestCheckpoint(runtime: FarmRuntime) {
         val checkpoint = runtime.state.harvestCheckpoint
-        actor?.let { player ->
-            port.sendActionBar(player, MessageKey.FARM_HARVEST_MILESTONE, mapOf("percent" to locale.text(checkpoint * 10)))
-            if (settings().particles) {
-                player.spawnParticle(Particle.COMPOSTER, player.location.clone().add(0.0, 1.0, 0.0), 5, 0.35, 0.3, 0.35, 0.02)
-            }
-        }
-        hud.playMilestone(runtime, Sound.BLOCK_NOTE_BLOCK_HAT, 0.85f + checkpoint * 0.035f)
         debug.event(
             "farm_harvest_checkpoint",
             "zone" to runtime.settings.id,

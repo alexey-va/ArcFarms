@@ -61,11 +61,63 @@ class FarmIncidentPlannerTest : FunSpec({
         val configured = FarmIncidentType.entries
 
         (3..5).forEach { count ->
-            val plan = FarmIncidentPlanner.sequence(configured, count, selectionIndex = 41)
+            val plan = FarmIncidentPlanner.sequence(
+                configured,
+                count,
+                selectionIndex = 41,
+                orderVersion = FarmIncidentOrderVersion.SHUFFLED_SPECIALS,
+            )
             plan.size shouldBe count
             plan.distinct().size shouldBe count
             plan.count { it == FarmIncidentType.PESTS || it == FarmIncidentType.DROUGHT } shouldBe if (count == 5) 1 else 0
             (FarmIncidentType.FOOD_DELIVERY in plan) shouldBe false
+        }
+    }
+
+    test("existing shifts keep the order used before shuffling was introduced") {
+        FarmIncidentPlanner.sequence(
+            FarmIncidentType.entries,
+            count = 5,
+            selectionIndex = 41,
+            orderVersion = FarmIncidentOrderVersion.LEGACY,
+        ) shouldBe listOf(
+            FarmIncidentType.HELL_GREENHOUSE,
+            FarmIncidentType.BIRDS,
+            FarmIncidentType.GIANT_CROP,
+            FarmIncidentType.CHANNELS,
+            FarmIncidentType.DROUGHT,
+        )
+        FarmIncidentPlanner.sequence(
+            FarmIncidentType.entries,
+            count = 5,
+            selectionIndex = 41,
+            orderVersion = FarmIncidentOrderVersion.SHUFFLED_SPECIALS,
+        ) shouldBe listOf(
+            FarmIncidentType.GIANT_CROP,
+            FarmIncidentType.BIRDS,
+            FarmIncidentType.HELL_GREENHOUSE,
+            FarmIncidentType.CHANNELS,
+            FarmIncidentType.DROUGHT,
+        )
+    }
+
+    test("shuffling preserves the selected types and field slots for every supported incident count") {
+        val fieldTypes = listOf(FarmIncidentType.PESTS, FarmIncidentType.DROUGHT)
+        val pools = listOf(
+            FarmIncidentType.entries,
+            fieldTypes + FarmIncidentType.NIGHT_SHIFT + FarmIncidentType.FOOD_DELIVERY,
+            fieldTypes,
+        )
+        for (pool in pools) for (shift in 0L..63L) for (count in 1..8) {
+            val legacy = FarmIncidentPlanner.sequence(pool, count, shift, FarmIncidentOrderVersion.LEGACY)
+            val shuffled = FarmIncidentPlanner.sequence(pool, count, shift, FarmIncidentOrderVersion.SHUFFLED_SPECIALS)
+
+            shuffled.size shouldBe legacy.size
+            shuffled.toSet() shouldBe legacy.toSet()
+            shuffled.withIndex().filter { it.value in fieldTypes } shouldBe
+                legacy.withIndex().filter { it.value in fieldTypes }
+            (FarmIncidentType.FOOD_DELIVERY in shuffled) shouldBe false
+            FarmIncidentPlanner.sequence(pool, count, shift, FarmIncidentOrderVersion.SHUFFLED_SPECIALS) shouldBe shuffled
         }
     }
 })

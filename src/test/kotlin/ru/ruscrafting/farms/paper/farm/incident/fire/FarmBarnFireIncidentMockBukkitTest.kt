@@ -7,6 +7,12 @@ import io.mockk.mockk
 import io.papermc.paper.event.entity.EntityLoadCrossbowEvent
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.Particle
+import org.bukkit.entity.Player
+import org.bukkit.inventory.MainHand
+import org.bukkit.util.Vector
+import ru.ruscrafting.farms.paper.fixtures.FarmIncidentScenarioFixture
+import io.kotest.matchers.doubles.plusOrMinus
 import org.bukkit.block.BlockFace
 import org.bukkit.event.block.Action
 import org.bukkit.event.player.PlayerInteractEvent
@@ -31,6 +37,67 @@ import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
 
 class FarmBarnFireIncidentMockBukkitTest : FunSpec({
+    test("the water jet starts below the crosshair, reaches the struck fire and stays inside its particle budget") {
+        FarmIncidentScenarioFixture.open().use { fixture ->
+            val start = Location(fixture.world, 16.0, 66.6, 8.0)
+            val direction = Vector(0.0, 0.0, 1.0)
+            val hit = Location(fixture.world, 17.0, 65.0, 12.0)
+            val viewer = mockk<Player>(relaxed = true)
+            every { viewer.world } returns fixture.world
+            val samples = mutableListOf<Location>()
+            var splashes = 0
+            every { viewer.spawnParticle(Particle.SPLASH, any<Location>(), any(), any(), any(), any(), any<Double>()) } answers {
+                splashes += thirdArg<Int>()
+            }
+            every {
+                viewer.spawnParticle(Particle.DUST_COLOR_TRANSITION, any<Location>(), 1, 0.0, 0.0, 0.0, 0.0, any<Particle.DustTransition>())
+            } answers { samples += secondArg<Location>().clone() }
+            val config = fixture.zone.barnFire.copy(sprayRange = 32.0, particleStep = 0.2, waterSideStreams = 8)
+            FarmFireHoseVisual.render(start, direction, MainHand.RIGHT, hit, config, listOf(viewer))
+            (samples.first().x < start.x && samples.first().y < start.y) shouldBe true
+            samples.zipWithNext().all { (a, b) -> b.z > a.z } shouldBe true
+            samples.last().distance(hit.clone().add(0.0, 0.55, 0.0)) shouldBe (0.0 plusOrMinus 1e-8)
+            (splashes in 1..144) shouldBe true
+            samples.clear()
+            splashes = 0
+            FarmFireHoseVisual.render(start, direction, MainHand.LEFT, null, config, listOf(viewer))
+            (samples.first().x > start.x) shouldBe true
+            samples.last().z shouldBe (40.0 plusOrMinus 1e-8)
+            samples.size shouldBe 36
+            (splashes in 1..144) shouldBe true
+            start shouldBe Location(fixture.world, 16.0, 66.6, 8.0)
+            direction shouldBe Vector(0.0, 0.0, 1.0)
+        }
+    }
+
+    test("smoke only rises from materialized active fire within its configured pulse limit") {
+        FarmIncidentScenarioFixture.open().use { fixture ->
+            val fire = fixture.barnFire()
+            val runtime = fixture.runtime(FarmShiftState(
+                phase = FarmPhase.INCIDENT, sequence = 4, placementSequence = 1, incidentType = FarmIncidentType.BARN_FIRE,
+            ))
+            runtime.settings = runtime.settings.copy(barnFire = runtime.settings.barnFire.copy(
+                initialHotspotCount = 1, particleHotspotLimit = 1, flameParticleIntervalTicks = 1,
+            ))
+            val viewer = mockk<Player>(relaxed = true)
+            every { viewer.location } returns fixture.barnPoint.location(fixture.world)
+            every { fixture.port.players(any()) } returns listOf(viewer)
+            val smoke = mutableListOf<Location>()
+            every {
+                viewer.spawnParticle(Particle.LARGE_SMOKE, any<Location>(), any(), any(), any(), any(), any<Double>())
+            } answers { smoke += secondArg<Location>().clone() }
+            fire.initialize(runtime) shouldBe true
+            fire.ensure(runtime)
+            fire.update(listOf(runtime), 1)
+            val active = runtime.state.specialIncident!!.points.first().location(fixture.world)
+            smoke.map { it.y - active.y }.map { kotlin.math.round(it * 100).toInt() } shouldBe listOf(95, 180)
+            active.block.type = Material.AIR
+            fire.update(listOf(runtime), 2)
+            smoke.size shouldBe 2
+            fire.cleanup("test")
+        }
+    }
+
     test("barn fire uses real protected fire blocks and the water cone extinguishes nearby hotspots") {
         val paper = MockBukkitTestRuntime.open()
         try {

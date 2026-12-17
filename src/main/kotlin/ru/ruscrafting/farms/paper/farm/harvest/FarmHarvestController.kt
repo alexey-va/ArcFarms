@@ -368,7 +368,12 @@ internal class FarmHarvestController(
         val enabledTypes = order.incidentTypes.filter { type ->
             type != FarmIncidentType.CHANNELS || runtime.settings.specialIncidents.channelAutomaticEnabled
         }
-        val plan = FarmIncidentPlanner.sequence(enabledTypes, count.coerceAtMost(enabledTypes.size), runtime.state.sequence)
+        val plan = FarmIncidentPlanner.sequence(
+            enabledTypes,
+            count.coerceAtMost(enabledTypes.size),
+            runtime.state.sequence,
+            orderVersion = runtime.state.incidentOrderVersion,
+        )
         return plan.getOrElse(runtime.state.incidentsResolved) { plan.last() }
     }
 

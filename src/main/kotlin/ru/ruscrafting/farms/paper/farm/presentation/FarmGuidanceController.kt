@@ -27,6 +27,9 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import ru.ruscrafting.farms.paper.block
+import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
+import ru.ruscrafting.farms.paper.farm.incident.special.FarmNightShiftEffects
+import ru.ruscrafting.farms.paper.farm.care.FarmSeederRole
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.care.FarmCareController
 import ru.ruscrafting.farms.paper.farm.care.FarmCarePlanService
@@ -56,8 +59,9 @@ internal class FarmGuidanceController(
     private val points: FarmPointProvider,
     private val runtimes: () -> Collection<FarmRuntime>,
     special: FarmSpecialIncidentController,
+    actions: FarmActionIncidentController,
 ) {
-    private val compass = FarmCompass(access, audience, care, delivery, special, points)
+    private val compass = FarmCompass(access, audience, care, delivery, special, points, actions, harvest.market)
 
     fun updateCompass(expectedBars: MutableSet<ActivityBarKey>) {
         if (settings().bossbars) compass.update(runtimes(), expectedBars) else compass.clear()
@@ -65,7 +69,10 @@ internal class FarmGuidanceController(
 
     fun refreshCompass() = tasks.guarded("farm_compass", compass::refresh)
 
-    fun clearCompass() = compass.clear()
+    fun clearCompass() {
+        compass.clear()
+        harvest.market.clear()
+    }
 
     fun emit() {
         if (!settings().particles) return
@@ -131,7 +138,9 @@ internal class FarmGuidanceController(
             if (runtime.state.careType == FarmCareType.SEEDER) {
                 if (!access.hasAccess(player, runtime.settings.permission)) return@forEach
                 care.seederDestination(runtime, player)?.takeIf(runtime.region::contains)?.let {
-                    spawnColumn(player, it, care.color(FarmCareRole.SEEDER_HORSE))
+                    if (care.seederRole(runtime, player) == FarmSeederRole.DRIVE) {
+                        audience.spawnGuidanceDust(player, it, AMBER_COLOR, 1.25f)
+                    } else spawnColumn(player, it, care.color(FarmCareRole.SEEDER_HORSE))
                 }
                 return@forEach
             }
@@ -205,7 +214,10 @@ internal class FarmGuidanceController(
 
     private fun emitSpecial(runtime: FarmRuntime) {
         val special = runtime.state.specialIncident ?: return
-        val remaining = special.plots.filter { plot -> runtime.state.specialDamagedCrops.none { it.position == plot } }
+        val nightTargets = if (runtime.state.incidentType == FarmIncidentType.NIGHT_SHIFT) {
+            FarmNightShiftEffects.targets(runtime, special)
+        } else emptyList()
+        val marketTargets by lazy(LazyThreadSafetyMode.NONE) { harvest.market.targets(runtime) }
         players(runtime).filterNot(access::isAdminEditing).forEach { player ->
             when (runtime.state.incidentType) {
                 FarmIncidentType.GIANT_CROP -> special.points.firstOrNull()?.let { point ->
@@ -257,14 +269,19 @@ internal class FarmGuidanceController(
                         }
                     }
                 }
-                FarmIncidentType.NIGHT_SHIFT -> remaining.filter(::isOutdoorPlot).forEach { plot ->
-                    plot.location()?.let { location ->
-                        player.spawnParticle(Particle.END_ROD, location.add(0.5, 1.65, 0.5), 1, 0.08, 0.12, 0.08, 0.0)
-                    }
+                FarmIncidentType.NIGHT_SHIFT -> if (access.hasAccess(player, runtime.settings.permission)) {
+                    FarmNightShiftEffects.fireflies(player, nightTargets)
                 }
-                FarmIncidentType.MARKET -> if (!special.marketAccepted) {
-                    val customer = points.resolve(runtime, FarmPointKind.CUSTOMER)
-                    spawnColumn(player, Location(player.world, customer.x, customer.y, customer.z), AMBER_COLOR)
+                FarmIncidentType.MARKET -> if (access.hasAccess(player, runtime.settings.permission)) {
+                    if (!special.marketAccepted) {
+                        val customer = points.resolve(runtime, FarmPointKind.CUSTOMER)
+                        spawnColumn(player, Location(player.world, customer.x, customer.y, customer.z), AMBER_COLOR)
+                    } else {
+                        val at = player.location
+                        marketTargets.minByOrNull(at::distanceSquared)?.let {
+                            audience.spawnGuidanceSpark(player, it.clone().add(0.0, 0.6, 0.0))
+                        }
+                    }
                 }
                 else -> Unit
             }
@@ -349,9 +366,9 @@ internal class FarmGuidanceController(
         // Channel columns are rendered by emitSpecial with an explicit stride.
         // Returning them here would draw a second full-height column over every unsolved segment.
         FarmIncidentType.CHANNELS -> emptyList()
-        FarmIncidentType.NIGHT_SHIFT -> runtime.state.specialIncident?.plots.orEmpty().filter(::isOutdoorPlot)
-            .mapNotNull(FarmPlotPosition::location)
-            .map { it to NIGHT_COLOR }
+        FarmIncidentType.NIGHT_SHIFT -> runtime.state.specialIncident?.let {
+            FarmNightShiftEffects.targets(runtime, it)
+        }.orEmpty().map { it to NIGHT_COLOR }
         FarmIncidentType.BIRDS -> emptyList()
         FarmIncidentType.FOOD_DELIVERY -> emptyList()
         FarmIncidentType.PROCESSING -> points.resolve(runtime, FarmPointKind.PROCESSING).let { point ->
@@ -368,7 +385,9 @@ internal class FarmGuidanceController(
                 Bukkit.getWorld(point.world)?.let { world -> add(Location(world, point.x, point.y, point.z) to AMBER_COLOR) }
             }
         }
-        FarmIncidentType.MARKET -> points.resolve(runtime, FarmPointKind.CUSTOMER).let { point ->
+        FarmIncidentType.MARKET -> if (runtime.state.specialIncident?.marketAccepted == true) {
+            harvest.market.targets(runtime).take(1).map { it to AMBER_COLOR }
+        } else points.resolve(runtime, FarmPointKind.CUSTOMER).let { point ->
             listOf(Location(runtime.region.world, point.x, point.y, point.z) to AMBER_COLOR)
         }
         FarmIncidentType.BOAR_BREAKOUT -> emptyList()

@@ -212,6 +212,16 @@ internal class FarmEventRouter(
         if (owned) deny(event)
     }
 
+    // A seated player can swing without targeting a block. Both paths share the same mark cooldown.
+    fun onSwing(event: org.bukkit.event.player.PlayerAnimationEvent): Boolean {
+        val player = event.player
+        if (event.isCancelled || event.animationType != org.bukkit.event.player.PlayerAnimationType.ARM_SWING ||
+            player.vehicle !is org.bukkit.entity.Interaction || worldAdmin.isInspecting(player) || worldAdmin.isEditing(player) ||
+            WorldEditToolGuard.ownsInteraction(player, player.inventory.itemInMainHand)
+        ) return false
+        return care.markSeederPlot(player, null)
+    }
+
     fun onInteract(event: PlayerInteractEvent): Boolean {
         if (WorldEditToolGuard.ownsInteraction(event.player, event.item)) return true
         if (worldAdmin.isInspecting(event.player)) {
@@ -223,6 +233,12 @@ internal class FarmEventRouter(
         }
         val clickedFarm = event.clickedBlock?.location?.let(::farmAt)
         if (clickedFarm != null && !inside(clickedFarm, event.player)) {
+            deny(event)
+            return true
+        }
+        if (event.hand == EquipmentSlot.HAND && event.action != Action.PHYSICAL &&
+            care.markSeederPlot(event.player, event.clickedBlock)
+        ) {
             deny(event)
             return true
         }

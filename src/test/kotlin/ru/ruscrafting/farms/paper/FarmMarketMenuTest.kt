@@ -45,6 +45,16 @@ import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 
 class FarmMarketMenuTest : FunSpec({
+    test("a pending click cannot answer a later offer in the same shift") {
+        val offer = FarmMarketOffer("communal_farm", 42, 3)
+        val state = FarmShiftState(phase = FarmPhase.INCIDENT, sequence = 42, placementSequence = 3,
+            incidentType = FarmIncidentType.MARKET)
+        offer.matches(state) shouldBe true
+        offer.matches(state.copy(placementSequence = 4)) shouldBe false
+        offer.matches(state.copy(sequence = 43)) shouldBe false
+        offer.matches(state.copy(phase = FarmPhase.HARVESTING)) shouldBe false
+    }
+
     test("market buyer clicks reopen after native root Close with either escape preference") {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("FarmMarketDialogReopen")
@@ -215,10 +225,10 @@ class FarmMarketMenuTest : FunSpec({
             val locale = ArcFarmsLocale(plugin.dataFolder.toPath()) { settings }
             val menus = ArcFarmsMenuPlatform(plugin)
             var decision: FarmMarketClick? = null
-            val menu = FarmMarketMenu(locale, menus, { _, _, _ -> }) { _, _, selected -> decision = selected }
+            val menu = FarmMarketMenu(locale, menus, { _, _ -> }) { _, _, selected -> decision = selected }
             val player = paper.addPlayer("MarketFarmer")
 
-            menu.openPending(player, "communal_farm", 42, Material.WHEAT, 64, 25, "5 мин.")
+            menu.openPending(player, FarmMarketOffer("communal_farm", 42, 3), Material.WHEAT, 64, 25, "5 мин.")
 
             player.openInventory.topInventory.getItem(12)?.type shouldBe Material.EMERALD
             player.openInventory.topInventory.getItem(11)?.type shouldBe Material.GRAY_STAINED_GLASS_PANE
@@ -233,7 +243,7 @@ class FarmMarketMenuTest : FunSpec({
             )
             paper.server.pluginManager.callEvent(event)
             decision shouldBe FarmMarketClick(
-                "communal_farm", 42, FarmMarketMode.PENDING, FarmMarketDecision.ACCEPT,
+                FarmMarketOffer("communal_farm", 42, 3), FarmMarketMode.PENDING, FarmMarketDecision.ACCEPT,
             )
             event.isCancelled shouldBe true
         } finally {

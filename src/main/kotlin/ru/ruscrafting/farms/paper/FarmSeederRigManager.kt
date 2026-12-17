@@ -20,6 +20,7 @@ import ru.ruscrafting.farms.domain.seederStage
 import ru.ruscrafting.farms.paper.farm.care.FarmCareEntityKey
 import ru.ruscrafting.farms.paper.farm.care.FarmImplementModel
 import ru.ruscrafting.farms.paper.farm.care.FarmImplementScene
+import ru.ruscrafting.farms.paper.farm.care.FarmSeederGuidance
 import ru.ruscrafting.farms.paper.farm.care.FarmSeederPlacement
 import ru.ruscrafting.farms.paper.farm.care.FarmSeederRole
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
@@ -30,6 +31,7 @@ internal class FarmSeederRig(
     val horse: Horse,
     val seats: Map<Int, Interaction>,
     val label: Component,
+    val guidance: FarmSeederGuidance = FarmSeederGuidance(),
 ) {
     val entities: List<Entity> get() = listOf(horse) + seats.values
     val driver: Player? get() = horse.passengers.filterIsInstance<Player>().singleOrNull()
@@ -40,7 +42,7 @@ internal class FarmSeederRig(
 
     fun role(player: Player): FarmSeederRole = when {
         driver == player -> FarmSeederRole.DRIVE
-        seats.values.any { player in it.passengers } -> FarmSeederRole.HELP
+        seats.values.any { it.isValid && player in it.passengers } -> FarmSeederRole.HELP
         driver == null -> FarmSeederRole.BOARD
         seats.values.any { it.isValid && it.passengers.isEmpty() } -> FarmSeederRole.JOIN_HELPER
         else -> FarmSeederRole.FULL
@@ -97,7 +99,9 @@ internal class FarmSeederRigManager(
             else -> "ready"
         }
         fun age(time: Long) = if (time == 0L) "unknown" else ((System.nanoTime() - time) / 1_000_000L).toString()
+        val guidance = rig?.guidance?.diagnostics(runtime, rig.driver?.uniqueId, System.currentTimeMillis()) ?: "route=none"
         return "rig=$status horse_valid=${rig != null} driver=${rig?.driver != null} seats=$seats/$expected " +
+            "swath_sections=${scene.visual.activeSections} work_radius=${runtime.settings.seederWorkingRadius} $guidance " +
             "spawns=${scene.spawns} spawn_age_ms=${age(scene.lastSpawn)} source=seeder " +
             "last_failure=${scene.failure ?: "none"} failure_age_ms=${age(scene.failureAt)} " +
             "retry=${if (rig == null || seats < expected) "next_care_pass" else "none"} ${scene.placement.diagnostics()}"
@@ -171,7 +175,8 @@ internal class FarmSeederRigManager(
                     }.also { added += it }
                 seats[index] = seat
             }
-            val rig = FarmSeederRig(mount, seats, label)
+            val guidance = scene.rig?.takeIf { it.horse == mount }?.guidance ?: FarmSeederGuidance()
+            val rig = FarmSeederRig(mount, seats, label, guidance)
             scene.rig = rig
             scene.lastPosition = null
             sync(runtime, scene, rig, mount.location)
@@ -213,10 +218,27 @@ internal class FarmSeederRigManager(
         return if (clicked.addPassenger(player)) FarmSeederMountResult.MOUNTED else FarmSeederMountResult.FAILED
     }
 
-    fun update(runtime: FarmRuntime, key: FarmCareEntityKey, rig: FarmSeederRig): List<FarmMachinePosition> {
+    fun park(key: FarmCareEntityKey) {
+        val scene = rigs[key] ?: return
+        scene.rig?.guidance?.reset()
+        scene.visual.park()
+    }
+
+    fun releaseDriver(player: Player) {
+        rigs.forEach { (key, scene) -> if (scene.visual.viewer == player.uniqueId) park(key) }
+    }
+
+    fun update(runtime: FarmRuntime, key: FarmCareEntityKey, rig: FarmSeederRig, driver: Player): List<FarmMachinePosition> {
         val scene = rigs[key] ?: return emptyList()
         val at = rig.horse.location
-        return sync(runtime, scene, rig, at)
+        var active = 0
+        val working = sync(runtime, scene, rig, at).filterIndexed { index, section ->
+            val inside = runtime.region.contains(Location(at.world, section.x, section.y, section.z))
+            if (inside) active = active or (1 shl index)
+            inside
+        }
+        scene.visual.showSwath(driver, runtime.settings.seederWorkingRadius, active)
+        return working
     }
 
     private fun sync(runtime: FarmRuntime, scene: Scene, rig: FarmSeederRig, at: Location): List<FarmMachinePosition> {

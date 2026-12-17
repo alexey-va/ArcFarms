@@ -2,10 +2,12 @@ package ru.ruscrafting.farms.paper.farm.care
 
 import org.bukkit.Color
 import org.bukkit.Location
+import org.bukkit.Material
 import org.bukkit.Particle
 import org.bukkit.Sound
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.Player
+import org.bukkit.inventory.ItemStack
 import org.bukkit.util.Transformation
 import org.joml.AxisAngle4f
 import org.joml.Vector3f
@@ -15,6 +17,7 @@ import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmSeederStage
 import ru.ruscrafting.farms.paper.FarmRuntime
+import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.block
 
 /** Stateless visual and audio vocabulary shared by every farm care story. */
@@ -33,14 +36,17 @@ internal class FarmCarePresentation(private val settings: () -> ArcFarmsConfig) 
     }
 
     fun machineSwath(runtime: FarmRuntime, plots: Collection<FarmPlotPosition>, stage: FarmSeederStage) {
-        if (!settings().particles) return
-        val color = if (stage == FarmSeederStage.TILLING) TILL_COLOR else PLANT_COLOR
-        plots.asSequence().filterIndexed { index, _ -> index % 4 == 0 }.forEach { position ->
+        if (!settings().particles || plots.isEmpty()) return
+        val stride = (plots.size + 7) / 8
+        plots.asSequence().filterIndexed { index, _ -> index % stride == 0 }.forEach { position ->
             val above = position.block()?.getRelative(org.bukkit.block.BlockFace.UP) ?: return@forEach
-            runtime.region.world.spawnParticle(
-                Particle.DUST, above.location.toCenterLocation().add(0.0, 0.75, 0.0),
-                2, 0.16, 0.16, 0.16, 0.0, Particle.DustOptions(color, 0.95f),
-            )
+            val at = above.location.add(.5, .12, .5)
+            if (stage == FarmSeederStage.TILLING) {
+                runtime.region.world.spawnParticle(Particle.BLOCK, at, 4, .16, .04, .16, .055, Material.DIRT.createBlockData())
+            } else {
+                val seed = MaterialRules.seedForCrop(above.type) ?: return@forEach
+                runtime.region.world.spawnParticle(Particle.ITEM, at.add(.0, .28, .0), 3, .11, .04, .11, .025, ItemStack(seed))
+            }
         }
     }
 

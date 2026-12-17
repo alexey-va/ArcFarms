@@ -7,6 +7,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import net.kyori.adventure.text.Component
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.WeatherType
@@ -195,6 +196,73 @@ class FarmFrostIncidentMockBukkitTest : FunSpec({
         woodpile.location.z shouldBe 8.5
         fixture.crop.type shouldBe Material.CAMPFIRE
         world.entities.filterIsInstance<ItemDisplay>().count { it.itemStack.type == Material.SOUL_LANTERN } shouldBe 1
+    }
+
+    test("frost ramps below damage, thaws at a fueled campfire and restores the player's prior state on exit") {
+        val fixture = frostFixture(paper, world)
+        val player = paper.addPlayer("IcyFarmer")
+        player.gameMode = GameMode.SURVIVAL
+        player.teleport(Location(world, 1.5, 65.0, 1.5))
+        player.freezeTicks = 4
+        every { fixture.port.players(any()) } returns listOf(player)
+        every { fixture.port.hasAccess(player, any()) } returns true
+        every { fixture.port.allowInteraction(any(), any()) } returns true
+        val incident = fixture.controller
+        val runtime = fixture.runtime
+        incident.ensure(runtime)
+        incident.updateVisuals(runtime, 4)
+        player.freezeTicks shouldBe 10
+        incident.updateVisuals(runtime, 5)
+        player.freezeTicks shouldBe 10
+        // Vanilla thaw must not reset the ramp between two visual updates.
+        player.freezeTicks = 2
+        incident.updateVisuals(runtime, 8)
+        player.freezeTicks shouldBe 16
+        repeat(30) { incident.updateVisuals(runtime, 12 + it * 4) }
+        player.freezeTicks shouldBe (player.maxFreezeTicks * 0.8).toInt()
+        player.isFrozen shouldBe false
+        player.teleport(Location(world, 5.5, 65.0, 5.5))
+        incident.onMove(player, runtime) shouldBe true
+        player.teleport(Location(world, 1.5, 65.0, 1.5))
+        incident.onMove(player, runtime) shouldBe true
+        val marker = world.entities.filterIsInstance<ItemDisplay>().single { it.itemStack.type == Material.SOUL_LANTERN }
+        marker.glowColorOverride shouldBe org.bukkit.Color.fromRGB(0xff, 0xb0, 0x44)
+        val cold = player.freezeTicks
+        incident.updateVisuals(runtime, 136)
+        (player.freezeTicks in 5 until cold) shouldBe true
+        repeat(10) { incident.updateVisuals(runtime, 140 + it * 4) }
+        player.freezeTicks shouldBe 4
+
+        player.teleport(Location(world, 1.5, 65.0, 3.76))
+        player.gameMode = GameMode.CREATIVE
+        incident.updateVisuals(runtime, 180)
+        player.freezeTicks shouldBe 10
+        incident.clearPlayer(player, "left_zone")
+        player.freezeTicks shouldBe 4
+        player.isFreezeTickingLocked shouldBe false
+        incident.updateVisuals(runtime, 184)
+        player.freezeTicks shouldBe 10
+        incident.cleanup("shutdown")
+        player.freezeTicks shouldBe 4
+    }
+
+    test("spectators and a locked freeze effect stay untouched") {
+        val fixture = frostFixture(paper, world)
+        val player = paper.addPlayer("ColdSpectator")
+        player.teleport(Location(world, 4.0, 65.0, 2.0))
+        every { fixture.port.players(any()) } returns listOf(player)
+        every { fixture.port.hasAccess(player, any()) } returns true
+        fixture.controller.ensure(fixture.runtime)
+        player.gameMode = GameMode.SPECTATOR
+        fixture.controller.updateVisuals(fixture.runtime, 4)
+        player.freezeTicks shouldBe 0
+        player.gameMode = GameMode.SURVIVAL
+        player.freezeTicks = 24
+        player.lockFreezeTicks(true)
+        fixture.controller.updateVisuals(fixture.runtime, 8)
+        fixture.controller.clear(fixture.runtime, "complete")
+        player.freezeTicks shouldBe 24
+        player.isFreezeTickingLocked shouldBe true
     }
 
     test("frost eases players into evening and applies client-side downfall") {

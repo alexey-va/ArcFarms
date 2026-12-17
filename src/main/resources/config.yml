@@ -426,6 +426,8 @@ farm-zones:
       duration-seconds: 180
       volume: 0.65
     contract-scene:
+      # Фермеры показывают сбор без изменения заказа, грядок и вклада игроков.
+      harvest-workers: false
       # The market buyer remains available during a rush order.
       show-customer: true
       cart:
@@ -580,7 +582,7 @@ farm-zones:
           movement-speed: 0.27
           follow-range: 8.0
           attack-damage: 2.0
-          held-item: TORCH
+          held-item: LANTERN
           # Real invisible light blocks follow patrols; particles alone do not emit light.
           light-level: 15
       market:

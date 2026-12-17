@@ -308,6 +308,8 @@ internal class FarmIncidentScenarioFixture private constructor(
                     return true
                 }
             },
+            // MockBukkit does not implement hasLineOfSight. The fixture field is open.
+            boarSight = { _, _ -> true },
             riderVisibility = { player, ghast, hidden ->
                 raidRiderVisibilityEvents += Triple(player.uniqueId, ghast.uniqueId, hidden)
             },

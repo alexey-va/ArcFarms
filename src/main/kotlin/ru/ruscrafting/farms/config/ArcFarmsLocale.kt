@@ -401,6 +401,10 @@ enum class MessageKey(val path: String) {
     FARM_CARE_SEEDER_FOLLOWING("farm.care-seeder-following"),
     FARM_CARE_SEEDER_JOIN_HELPER("farm.care-seeder-join-helper"),
     FARM_CARE_SEEDER_HELPER("farm.care-seeder-helper"),
+    FARM_CARE_SEEDER_GAIN_ONE("farm.care-seeder-gain-one"),
+    FARM_CARE_SEEDER_GAIN_FEW("farm.care-seeder-gain-few"),
+    FARM_CARE_SEEDER_GAIN_MANY("farm.care-seeder-gain-many"),
+    FARM_CARE_SEEDER_MARKED("farm.care-seeder-marked"),
     FARM_CARE_SEEDER_WAITING("farm.care-seeder-waiting"),
     FARM_CARE_SEEDER_BLOCKED("farm.care-seeder-blocked"),
     FARM_CARE_SEEDER_OCCUPIED("farm.care-seeder-occupied"),
@@ -430,6 +434,10 @@ enum class MessageKey(val path: String) {
     FARM_CROP_COMPLETED("farm.crop-completed"),
     FARM_CROP_COMPLETED_SUBTITLE("farm.crop-completed-subtitle"),
     FARM_HARVEST_MILESTONE("farm.harvest-milestone"),
+    FARM_BATCH_DONE("farm.batch-done"),
+    FARM_BATCH_PROGRESS("farm.batch-progress"),
+    FARM_BARN_PROGRESS("farm.barn-progress"),
+    FARM_CART_LOAD("farm.cart-load"),
     FARM_CART_PROGRESS("farm.cart-progress"),
     FARM_CUSTOMER_REMINDER("farm.customer-reminder"),
     FARM_CUSTOMER_HOLOGRAM("farm.customer-hologram"),
@@ -550,6 +558,7 @@ enum class MessageKey(val path: String) {
     FARM_BOAR_BREAKOUT_STARTED_SUBTITLE("farm.boar-breakout.started-subtitle"),
     FARM_BOAR_BREAKOUT_PROGRESS("farm.boar-breakout.progress"),
     FARM_BOAR_BREAKOUT_REQUIRED("farm.boar-breakout.required"),
+    FARM_BOAR_BREAKOUT_LURED("farm.boar-breakout.lured"),
     FARM_BOAR_BREAKOUT_BOSSBAR("farm.boar-breakout.bossbar"),
     FARM_BOAR_BREAKOUT_SHIELD("farm.boar-breakout.shield"),
     FARM_RIVAL_RAID_STARTED("farm.rival-raid.started"),
@@ -630,6 +639,7 @@ enum class MessageKey(val path: String) {
     FARM_MARKET_MENU_BONUS("farm.market-menu.bonus"),
     FARM_MARKET_MENU_PROGRESS("farm.market-menu.progress"),
     FARM_MARKET_MENU_TIME_LIMIT("farm.market-menu.time-limit"),
+    FARM_MARKET_MENU_SHARED_TIMER("farm.market-menu.shared-timer"),
     FARM_MARKET_MENU_TIME_REMAINING("farm.market-menu.time-remaining"),
     FARM_MARKET_MENU_ACCEPT("farm.market-menu.accept"),
     FARM_MARKET_MENU_DECLINE("farm.market-menu.decline"),
@@ -861,7 +871,7 @@ class ArcFarmsLocale(
         defaultLocale = { settings().defaultLocale },
     )
 
-    private fun localeTag(audience: CommandSender?): String =
+    internal fun localeTag(audience: CommandSender?): String =
         if (settings().useClientLocale && audience is Player) audience.locale().toLanguageTag()
         else settings().defaultLocale
 
@@ -957,13 +967,13 @@ class ArcFarmsLocale(
             val adminStages = listOf(
                 "preparation", "planting", "harvesting", "seeder", "weeds", "irrigation", "pollination", "covers", "scarecrows",
                 "animals", "ditch-animals", "disease", "moles", "apples", "pests", "drought", "birds", "food-delivery", "giant-crop", "channels",
-                "night-shift", "market", "processing", "barn-fire", "frost", "tornado", "hell-greenhouse", "delivery", "complete", "reset",
+                "night-shift", "market", "processing", "barn-fire", "frost", "boar-breakout", "tornado", "hell-greenhouse", "delivery", "complete", "reset",
             )
             adminStages.mapTo(this) { "admin.stage.$it" }
             adminStages.mapTo(this) { "admin.stage-description.$it" }
             listOf(
                 "pests", "drought", "birds", "food-delivery", "giant-crop", "channels", "night-shift", "market", "processing",
-                "barn-fire", "frost", "tornado", "hell-greenhouse",
+                "barn-fire", "frost", "boar-breakout", "tornado", "hell-greenhouse",
             )
                 .mapTo(this) { "admin.event-description.$it" }
             listOf("giant-crop", "channels", "night-shift", "market", "tornado", "hell-greenhouse").forEach { incident ->
@@ -1237,6 +1247,16 @@ class ArcFarmsLocale(
             "farm.perk-menu.price" to setOf("price", "hours"),
             "farm.perk-menu.active" to setOf("hours"),
             "farm.perk-menu.not-enough" to setOf("price"),
+            "farm.care-seeder-gain-one" to setOf("count"),
+            "farm.care-seeder-gain-few" to setOf("count"),
+            "farm.care-seeder-gain-many" to setOf("count"),
+            "farm.care-seeder-marked" to emptySet(),
+            "farm.batch-done" to setOf("batch", "batches"),
+            "farm.batch-progress" to setOf("batch", "batches", "done", "total"),
+            "farm.barn-progress" to setOf("percent"),
+            "farm.cart-load" to setOf("order", "done", "total"),
+            "farm.boar-breakout.lured" to emptySet(),
+            "farm.market-menu.shared-timer" to emptySet(),
             "farm.market-menu.order" to setOf("crop", "amount"),
             "farm.market-menu.bonus" to setOf("bonus"),
             "farm.market-menu.progress" to setOf("done", "total"),

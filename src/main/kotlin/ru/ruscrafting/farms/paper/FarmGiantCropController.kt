@@ -141,6 +141,8 @@ internal class FarmGiantCropController(
                 record.x == block.x && record.y == block.y && record.z == block.z
         }
         if (index < 0) return false
+        val expected = blockData(records[index], records[index].incidentData, "incident") ?: return false
+        if (block.type != expected.material) return false
         val updated = records.toMutableList().also { it[index] = it[index].copy(broken = true) }
         write(block.chunk, updated)
         block.setType(Material.AIR, false)

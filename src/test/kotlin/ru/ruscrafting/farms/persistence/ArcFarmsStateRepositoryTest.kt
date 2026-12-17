@@ -11,6 +11,8 @@ import ru.ruscrafting.farms.domain.FarmCareTarget
 import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmCropDamage
 import ru.ruscrafting.farms.domain.FarmDeliveryPosition
+import ru.ruscrafting.farms.domain.FarmIncidentOrderVersion
+import ru.ruscrafting.farms.domain.FarmIncidentPlanner
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPointPosition
@@ -623,6 +625,29 @@ class ArcFarmsStateRepositoryTest : FunSpec({
         ArcFarmsStateRepository(root).use { repository -> repository.load() shouldBe loaded }
     }
 
+    test("a partially completed shuffled shift keeps its remaining plan after loading from disk") {
+        val root = Files.createTempDirectory("arcfarms-state-shuffled-incidents-test")
+        val shift = FarmShiftState(
+            phase = FarmPhase.HARVESTING,
+            sequence = 41,
+            orderId = "farm_order",
+            progress = mapOf("WHEAT" to 3),
+            incidentsResolved = 1,
+            incidentOrderVersion = FarmIncidentOrderVersion.SHUFFLED_SPECIALS,
+        )
+        fun remainingPlan(state: FarmShiftState) = FarmIncidentPlanner.sequence(
+            FarmIncidentType.entries, count = 5, selectionIndex = state.sequence, orderVersion = state.incidentOrderVersion,
+        ).drop(state.incidentsResolved)
+
+        ArcFarmsStateRepository(root).use { repository ->
+            repository.saveBlocking(ArcFarmsState(farms = mapOf("farm" to shift)))
+        }
+
+        val resumed = ArcFarmsStateRepository(root).use { it.load().farms.getValue("farm") }
+        resumed shouldBe shift
+        remainingPlan(resumed) shouldBe remainingPlan(shift)
+    }
+
     test("legacy resolved incident becomes the first completed incident") {
         val root = Files.createTempDirectory("arcfarms-state-incident-legacy-test")
         val data = root.resolve("data")
@@ -658,6 +683,7 @@ class ArcFarmsStateRepositoryTest : FunSpec({
         val loaded = ArcFarmsStateRepository(root).use(ArcFarmsStateRepository::load)
 
         loaded.farms.getValue("legacy_farm").also { farm ->
+            farm.incidentOrderVersion shouldBe FarmIncidentOrderVersion.LEGACY
             farm.incidentsResolved shouldBe 1
             farm.incidentCrop shouldBe null
             farm.incidentProgress shouldBe 0

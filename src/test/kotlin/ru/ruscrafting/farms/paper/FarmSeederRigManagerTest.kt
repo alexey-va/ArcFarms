@@ -147,8 +147,17 @@ class FarmSeederRigManagerTest : FunSpec({
             parts.size shouldBe plow.size
             val level = turn.clone().also { it.pitch = 0f }
             plow.forEach { display -> verify(exactly = 1) { display.teleport(level) } }
+            val driver = fixture.paper.addPlayer("Driver")
+            repeat(2) { scene.showSwath(driver, 8.0, 7) }
+            val privateParts = parts.drop(plow.size)
+            privateParts.size shouldBe 3
+            privateParts.forEach { display ->
+                verify(exactly = 1) { display.isVisibleByDefault = false }
+                verify(exactly = 1) { display.showTo(driver) }
+            }
+            scene.hideSwath()
             sync(turn, FarmSeederStage.PLANTING)
-            parts.size shouldBe plow.size + FarmImplementModel.parts(FarmSeederStage.PLANTING, 2.5, 1.4, 3).size
+            parts.size shouldBe plow.size + privateParts.size + FarmImplementModel.parts(FarmSeederStage.PLANTING, 2.5, 1.4, 3).size
             scene.clear()
             scene.clear()
             parts.forEach { display -> verify(exactly = 1) { display.remove() } }
@@ -183,6 +192,7 @@ class FarmSeederRigManagerTest : FunSpec({
             original.seats.getValue(0).remove()
             val repaired = ensure(original)
             repaired.horse shouldBe original.horse
+            repaired.guidance shouldBe original.guidance
             repaired.seats.size shouldBe 3
             repaired.riders() shouldBe setOf(driver, helper)
             spawns shouldBe 1
@@ -191,6 +201,7 @@ class FarmSeederRigManagerTest : FunSpec({
             manager.diagnostics(runtime).contains("blocker=horse_missing") shouldBe true
             spawns shouldBe 1
             val replaced = ensure(repaired)
+            (replaced.guidance !== repaired.guidance) shouldBe true
             manager.diagnostics(runtime).contains("rig=recovered") shouldBe true
             spawns shouldBe 2
             manager.current(runtime, key) shouldBe replaced

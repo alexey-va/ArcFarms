@@ -25,6 +25,28 @@ import ru.ruscrafting.farms.paper.farm.incident.special.FarmSpecialIncidentContr
 import ru.ruscrafting.farms.paper.fixtures.FarmIncidentScenarioFixture
 
 class FarmEventRouterProtectionTest : FunSpec({
+    test("the seated helper can point with an empty hand swing and never overrides editing or a veto") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val care = mockk<FarmCareController>(relaxed = true)
+            val admin = mockk<FarmWorldAdminService>(relaxed = true)
+            val router = farmEventRouter(fixture, fixture.runtime(FarmShiftState()), care = care, worldAdmin = admin)
+            val player = mockk<org.bukkit.entity.Player>(relaxed = true)
+            every { player.inventory.itemInMainHand } returns org.bukkit.inventory.ItemStack(Material.AIR)
+            val swing = org.bukkit.event.player.PlayerAnimationEvent(player, org.bukkit.event.player.PlayerAnimationType.ARM_SWING)
+            every { player.vehicle } returns null
+            router.onSwing(swing) shouldBe false
+            every { player.vehicle } returns mockk<Interaction>()
+            every { care.markSeederPlot(player, null) } returns true
+            router.onSwing(swing) shouldBe true
+            swing.isCancelled = true
+            router.onSwing(swing) shouldBe false
+            swing.isCancelled = false
+            every { admin.isEditing(player) } returns true
+            router.onSwing(swing) shouldBe false
+            verify(exactly = 1) { care.markSeederPlot(player, null) }
+        } }
+    }
+
     test("a direct hit boards an owned horse or bench in both modes and respects a prior veto") {
         requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
             val runtime = fixture.runtime(FarmShiftState())

@@ -43,5 +43,7 @@ class FarmContractSceneVisibilityTest : FunSpec({
         FarmContractSceneVisibility.hiddenRoles(FarmPhase.INCIDENT, FarmIncidentType.RIVAL_RAID)
             .shouldContainExactlyInAnyOrder(expected)
         FarmContractSceneVisibility.hiddenRoles(FarmPhase.HARVESTING, FarmIncidentType.RIVAL_RAID).shouldBeEmpty()
+        FarmContractSceneVisibility.hiddenRoles(FarmPhase.DELIVERY, null).shouldBeEmpty()
+        FarmContractSceneVisibility.hiddenRoles(FarmPhase.COOLDOWN, null).shouldContainExactlyInAnyOrder(expected)
     }
 })

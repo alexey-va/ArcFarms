@@ -15,8 +15,13 @@ import org.bukkit.plugin.Plugin
 import org.bukkit.util.Transformation
 import org.joml.AxisAngle4f
 import org.joml.Vector3f
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.farms.config.FarmItemDisplayTransform
 import ru.ruscrafting.farms.domain.FarmCustomerType
+import ru.ruscrafting.farms.paper.farm.scene.FarmCartDeparture
+import ru.ruscrafting.farms.paper.farm.scene.FarmCartFloor
+import ru.ruscrafting.farms.paper.farm.scene.FarmCartPath
+import ru.ruscrafting.farms.paper.farm.scene.PaperFarmCartFloor
 import ru.ruscrafting.farms.paper.platform.FarmTextDisplayRenderer
 import ru.ruscrafting.farms.paper.platform.FarmTextDisplayStyle
 import java.util.UUID
@@ -136,6 +141,8 @@ internal class FarmContractSceneManager(
     plugin: Plugin,
     private val debug: ArcFarmsDebug,
     private val textDisplays: FarmTextDisplayRenderer,
+    private val displays: PaperPacketDisplays? = null,
+    private val cartFloor: FarmCartFloor = PaperFarmCartFloor,
 ) {
     private val zoneKey = NamespacedKey(plugin, "farm_contract_scene_zone")
     private val sequenceKey = NamespacedKey(plugin, "farm_contract_scene_sequence")
@@ -143,12 +150,15 @@ internal class FarmContractSceneManager(
     private val slotKey = NamespacedKey(plugin, "farm_contract_scene_slot")
     private val desired = ConcurrentHashMap<String, FarmContractSceneSpec>()
     private val tracked = mutableMapOf<FarmContractSceneIdentity, UUID>()
+    private val departed = mutableMapOf<String, Long>()
+    private val departures = mutableMapOf<String, FarmCartDeparture>()
 
     fun owns(entity: Entity): Boolean = entity.persistentDataContainer.has(zoneKey, PersistentDataType.STRING)
 
     fun metadata(entity: Entity): FarmContractSceneIdentity? = decode(entity)
 
     fun ensure(spec: FarmContractSceneSpec) {
+        if (departed[spec.zoneId]?.let { it != spec.sequence } == true) cancelDeparture(spec.zoneId)
         val previous = desired.put(spec.zoneId, spec)
         val targets = targets(spec)
         val expected = targets.mapTo(hashSetOf(), FarmContractSceneTarget::identity)
@@ -164,7 +174,51 @@ internal class FarmContractSceneManager(
             .forEach { target -> spawn(spec, target) }
     }
 
+    /** Only the last accepted crate starts the departure. Reconciliation, chunk loads and recovery never do. */
+    fun depart(spec: FarmContractSceneSpec, region: ActivityRegion, tick: Long, particles: Boolean, sounds: Boolean) {
+        val zone = spec.zoneId
+        if (departed[zone] == spec.sequence || desired[zone]?.let { it.sequence != spec.sequence } == true) return
+        departed[zone] = spec.sequence
+        ensure(spec) // Retire the parked cart and hitbox even if no safe lane or viewer exists.
+        val renderer = displays ?: return
+        try {
+            val path = FarmCartPath.plan(region, spec.cartLocation, cartFloor)
+            if (path == null) {
+                debug.event("farm_cart_departure_skipped", "zone" to zone, "sequence" to spec.sequence, "reason" to "no_clear_lane")
+                return
+            }
+            val departure = FarmCartDeparture(path, tick, particles, sounds)
+            departures[zone] = departure
+            departure.spawn(renderer, spec)
+            debug.event("farm_cart_departure_started", "zone" to zone, "sequence" to spec.sequence,
+                "load" to spec.loadCount, "direction" to path.direction, "distance" to path.distance)
+        } catch (failure: Exception) {
+            departures.remove(zone)?.clear()
+            debug.event("farm_cart_departure_failed", "zone" to zone, "error" to failure.message)
+        }
+    }
+
+    fun updateDepartures(tick: Long) {
+        if (departures.isEmpty()) return
+        departures.entries.removeIf { (zone, departure) ->
+            val active = try {
+                departure.update(tick)
+            } catch (failure: Exception) {
+                debug.event("farm_cart_departure_failed", "zone" to zone, "error" to failure.message)
+                false
+            }
+            if (!active) departure.clear()
+            !active
+        }
+    }
+
+    private fun cancelDeparture(zoneId: String) {
+        departures.remove(zoneId)?.clear()
+        departed.remove(zoneId)
+    }
+
     fun clearZone(zoneId: String, reason: String) {
+        cancelDeparture(zoneId)
         val hadDesired = desired.remove(zoneId) != null
         val identities = tracked.keys.filter { it.zoneId == zoneId }.toList()
         if (!hadDesired && identities.isEmpty()) return
@@ -177,6 +231,9 @@ internal class FarmContractSceneManager(
     }
 
     fun cleanupLoaded(reason: String) {
+        departures.values.forEach(FarmCartDeparture::clear)
+        departures.clear()
+        departed.clear()
         desired.clear()
         tracked.clear()
         var removed = 0
@@ -349,6 +406,7 @@ internal class FarmContractSceneManager(
         if (spec.enterpriseBadgeItem != null && FarmContractSceneRole.CUSTOMER !in spec.hiddenRoles) {
             add(target(spec, FarmContractSceneRole.ENTERPRISE_BADGE, 0, spec.customerLocation.clone().add(0.0, 3.05, 0.0)))
         }
+        if (departed[spec.zoneId] == spec.sequence) return@buildList
         if (FarmContractSceneRole.CART !in spec.hiddenRoles) {
             add(target(spec, FarmContractSceneRole.CART, 0, spec.cartLocation))
         }

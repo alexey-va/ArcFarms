@@ -652,7 +652,7 @@ class ArcFarmsConfigTest : FunSpec({
         settings.farms.single().specialIncidents.nightPatrolMovementSpeed shouldBe 0.27
         settings.farms.single().specialIncidents.nightPatrolFollowRange shouldBe 8.0
         settings.farms.single().specialIncidents.nightPatrolAttackDamage shouldBe 2.0
-        settings.farms.single().specialIncidents.nightPatrolHeldItem shouldBe "TORCH"
+        settings.farms.single().specialIncidents.nightPatrolHeldItem shouldBe "LANTERN"
         settings.farms.single().specialIncidents.nightPatrolLightLevel shouldBe 15
         settings.farms.single().specialIncidents.marketMoneyBonusPercent shouldBe 25
         settings.farms.single().specialIncidents.marketCropCount shouldBe 256
@@ -1118,7 +1118,7 @@ class ArcFarmsConfigTest : FunSpec({
             .message shouldContain "crop target"
     }
 
-    test("mounted fieldwork explains the rear implement and helper seat without checkpoints") {
+    test("mounted fieldwork explains both controls, the rear implement and marking missed beds") {
         val repositoryRoot = Path.of(requireNotNull(System.getProperty("arcfarms.projectDir")))
         val root = repositoryRoot.resolve("src/main/resources")
         val ru = Config(root, "lang/ru.yml")
@@ -1127,10 +1127,16 @@ class ArcFarmsConfigTest : FunSpec({
         ru.string("farm.care-seeder-following") shouldContain "Ведите коня по грядкам"
         ru.string("care.seeder.tilling-instruction") shouldContain "Сзади плуг"
         ru.string("care.seeder.planting-instruction") shouldContain "Сзади сеялка"
-        ru.string("farm.care-seeder-helper") shouldContain "задней скамьи"
+        ru.string("care.seeder.entry") shouldContain "ЛКМ или ПКМ"
+        ru.string("farm.care-seeder-join-helper") shouldContain "задней скамье"
+        ru.string("farm.care-seeder-helper") shouldContain "ЛКМ или ПКМ — отметить пропуск"
+        ru.string("farm.care-seeder-marked") shouldContain "компасе водителя"
         en.string("care.seeder.tilling-instruction") shouldContain "plow in tow"
         en.string("care.seeder.planting-instruction") shouldContain "seeder in tow"
-        en.string("farm.care-seeder-helper") shouldContain "rear bench"
+        en.string("care.seeder.entry") shouldContain "Left- or right-click"
+        en.string("farm.care-seeder-join-helper") shouldContain "rear bench"
+        en.string("farm.care-seeder-helper") shouldContain "Left- or right-click to mark a missed bed"
+        en.string("farm.care-seeder-marked") shouldContain "driver’s compass"
         ru.string("farm.care-pollen-taken") shouldNotContain "два"
         en.string("farm.care-pollen-taken") shouldNotContain "two"
     }
@@ -1703,7 +1709,7 @@ class ArcFarmsConfigTest : FunSpec({
         plain[0].startsWith("| ") shouldBe true
         plain[1] shouldBe ""
         plain[2] shouldBe "Сбор урожая"
-        plain[3] shouldBe "| 1250 / 3200"
+        plain[3] shouldBe "| Партия 10/25 · 98/128"
         plain[4].trimEnd() shouldBe "| Собирайте культуры"
         plain[5] shouldBe "| из списка"
         plain[6] shouldBe ""
@@ -1881,7 +1887,7 @@ class ArcFarmsConfigTest : FunSpec({
 
         rows.size shouldBe 14
         rows[4] shouldBe "| Ищите подсветку"
-        rows.subList(5, 7).joinToString(" ") { it.removePrefix("| ").trim() } shouldBe "Обходите дозор с факелами"
+        rows.subList(5, 7).joinToString(" ") { it.removePrefix("| ").trim() } shouldBe "Обходите дозор с фонарями"
         rows[8] shouldBe "Урожай"
     }
 

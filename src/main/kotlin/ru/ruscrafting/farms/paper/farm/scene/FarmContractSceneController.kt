@@ -3,6 +3,10 @@ package ru.ruscrafting.farms.paper.farm.scene
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.JoinConfiguration
 import org.bukkit.Bukkit
+import org.bukkit.Chunk
+import ru.arc.paper.display.PaperPacketDisplays
+import ru.ruscrafting.farms.domain.FarmHarvestBatch
+import ru.ruscrafting.farms.paper.farm.harvest.workers.FarmHarvestWorkers
 import org.bukkit.Location
 import org.bukkit.Sound
 import org.bukkit.entity.Entity
@@ -45,14 +49,41 @@ internal class FarmContractSceneController(
     textDisplays: FarmTextDisplayRenderer,
     private val runtimes: () -> Collection<FarmRuntime>,
     private val enterprise: FarmEnterprisePort? = null,
+    private val workers: FarmHarvestWorkers? = null,
+    displays: PaperPacketDisplays? = null,
 ) {
-    private val scene = FarmContractSceneManager(plugin, debug, textDisplays)
+    private val scene = FarmContractSceneManager(plugin, debug, textDisplays, displays)
+    private val barn = displays?.let { FarmBarnProgress(it, textDisplays, locale, points) }
 
-    fun owns(entity: Entity): Boolean = scene.owns(entity)
+    fun owns(entity: Entity): Boolean = scene.owns(entity) || workers?.owns(entity) == true
 
-    fun onChunkLoad(chunk: org.bukkit.Chunk) = scene.onChunkLoad(chunk)
+    fun onChunkLoad(chunk: Chunk) {
+        workers?.onChunkLoad(chunk)
+        scene.onChunkLoad(chunk)
+    }
 
-    fun ensure(runtime: FarmRuntime) {
+    fun beforeChunkUnload(chunk: Chunk) {
+        workers?.onChunkUnload(chunk)
+    }
+
+    fun updateDepartures(tick: Long) = scene.updateDepartures(tick)
+
+    fun updateAmbient(runtime: FarmRuntime, editing: Boolean) {
+        if (editing || runtime.state.phase !in STOCK_PHASES || runtime.state.tornado != null) {
+            clearAmbient(runtime.settings.id)
+            return
+        }
+        val players = audience.players(runtime.region).filter {
+            it.isOnline && !it.isDead && !access.isAdminEditing(it) && access.hasAccess(it, runtime.settings.permission)
+        }
+        if (runtime.settings.harvestWorkers) workers?.tick(runtime, players, System.currentTimeMillis())
+        else workers?.clear(runtime.settings.id)
+        barn?.update(runtime, players)
+    }
+
+    fun ensure(runtime: FarmRuntime, depart: Boolean = false) {
+        if (runtime.state.phase != FarmPhase.HARVESTING) workers?.clear(runtime.settings.id)
+        if (runtime.state.phase !in STOCK_PHASES) barn?.clear(runtime.settings.id)
         val order = currentOrder(runtime)
         if (order == null || runtime.state.phase == FarmPhase.IDLE) {
             clear(runtime, "contract_inactive")
@@ -101,35 +132,36 @@ internal class FarmContractSceneController(
                 ),
             )
         }
-        scene.ensure(
-            FarmContractSceneSpec(
-                zoneId = runtime.settings.id,
-                sequence = runtime.state.sequence,
-                customerType = order.customerType,
-                customerLocation = customerLocation,
-                cartLocation = cartLocation,
-                cartItem = sceneItem(visual.material, visual.customModelData),
-                cartDisplayTransform = visual.displayTransform,
-                cartScale = visual.scale,
-                loadItem = sceneItem(order.cartLoadMaterial, order.cartLoadCustomModelData),
-                loadCount = runtime.state.deliveredCrates.size.coerceIn(0, runtime.settings.delivery.crates),
-                loadYOffset = visual.loadYOffset,
-                loadScale = visual.loadScale,
-                viewRange = visual.viewRange,
-                customerLabel = if (!showCustomer) Component.empty() else locale.render(
-                    MessageKey.FARM_CUSTOMER_HOLOGRAM,
-                    null,
-                    mapOf(
-                        "customer" to locale.renderPath("customer.${order.customerType.name.lowercase()}.name", null),
-                        "order" to locale.renderPath("order.farm.${order.id}", null),
-                    ),
-                ).let { label -> projectLabel?.let { label.append(Component.newline()).append(it) } ?: label },
-                enterpriseBadgeItem = enterpriseBadge(project),
-                customerName = market?.let { locale.renderPath("farm.market-buyer-name", null) },
-                customerGlowing = market?.marketAccepted == false,
-                hiddenRoles = FarmContractSceneVisibility.hiddenRoles(runtime.state.phase, runtime.state.incidentType, showCustomer),
-            ),
+        val spec = FarmContractSceneSpec(
+            zoneId = runtime.settings.id,
+            sequence = runtime.state.sequence,
+            customerType = order.customerType,
+            customerLocation = customerLocation,
+            cartLocation = cartLocation,
+            cartItem = sceneItem(visual.material, visual.customModelData),
+            cartDisplayTransform = visual.displayTransform,
+            cartScale = visual.scale,
+            loadItem = sceneItem(order.cartLoadMaterial, order.cartLoadCustomModelData),
+            loadCount = if (depart) 4 else FarmHarvestBatch.at(runtime.state.completed(order), order.totalRequired).cartStacks,
+            loadYOffset = visual.loadYOffset,
+            loadScale = visual.loadScale,
+            viewRange = visual.viewRange,
+            customerLabel = if (!showCustomer) Component.empty() else locale.render(
+                MessageKey.FARM_CUSTOMER_HOLOGRAM,
+                null,
+                mapOf(
+                    "customer" to locale.renderPath("customer.${order.customerType.name.lowercase()}.name", null),
+                    "order" to locale.renderPath("order.farm.${order.id}", null),
+                ),
+            ).let { label -> projectLabel?.let { label.append(Component.newline()).append(it) } ?: label },
+            enterpriseBadgeItem = enterpriseBadge(project),
+            customerName = market?.let { locale.renderPath("farm.market-buyer-name", null) },
+            customerGlowing = market?.marketAccepted == false,
+            hiddenRoles = FarmContractSceneVisibility.hiddenRoles(runtime.state.phase, runtime.state.incidentType, showCustomer),
         )
+        if (depart && runtime.state.phase == FarmPhase.INCIDENT && runtime.state.incidentType == FarmIncidentType.FOOD_DELIVERY) {
+            scene.depart(spec, runtime.region, Bukkit.getCurrentTick().toLong(), settings().particles, settings().sounds)
+        } else scene.ensure(spec)
     }
 
     fun interact(player: Player, entity: Entity) {
@@ -168,7 +200,13 @@ internal class FarmContractSceneController(
             FarmContractSceneRole.CART,
             FarmContractSceneRole.CART_INTERACTION,
             FarmContractSceneRole.CART_LOAD,
-            -> audience.sendActionBar(
+            -> if (runtime.state.phase != FarmPhase.DELIVERY) {
+                audience.sendActionBar(player, MessageKey.FARM_CART_LOAD, mapOf(
+                    "order" to locale.renderPath("order.farm.${order.id}", player),
+                    "done" to locale.text(runtime.state.completed(order)),
+                    "total" to locale.text(order.totalRequired),
+                ))
+            } else audience.sendActionBar(
                 player,
                 MessageKey.FARM_CART_PROGRESS,
                 mapOf(
@@ -182,9 +220,29 @@ internal class FarmContractSceneController(
         }
     }
 
-    fun clear(runtime: FarmRuntime, reason: String) = scene.clearZone(runtime.settings.id, reason)
+    fun clear(runtime: FarmRuntime, reason: String) {
+        clearAmbient(runtime.settings.id)
+        scene.clearZone(runtime.settings.id, reason)
+    }
 
-    fun cleanup(reason: String) = scene.cleanupLoaded(reason)
+    private fun clearAmbient(zone: String) {
+        workers?.clear(zone)
+        barn?.clear(zone)
+    }
+
+    fun clearAmbient() {
+        workers?.cleanup()
+        barn?.cleanup()
+    }
+
+    fun cleanup(reason: String) {
+        clearAmbient()
+        scene.cleanupLoaded(reason)
+    }
+
+    private companion object {
+        val STOCK_PHASES = setOf(FarmPhase.HARVESTING, FarmPhase.DELIVERY)
+    }
 
     private fun interactCustomer(player: Player, entity: Entity, runtime: FarmRuntime, order: FarmOrder) {
         audience.sendChat(
@@ -255,7 +313,7 @@ internal object FarmContractSceneVisibility {
         showCustomer: Boolean = true,
     ): Set<FarmContractSceneRole> = buildSet {
         val incident = incidentType.takeIf { phase == FarmPhase.INCIDENT }
-        if (incident in MOBILE_CART_INCIDENTS) addAll(CART_ROLES)
+        if (phase == FarmPhase.COOLDOWN || incident in MOBILE_CART_INCIDENTS) addAll(CART_ROLES)
         if (!showCustomer) {
             add(FarmContractSceneRole.CUSTOMER_LABEL)
             if (incident != FarmIncidentType.MARKET) add(FarmContractSceneRole.CUSTOMER)

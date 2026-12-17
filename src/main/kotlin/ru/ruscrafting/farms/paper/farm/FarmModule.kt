@@ -34,6 +34,7 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import ru.ruscrafting.farms.paper.worksite.captureLoadedChunks
 import ru.ruscrafting.farms.paper.WorksiteModule
+import ru.ruscrafting.farms.paper.WorksiteArmSwingHandler
 import ru.ruscrafting.farms.paper.WorksiteBlockBreakHandler
 import ru.ruscrafting.farms.paper.WorksiteFastVisualHandler
 import ru.ruscrafting.farms.paper.WorksitePlayerInteractHandler
@@ -117,7 +118,7 @@ internal class FarmModule(
     private val guidance: FarmGuidanceController,
     private val events: FarmEventRouter,
 ) : WorksiteModule<FarmShiftState>, WorksiteBlockBreakHandler, WorksitePlayerInteractHandler, WorksiteMoveHandler,
-    WorksiteGuidanceHandler, WorksiteFastVisualHandler, WorksiteParticipantOwner, WorksiteTeleportRetention, WorksiteServiceItemOwner {
+    WorksiteArmSwingHandler, WorksiteGuidanceHandler, WorksiteFastVisualHandler, WorksiteParticipantOwner, WorksiteTeleportRetention, WorksiteServiceItemOwner {
     override val kind: ActivityKind = ActivityKind.FARM
     override val zoneCount: Int get() = registry.size
 
@@ -150,7 +151,10 @@ internal class FarmModule(
         registry.snapshot().forEach(frost::ensure)
     }
 
-    override fun beforeChunkUnload(chunk: Chunk) = special.beforeChunkUnload(chunk)
+    override fun beforeChunkUnload(chunk: Chunk) {
+        scene.beforeChunkUnload(chunk)
+        special.beforeChunkUnload(chunk)
+    }
 
     override fun reconcileChunk(chunk: Chunk) {
         greenhouse.onChunkLoad(chunk, registry.snapshot())
@@ -180,6 +184,7 @@ internal class FarmModule(
 
     override fun beforeReload(reason: String) {
         guidance.clearCompass()
+        scene.clearAmbient()
         tornado.cleanup()
         greenhouse.cleanup()
         blockRegistry.cancelReindexes()
@@ -270,6 +275,9 @@ internal class FarmModule(
         guidance.refreshCompass()
         worldAdmin.renderInspectViews()
         registry.snapshot().forEach { runtime ->
+            tasks.guarded("farm_harvest_scene:${runtime.settings.id}") {
+                scene.updateAmbient(runtime, isAdminEditing(runtime))
+            }
             tasks.guarded("farm_animals:${runtime.settings.id}") {
                 if (!isAdminEditing(runtime)) {
                     care.updateAnimals(runtime)
@@ -292,6 +300,9 @@ internal class FarmModule(
 
     override fun updateVisuals() {
         val runtimes = registry.snapshot()
+        val tick = Bukkit.getCurrentTick()
+        tasks.guarded("farm_cart_departures") { scene.updateDepartures(tick.toLong()) }
+        runtimes.forEach { runtime -> tasks.guarded("farm_frost:${runtime.settings.id}") { frost.updateVisuals(runtime, tick) } }
         runtimes.forEach { runtime -> tasks.guarded("farm_tornado:${runtime.settings.id}") { tornado.update(runtime) } }
         runtimes.forEach { runtime -> tasks.guarded("farm_greenhouse:${runtime.settings.id}") { greenhouse.update(runtime) } }
         delivery.updateCarriedDisplays(runtimes)
@@ -391,6 +402,8 @@ internal class FarmModule(
         registry.snapshot().any { access.hasAccess(player, it.settings.permission) }
 
     override fun onBreakHigh(event: BlockBreakEvent): Boolean = events.onBreakHigh(event)
+
+    override fun onSwing(event: org.bukkit.event.player.PlayerAnimationEvent): Boolean = events.onSwing(event)
 
     override fun onInteract(event: PlayerInteractEvent, player: Player): Boolean =
         events.onInteract(event)

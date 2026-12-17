@@ -2,6 +2,7 @@ package ru.ruscrafting.farms.paper.farm.incident.frost
 
 import org.bukkit.Bukkit
 import org.bukkit.Color
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
@@ -77,7 +78,7 @@ internal class FarmFrostIncident(
     private val campfireMarkerIds = mutableMapOf<String, MutableMap<FarmPlotPosition, UUID>>()
     private val carriedWood = mutableMapOf<UUID, CarriedWood>()
     private val knownCampfires = mutableMapOf<String, List<FarmPlotPosition>>()
-    private val originalFreezeTicks = mutableMapOf<UUID, Int>()
+    private val exposure = FarmFrostExposure()
 
     fun initialize(runtime: FarmRuntime): Boolean {
         if (!active(runtime)) return false
@@ -154,7 +155,7 @@ internal class FarmFrostIncident(
             ) {
                 clear(runtime, "inactive")
             } else clearAtmosphere(runtime)
-            clearFreeze(audience.players(runtime.region))
+            exposure.clearZone(runtime.settings.id)
             return
         }
         if (!initialize(runtime)) return
@@ -165,7 +166,7 @@ internal class FarmFrostIncident(
 
     fun update(runtime: FarmRuntime, now: Long) {
         if (!active(runtime) || !initialize(runtime)) {
-            clearFreeze(audience.players(runtime.region))
+            exposure.clearZone(runtime.settings.id)
             clearAtmosphere(runtime)
             return
         }
@@ -185,11 +186,21 @@ internal class FarmFrostIncident(
         val players = audience.players(runtime.region)
         syncAtmosphere(runtime, players)
         players.forEach { player ->
-            applyFreeze(player, runtime)
             if (isCarrying(player, runtime.settings.id)) updateCarriedDisplay(player, runtime)
             else removeCarriedDisplay(player.uniqueId, runtime.settings.id)
         }
-        if (settings().particles) emitCold(runtime)
+        if (settings().particles) emitCold(runtime, now, players)
+    }
+
+    fun updateVisuals(runtime: FarmRuntime, tick: Int) {
+        if (tick % 4 != 0 || !active(runtime) || runtime.state.frost == null) return
+        val now = clock()
+        audience.players(runtime.region).forEach { player ->
+            if (player.isDead || player.gameMode == GameMode.SPECTATOR || access.isAdminEditing(player) ||
+                !access.hasAccess(player, runtime.settings.permission)
+            ) exposure.clear(player)
+            else exposure.update(player, runtime, now)
+        }
     }
 
     fun onMove(player: Player, runtime: FarmRuntime?): Boolean {
@@ -308,7 +319,7 @@ internal class FarmFrostIncident(
 
     fun clearPlayer(player: Player, reason: String) {
         removeServiceItems(player, reason = reason)
-        clearFreeze(listOf(player))
+        exposure.clear(player)
         runtimes().forEach { runtime -> night.clearAmbientPlayer(frostOwner(runtime.settings.id), player) }
     }
 
@@ -343,14 +354,14 @@ internal class FarmFrostIncident(
         audience.players(runtime.region).forEach { player ->
             removeServiceItems(player, runtime.settings.id, reason)
         }
-        clearFreeze(audience.players(runtime.region))
+        exposure.clearZone(runtime.settings.id)
         clearAtmosphere(runtime)
         debug.event("farm_frost_cleared", "zone" to runtime.settings.id, "reason" to reason, "campfires" to positions.size)
     }
 
     fun cleanup(reason: String) {
         runtimes().forEach { runtime -> clear(runtime, reason, retireDamage = false) }
-        originalFreezeTicks.keys.mapNotNull(Bukkit::getPlayer).forEach { clearFreeze(listOf(it)) }
+        exposure.cleanup()
         sceneIds.clear()
         campfireMarkerIds.clear()
         carriedWood.values.forEach { carried -> Bukkit.getEntity(carried.displayId)?.remove() }
@@ -377,18 +388,18 @@ internal class FarmFrostIncident(
             }
             block.setBlockData(data, false)
         }
-        ensureCampfireMarkers(runtime)
+        ensureCampfireMarkers(runtime, now)
     }
 
-    private fun ensureCampfireMarkers(runtime: FarmRuntime) {
+    private fun ensureCampfireMarkers(runtime: FarmRuntime, now: Long = clock()) {
         val frost = runtime.state.frost ?: return
         val visuals = runtime.settings.specialIncidents.frost
-        val expected = frost.campfires.mapTo(linkedSetOf()) { it.position }
+        val expected = frost.campfires.associateBy { it.position }
         val tracked = campfireMarkerIds.getOrPut(runtime.settings.id, ::linkedMapOf)
         tracked.keys.filter { it !in expected }.toList().forEach { position ->
             tracked.remove(position)?.let(Bukkit::getEntity)?.remove()
         }
-        expected.forEach { position ->
+        expected.forEach { (position, fire) ->
             val soil = position.block() ?: return@forEach
             val at = soil.location.clone().add(0.5, 1.0 + visuals.campfireMarkerYOffset, 0.5)
             if (!at.world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return@forEach
@@ -402,7 +413,7 @@ internal class FarmFrostIncident(
             display.setItemStack(campfireMarkerItem(visuals))
             display.viewRange = visuals.campfireMarkerViewRange
             display.isGlowing = true
-            display.glowColorOverride = FROST_MARKER_COLOR
+            display.glowColorOverride = if (fire.fuelUntil > now) WARM_MARKER_COLOR else FROST_MARKER_COLOR
             display.uniformScale(visuals.campfireMarkerScale)
         }
         if (tracked.isEmpty()) campfireMarkerIds.remove(runtime.settings.id)
@@ -544,46 +555,29 @@ internal class FarmFrostIncident(
         if (slot >= 0) player.inventory.setItem(slot, null)
     }
 
-    private fun applyFreeze(player: Player, runtime: FarmRuntime) {
-        originalFreezeTicks.putIfAbsent(player.uniqueId, player.freezeTicks)
-        val target = runtime.state.incidentRequired.coerceAtLeast(1)
-        val coldRatio = 1.0 - runtime.state.incidentProgress.toDouble() / target
-        val safeMaximum = (player.maxFreezeTicks - 2).coerceAtLeast(0)
-        player.freezeTicks = (safeMaximum * coldRatio * 0.85).toInt().coerceIn(0, safeMaximum)
-    }
-
-    private fun clearFreeze(players: Collection<Player>) {
-        players.forEach { player ->
-            originalFreezeTicks.remove(player.uniqueId)?.let { original ->
-                player.freezeTicks = original.coerceIn(0, (player.maxFreezeTicks - 2).coerceAtLeast(0))
-            }
-        }
-    }
-
-    private fun emitCold(runtime: FarmRuntime) {
+    private fun emitCold(runtime: FarmRuntime, now: Long, players: List<Player>) {
         if (!access.allowInteraction("farm-frost-particles:${runtime.settings.id}", 1_000)) return
         val frost = runtime.settings.specialIncidents.frost
         runtime.state.frost?.campfires.orEmpty().forEach { fire ->
             val soil = fire.position.block() ?: return@forEach
             val center = soil.location.clone().add(0.5, 1.35, 0.5)
-            soil.world.spawnParticle(Particle.SNOWFLAKE, center, 3, 0.35, 0.2, 0.35, 0.01)
+            val viewers = players.filter { it.world === soil.world && it.location.distanceSquared(center) <= 48.0 * 48.0 }
+            if (fire.fuelUntil > now) {
+                viewers.forEach { it.spawnParticle(Particle.SMALL_FLAME, center, 3, 0.18, 0.15, 0.18, 0.02) }
+                return@forEach
+            }
+            viewers.forEach { it.spawnParticle(Particle.SNOWFLAKE, center, 3, 0.35, 0.2, 0.35, 0.01) }
             var height = 0.45
             while (height <= frost.campfireMarkerParticleHeight) {
-                soil.world.spawnParticle(
-                    Particle.DUST,
-                    center.clone().add(0.0, height, 0.0),
-                    1,
-                    0.08,
-                    0.08,
-                    0.08,
-                    0.0,
-                    Particle.DustOptions(FROST_MARKER_COLOR, 1.0f),
-                )
+                val point = center.clone().add(0.0, height, 0.0)
+                viewers.forEach { it.spawnParticle(Particle.DUST, point, 1, 0.08, 0.08, 0.08, 0.0, MARKER_DUST) }
                 height += frost.campfireMarkerParticleSpacing
             }
         }
-        audience.players(runtime.region).forEach { player ->
-            player.spawnParticle(Particle.SNOWFLAKE, player.location.clone().add(0.0, 1.2, 0.0), 5, 2.4, 1.0, 2.4, 0.01)
+        players.forEach { player ->
+            if (player.freezeTicks > 0) {
+                player.spawnParticle(Particle.SNOWFLAKE, player.location.add(0.0, 1.2, 0.0), 5, 2.4, 1.0, 2.4, 0.01)
+            }
         }
     }
 
@@ -637,5 +631,7 @@ internal class FarmFrostIncident(
         const val ROLE_CAMPFIRE_MARKER = "CAMPFIRE_MARKER"
         const val ROLE_CARRIED_WOOD = "CARRIED_WOOD"
         val FROST_MARKER_COLOR: Color = Color.fromRGB(0x8b, 0xd3, 0xff)
+        val WARM_MARKER_COLOR: Color = Color.fromRGB(0xff, 0xb0, 0x44)
+        val MARKER_DUST = Particle.DustOptions(FROST_MARKER_COLOR, 1.0f)
     }
 }

@@ -21,6 +21,8 @@ internal data class FarmHarvestGuidanceTarget(
 internal class FarmHarvestGuidance(
     private val index: FarmHarvestCropIndex,
 ) {
+    val market = FarmMarketGuidance(index)
+
     fun targets(runtime: FarmRuntime, origin: Location): List<FarmHarvestGuidanceTarget> {
         if (runtime.state.phase != FarmPhase.HARVESTING) return emptyList()
         val order = runtime.state.orderId?.let(runtime.orders::get) ?: return emptyList()

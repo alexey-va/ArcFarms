@@ -9,37 +9,8 @@ import ru.ruscrafting.farms.config.FarmCropBreakEffectsSettings
 
 internal data class FarmCropBreakEffectPalette(val primary: Color, val accent: Color)
 
-/** Shared crop burst used by both ordinary fixed fruit and the giant-harvest sculpture. */
+/** Ordinary fixed-fruit burst and the crop palette shared with the giant harvest. */
 internal object FarmCropBreakEffects {
-    fun emitHarvest(
-        block: Block,
-        crop: Material,
-        particles: Boolean,
-        sounds: Boolean,
-        effectSettings: FarmCropBreakEffectsSettings = FarmCropBreakEffectsSettings(),
-    ) {
-        check(supportsHarvestBurst(crop)) { "Harvest burst is unsupported for $crop" }
-        emit(block, crop, BREAK_PITCH, particles, sounds, effectSettings)
-    }
-
-    fun emitGiantHit(
-        block: Block,
-        crop: Material,
-        progress: Int,
-        particles: Boolean,
-        sounds: Boolean,
-        effectSettings: FarmCropBreakEffectsSettings = FarmCropBreakEffectsSettings(),
-    ) {
-        emit(
-            block,
-            crop,
-            (GIANT_PITCH_BASE + progress * GIANT_PITCH_STEP).coerceAtMost(GIANT_PITCH_MAX),
-            particles,
-            sounds,
-            effectSettings,
-        )
-    }
-
     fun supportsHarvestBurst(crop: Material): Boolean = crop == Material.MELON || crop == Material.PUMPKIN
 
     fun palette(crop: Material): FarmCropBreakEffectPalette = when (crop) {
@@ -51,14 +22,14 @@ internal object FarmCropBreakEffects {
         else -> FarmCropBreakEffectPalette(Color.fromRGB(232, 201, 105), Color.fromRGB(165, 123, 61))
     }
 
-    private fun emit(
+    fun emitHarvest(
         block: Block,
         crop: Material,
-        breakPitch: Float,
         particles: Boolean,
         sounds: Boolean,
-        effectSettings: FarmCropBreakEffectsSettings,
+        effectSettings: FarmCropBreakEffectsSettings = FarmCropBreakEffectsSettings(),
     ) {
+        check(supportsHarvestBurst(crop)) { "Harvest burst is unsupported for $crop" }
         val center = block.location.toCenterLocation()
         if (particles) {
             val palette = palette(crop)
@@ -110,13 +81,10 @@ internal object FarmCropBreakEffects {
             }
         }
         if (sounds) {
-            block.world.playSound(center, Sound.BLOCK_WOOD_BREAK, 0.9f, breakPitch)
+            block.world.playSound(center, Sound.BLOCK_WOOD_BREAK, 0.9f, BREAK_PITCH)
             block.world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.45f, 1.45f)
         }
     }
 
     private const val BREAK_PITCH = 1.02f
-    private const val GIANT_PITCH_BASE = 0.85f
-    private const val GIANT_PITCH_STEP = 0.006f
-    private const val GIANT_PITCH_MAX = 1.65f
 }

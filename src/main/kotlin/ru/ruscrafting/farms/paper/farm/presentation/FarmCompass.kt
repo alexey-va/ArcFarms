@@ -8,7 +8,6 @@ import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.block.BlockFace
-import org.bukkit.block.data.Ageable
 import org.bukkit.entity.Player
 import ru.arc.dungeons.api.CompassStrip
 import ru.ruscrafting.farms.domain.FarmCareRole
@@ -22,7 +21,8 @@ import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.FarmSpecialIncidentState
 import ru.ruscrafting.farms.paper.ActivityBarKey
 import ru.ruscrafting.farms.paper.FarmRuntime
-import ru.ruscrafting.farms.paper.block
+import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
+import ru.ruscrafting.farms.paper.farm.incident.special.FarmNightShiftEffects
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.care.FarmCareController
 import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
@@ -44,6 +44,8 @@ internal class FarmCompass(
     private val delivery: FarmDeliveryController,
     private val special: FarmSpecialIncidentController,
     private val points: FarmPointProvider,
+    private val actions: FarmActionIncidentController,
+    private val market: FarmMarketGuidance,
     private val passability: FarmBlockPassability = PaperFarmBlockPassability,
 ) {
     private class View(
@@ -64,6 +66,7 @@ internal class FarmCompass(
         // Only players already receiving this shift's HUD. Off-site escorts do not get field bearings.
         val viewers = expected.groupBy { it.runtimeKey }
         for (runtime in runtimes) {
+            market.clearInactive(runtime)
             val participants = viewers["farm:${runtime.settings.id}"] ?: continue
             val shared by lazy(LazyThreadSafetyMode.NONE) { candidates(runtime) }
             for (key in participants) {
@@ -72,6 +75,8 @@ internal class FarmCompass(
                 if (!eligible(player, runtime, at)) continue
                 val target = destination(player, runtime, at, shared) ?: continue
                 if (!runtime.region.contains(target)) continue
+                if (runtime.state.incidentType == FarmIncidentType.MARKET &&
+                    runtime.state.specialIncident?.marketAccepted == true) market.remember(runtime, target)
                 val view = View(player.uniqueId, runtime, at, target)
                 views += view
                 show(player, view, expected)
@@ -89,9 +94,13 @@ internal class FarmCompass(
             val player = Bukkit.getPlayer(view.playerId) ?: return@removeIf true
             val at = player.location
             if (!eligible(player, runtime, at)) return@removeIf true
-            val target = if (view.shift.phase == FarmPhase.CARE && view.shift.careType == FarmCareType.SEEDER) {
-                care.seederDestination(runtime, player)?.takeIf(runtime.region::contains) ?: return@removeIf true
-            } else view.target
+            val target = when {
+                view.shift.phase == FarmPhase.CARE && view.shift.careType == FarmCareType.SEEDER ->
+                    care.seederDestination(runtime, player)
+                view.shift.phase == FarmPhase.INCIDENT && view.shift.incidentType == FarmIncidentType.BOAR_BREAKOUT ->
+                    actions.boarDestination(runtime, player)
+                else -> view.target
+            }?.takeIf(runtime.region::contains) ?: return@removeIf true
             if (view.origin != at || view.target != target) {
                 view.origin = at
                 view.target = target
@@ -119,6 +128,9 @@ internal class FarmCompass(
             if (state.careType == FarmCareType.POLLINATION && !care.hasPollen(player, runtime)) {
                 return state.careTargets.firstOrNull { it.role == FarmCareRole.HIVE }?.position?.inZone(runtime)
             }
+        }
+        if (state.phase == FarmPhase.INCIDENT && state.incidentType == FarmIncidentType.BOAR_BREAKOUT) {
+            return actions.boarDestination(runtime, player)
         }
         if (state.phase == FarmPhase.DELIVERY && delivery.isCarrying(runtime.settings.id, player.uniqueId)) {
             return points.resolve(runtime, FarmPointKind.RECEIVING).inZone(runtime)
@@ -153,20 +165,10 @@ internal class FarmCompass(
                 val soil = target.block.getRelative(BlockFace.DOWN)
                 target.takeIf { soil.type == Material.DIRT && FarmSurfacePolicy.isOutdoorBed(soil) }
             }
-            FarmIncidentType.NIGHT_SHIFT -> {
-                val harvested = state.specialDamagedCrops.mapTo(hashSetOf()) { it.position }
-                event.plots.mapNotNull { plot ->
-                    if (plot in harvested || plot.world != runtime.region.world.name) return@mapNotNull null
-                    val soil = plot.block()?.takeIf(FarmSurfacePolicy::isOutdoorBed) ?: return@mapNotNull null
-                    val crop = soil.getRelative(BlockFace.UP)
-                    val age = crop.blockData as? Ageable ?: return@mapNotNull null
-                    if (age.age != age.maximumAge || (event.crop != null && crop.type.name != event.crop)) return@mapNotNull null
-                    crop.location.toCenterLocation().takeIf(runtime.region::contains)
-                }
-            }
+            FarmIncidentType.NIGHT_SHIFT -> FarmNightShiftEffects.targets(runtime, event)
             FarmIncidentType.MARKET -> if (!event.marketAccepted) {
                 listOfNotNull(points.resolve(runtime, FarmPointKind.CUSTOMER).inZone(runtime))
-            } else emptyList()
+            } else market.targets(runtime)
             else -> emptyList()
         }
     }
