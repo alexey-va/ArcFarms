@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.block.BlockFace
@@ -25,10 +26,111 @@ import ru.ruscrafting.farms.paper.RuntimeTaskSupervisor
 import ru.ruscrafting.farms.paper.fixtures.FarmAsyncHarness
 import ru.ruscrafting.farms.paper.farm.care.FarmDitchLayout
 import ru.ruscrafting.farms.paper.farm.care.FarmDitchRescueWorld
+import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
+import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.logging.Level
 
 class FarmFieldMaintenanceAsyncTest : FunSpec({
+    test("a restarted mechanized field can maintain loaded beds while auto finish waits for other chunks") {
+        FarmAsyncHarness("MaintenanceRestart").use { h ->
+            val (runtime, positions, ledger) = maintenanceFixture(h, 1414)
+            val world = runtime.region.world
+            val patch = positions.drop(1)
+            val source = FarmShiftState(phase = FarmPhase.CARE, sequence = 119, orderId = "market_crates",
+                careType = FarmCareType.SCARECROWS, careGoal = 5, careTargets = List(5) {
+                    FarmCareTarget(it, FarmCareRole.SCARECROW, FarmPointPosition(world.name, it + .5, 65.0, .5))
+                }, preparationPatch = patch, preparationReleased = true, mechanizedPreparation = true,
+                preparationCrop = "WHEAT", tilledPlots = patch.toSet(), plantedPlots = patch.toSet(),
+                preparationProgress = 1413, plantingProgress = 1413, preparationRequired = 1272)
+            runtime.state = source
+            val index = FarmBlockRegistry(h.plugin, ledger, tasks = h.tasks)
+            index.addBeds("farm", positions)
+            val access = mockk<WorksiteAccessPort> { every { allowInteraction(any(), any()) } returns true }
+            val logging = mockk<WorksiteStatePort>(relaxed = true)
+            val field = FarmFieldController({ mockk() }, ArcFarmsDebug({ false }) {}, access, mockk(), logging,
+                h.tasks, ledger, index, mockk(), mockk(), { CompletableFuture.completedFuture(Unit) })
+            world.unloadChunk(4, 0, true) shouldBe true
+            world.unloadChunk(5, 0, true) shouldBe true
+            val first = field.finishAutomaticQuotaAsync(runtime, patch.size)
+            h.until { first.isDone }
+            first.join() shouldBe 1023
+            field.hasPendingAutomaticQuota(runtime) shouldBe true
+            fun restoreTick() {
+                if (!field.isPending(runtime) && field.hasPendingAutomaticQuota(runtime))
+                    field.finishAutomaticQuotaAsync(runtime, patch.size)
+            }
+            val outside = world.getBlockAt(0, 65, 0)
+            outside.type shouldBe Material.AIR
+            val maintenance = field.maintainAsync(runtime, false)
+            h.until(before = ::restoreTick) { maintenance.isDone }
+            maintenance.join()
+            outside.type shouldBe Material.WHEAT
+            verify(exactly = 0) { logging.log(any(), any(), any()) }
+            val steps = h.totalNativeSteps
+            repeat(40) { h.tick(::restoreTick) }
+            h.totalNativeSteps shouldBe steps
+            world.isChunkLoaded(4, 0) shouldBe false
+            world.isChunkLoaded(5, 0) shouldBe false
+            world.getChunkAt(5, 0).load()
+            h.until(before = ::restoreTick) { world.getBlockAt(80, 65, 0).type == Material.WHEAT }
+            field.hasPendingAutomaticQuota(runtime) shouldBe true
+            world.isChunkLoaded(4, 0) shouldBe false
+            world.getChunkAt(4, 0).load()
+            h.until(before = ::restoreTick) { !field.hasPendingAutomaticQuota(runtime) }
+            world.getBlockAt(64, 65, 0).type shouldBe Material.WHEAT
+            runtime.state shouldBe source
+            (h.maximumTickSteps <= 512) shouldBe true
+            index.close()
+        }
+    }
+
+    test("transient source and native cancellations preserve the warning budget for a real failure") {
+        FarmAsyncHarness("MaintenanceFailures").use { h ->
+            val (runtime, positions, ledger) = maintenanceFixture(h)
+            val index = FarmBlockRegistry(h.plugin, ledger, tasks = h.tasks)
+            index.addBeds("farm", positions)
+            val access = mockk<WorksiteAccessPort> { every { allowInteraction(any(), any()) } returns true }
+            val logging = mockk<WorksiteStatePort>(relaxed = true)
+            var rejectNative = true
+            var broken = false
+            val tasks = object : WorksiteTaskPort by h.tasks {
+                override fun capture(token: RuntimeTaskSupervisor.Token, isCurrent: () -> Boolean, step: () -> Boolean) =
+                    h.tasks.capture(token, { !rejectNative && isCurrent() }) {
+                        if (broken) throw IllegalStateException("broken ledger")
+                        step()
+                    }
+            }
+            val owner = FarmFieldMaintenance(ledger, index, tasks, access, logging)
+            fun outcome(result: CompletableFuture<Unit>): Throwable? {
+                h.until { result.isDone }
+                return result.handle { _, failure -> failure }.join()
+            }
+            fun pass() = owner.maintainAsync(runtime, false, emptySet()) { true }
+            var busy = false
+            h.gate = CompletableFuture()
+            val delayed = owner.maintainAsync(runtime, false, emptySet()) { !busy }
+            busy = true
+            h.gate!!.complete(Unit)
+            h.gate = null
+            (outcome(delayed) as CancellationException).message shouldBe "Farm maintenance source changed"
+            (outcome(pass()) as CancellationException).message shouldBe "Native work context changed"
+            runtime.region.world.getBlockAt(0, 65, 0).type shouldBe Material.AIR
+            verify(exactly = 0) { access.allowInteraction(any(), any()) }
+            verify(exactly = 0) { logging.log(any(), any(), any()) }
+            rejectNative = false
+            broken = true
+            (outcome(pass())?.cause as IllegalStateException).message shouldBe "broken ledger"
+            verify(exactly = 1) { logging.log(Level.WARNING, "Farm field maintenance will retry: farm", any()) }
+            broken = false
+            outcome(pass()) shouldBe null
+            runtime.region.world.getBlockAt(0, 65, 0).type shouldBe Material.WHEAT
+            index.close()
+        }
+    }
+
     test("both maintenance paths preserve every uneven active ditch column including previously planted beds") {
         FarmAsyncHarness("MaintenanceDitch").use { h ->
             val world = h.paper.server.addSimpleWorld("ditch_maintenance")
@@ -174,10 +276,11 @@ class FarmFieldMaintenanceAsyncTest : FunSpec({
 
 private data class MaintenanceFixture(val runtime: FarmRuntime, val positions: List<FarmPlotPosition>, val ledger: FarmBlockLedger)
 
-private fun maintenanceFixture(h: FarmAsyncHarness): MaintenanceFixture {
+private fun maintenanceFixture(h: FarmAsyncHarness, count: Int = 400): MaintenanceFixture {
     val world = h.paper.server.addSimpleWorld("maintenance")
-    for (x in 0..1) world.getChunkAt(x, 0).load()
-    val soils = (0 until 400).map { i -> world.getBlockAt(i / 16, 64, i % 16).also {
+    val lastChunk = (count - 1) / 256
+    for (x in 0..lastChunk) world.getChunkAt(x, 0).load()
+    val soils = (0 until count).map { i -> world.getBlockAt(i / 16, 64, i % 16).also {
         it.type = Material.FARMLAND
         it.getRelative(BlockFace.UP).type = if (i % 2 == 0) Material.WHEAT else Material.CARROTS
     } }
@@ -191,7 +294,7 @@ private fun maintenanceFixture(h: FarmAsyncHarness): MaintenanceFixture {
         every { id } returns "farm"
         every { crops } returns setOf("WHEAT", "CARROTS")
     }
-    val runtime = FarmRuntime(zone, CuboidActivityRegion(world, "farm", CuboidBounds(0, 60, 0, 31, 70, 15)),
+    val runtime = FarmRuntime(zone, CuboidActivityRegion(world, "farm", CuboidBounds(0, 60, 0, 16 * lastChunk + 15, 70, 15)),
         emptyMap(), emptyList(), mockk(relaxed = true), FarmShiftState(phase = FarmPhase.HARVESTING, sequence = 3))
     return MaintenanceFixture(runtime, soils.map { FarmPlotPosition(world.name, it.x, it.y, it.z) }, ledger)
 }

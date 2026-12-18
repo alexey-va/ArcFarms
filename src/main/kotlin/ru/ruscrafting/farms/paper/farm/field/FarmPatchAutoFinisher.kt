@@ -45,6 +45,15 @@ internal class FarmPatchAutoFinisher(
 
     fun isPending(zoneId: String) = zoneId in pending
 
+    /** Probe one missing chunk per restore tick. Waiting is not a write lock on the loaded field. */
+    fun waitingForChunk(runtime: FarmRuntime): Boolean {
+        val retry = retries[runtime.settings.id] ?: return false
+        if (!retry.matches(runtime)) return false
+        val group = retry.groups[retry.cursor]
+        retry.cursor = (retry.cursor + 1) % retry.groups.size
+        return !runtime.region.world.isChunkLoaded(group.x, group.z)
+    }
+
     fun processAsync(runtime: FarmRuntime, limit: Int): CompletableFuture<Int> {
         require(limit >= 1)
         val rules = runtime.settings
@@ -66,11 +75,11 @@ internal class FarmPatchAutoFinisher(
         pending[rules.id] = result
         var checked = 0
         var processed = 0
-        val unloaded = hashSetOf<ChunkBeds>()
+        val unloaded = linkedMapOf<WorksiteChunkCoordinate, ChunkBeds>()
         val wholePatch = limit >= source.preparationPatch.size
         fun current() = epoch == expectedEpoch && pending[rules.id] === result && runtime.state === source &&
             runtime.settings === rules && runtime.region === region
-        val plan = if (wholePatch && retry != null && retry.source === source && retry.settings === rules && retry.region === region) {
+        val plan = if (wholePatch && retry?.wholePatch == true && retry.matches(runtime)) {
             CompletableFuture.completedFuture(retry.groups)
         } else {
             tasks.compute { chunkBeds(source.preparationPatch, worldName, wholePatch) }
@@ -85,7 +94,7 @@ internal class FarmPatchAutoFinisher(
                         true
                     }.thenCompose {
                         val chunk = loaded ?: run {
-                            unloaded += group
+                            unloaded.putIfAbsent(WorksiteChunkCoordinate(group.x, group.z), group)
                             return@thenCompose CompletableFuture.completedFuture(Unit)
                         }
                         ledger.loadAsync(chunk, tasks, ::current).thenCompose { records ->
@@ -132,8 +141,8 @@ internal class FarmPatchAutoFinisher(
                     }
                     next()
                 }
-            }.thenCompose { it }.thenApply { groups }
-        }.whenComplete { groups, failure ->
+            }.thenCompose { it }
+        }.whenComplete { _, failure ->
             val delivered = tasks.runSync(token) {
                 if (pending[rules.id] !== result) return@runSync
                 val stillCurrent = current()
@@ -141,11 +150,12 @@ internal class FarmPatchAutoFinisher(
                 if (failure != null) result.completeExceptionally(failure)
                 else if (!stillCurrent) result.completeExceptionally(CancellationException("Farm auto-finish source changed"))
                 else {
-                    val complete = unloaded.isEmpty() && (wholePatch || processed < limit)
+                    val scannedAll = wholePatch || processed < limit
+                    val complete = unloaded.isEmpty() && scannedAll
                     if (complete) completedActions += key
-                    // A quota retries in original patch order. A whole-patch pass already reconciled its loaded chunks.
-                    if (wholePatch && unloaded.isNotEmpty()) {
-                        retries[rules.id] = UnloadedPatch(source, rules, region, groups.filter(unloaded::contains))
+                    // A partial quota retries in original patch order. Its missing chunks are probes only.
+                    if (scannedAll && unloaded.isNotEmpty()) {
+                        retries[rules.id] = UnloadedPatch(source, rules, region, unloaded.values.toList(), wholePatch)
                     }
                     debug.event("farm_patch_auto_finish", "zone" to rules.id, "sequence" to source.sequence,
                         "action" to action.name.lowercase(), "checked" to checked, "processed" to processed, "complete" to complete)
@@ -225,7 +235,12 @@ internal class FarmPatchAutoFinisher(
         val settings: FarmZoneSettings,
         val region: ActivityRegion,
         val groups: List<ChunkBeds>,
-    )
+        val wholePatch: Boolean,
+    ) {
+        var cursor = 0
+        fun matches(runtime: FarmRuntime) =
+            source === runtime.state && settings === runtime.settings && region === runtime.region
+    }
 
     private data class ActionKey(val zoneId: String, val sequence: Long, val action: Action)
 

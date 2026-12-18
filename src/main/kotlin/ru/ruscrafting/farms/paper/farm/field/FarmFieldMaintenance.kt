@@ -25,6 +25,7 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.logging.Level
 
 /** Coalesces periodic hydration/crop repair and keeps each native pass within the shared queue. */
@@ -70,6 +71,7 @@ internal class FarmFieldMaintenance(
         isCurrent: () -> Boolean): CompletableFuture<Unit> {
         val rules = runtime.settings
         pending[rules.id]?.let { return it }
+        if (!isCurrent()) return CompletableFuture.failedFuture(CancellationException("Farm maintenance source changed"))
         val source = runtime.state
         if (source.preparationPatch.isNotEmpty() && !source.preparationReleased) return CompletableFuture.completedFuture(Unit)
         val region = runtime.region
@@ -131,12 +133,16 @@ internal class FarmFieldMaintenance(
             next()
         } }.whenComplete { _, failure ->
             val delivered = tasks.runSync(token) {
-                val wasCurrent = current()
-                pending.remove(rules.id, result)
+                val owned = pending.remove(rules.id, result)
                 if (failure == null) result.complete(Unit) else {
-                    result.completeExceptionally(failure)
-                    if (wasCurrent && access.allowInteraction("farm-maintenance:${rules.id}", 10_000))
-                        logging.log(Level.WARNING, "Farm field maintenance will retry: ${rules.id}", failure)
+                    // A concurrent patch write may have finished by this callback. Keep the original outcome.
+                    var cause = failure
+                    while (cause is CompletionException && cause.cause != null) cause = cause.cause
+                    if (cause is CancellationException) result.completeExceptionally(cause) else {
+                        result.completeExceptionally(failure)
+                        if (owned && access.allowInteraction("farm-maintenance:${rules.id}", 10_000))
+                            logging.log(Level.WARNING, "Farm field maintenance will retry: ${rules.id}", failure)
+                    }
                 }
             }
             if (!delivered) result.completeExceptionally(CancellationException("Farm maintenance retired"))

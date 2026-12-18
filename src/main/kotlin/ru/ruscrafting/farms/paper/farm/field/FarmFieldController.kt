@@ -94,7 +94,9 @@ internal class FarmFieldController(
         pendingRecoveryCommits.clear()
     }
 
-    fun isPending(runtime: FarmRuntime): Boolean =
+    fun isPending(runtime: FarmRuntime) = isWriting(runtime) || autoFinisher.waitingForChunk(runtime)
+
+    private fun isWriting(runtime: FarmRuntime): Boolean =
         recovery.isPending(runtime.settings.id) || autoFinisher.isPending(runtime.settings.id) || runtime.settings.id in pendingRecoveryCommits
 
     fun releaseAsync(runtime: FarmRuntime, limit: Int): CompletableFuture<FarmPatchReleaseResult> =
@@ -130,7 +132,7 @@ internal class FarmFieldController(
     /** A persisted completed seeder stays in CARE until the physical remainder is restored. */
     fun resumeSeederAfterRecovery(runtime: FarmRuntime): Boolean {
         val source = runtime.state
-        if (isPending(runtime) || source.phase != FarmPhase.CARE || source.careType != FarmCareType.SEEDER ||
+        if (isWriting(runtime) || source.phase != FarmPhase.CARE || source.careType != FarmCareType.SEEDER ||
             source.preparationPatch.isEmpty() || !source.preparationReleased ||
             !source.patchFullyPlanted() || hasPendingAutomaticQuota(runtime)
         ) return false
@@ -570,11 +572,11 @@ internal class FarmFieldController(
     }
 
     fun maintain(runtime: FarmRuntime, activeWater: Boolean, irrigationDryPlots: Set<FarmPlotPosition> = emptySet()) {
-        if (!isPending(runtime)) maintenance.maintain(runtime, activeWater, irrigationDryPlots)
+        if (!isWriting(runtime)) maintenance.maintain(runtime, activeWater, irrigationDryPlots)
     }
 
     fun maintainAsync(runtime: FarmRuntime, activeWater: Boolean, irrigationDryPlots: Set<FarmPlotPosition> = emptySet()):
-        CompletableFuture<Unit> = maintenance.maintainAsync(runtime, activeWater, irrigationDryPlots) { !isPending(runtime) }
+        CompletableFuture<Unit> = maintenance.maintainAsync(runtime, activeWater, irrigationDryPlots) { !isWriting(runtime) }
 
     fun wet(block: Block) {
         if (block.type != Material.FARMLAND) block.setType(Material.FARMLAND, false)

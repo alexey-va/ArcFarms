@@ -127,6 +127,30 @@ class FarmPatchAutoFinisherAsyncTest : FunSpec({
         }
     }
 
+    test("a bounded quota keeps processing loaded beds before waiting for a missing chunk") {
+        FarmAsyncHarness("AutoFinishPartial").use { h ->
+            val fixture = autoFinishFixture(h, "actual", "till", interleaved = true)
+            val runtime = fixture.runtime
+            val world = runtime.region.world
+            val owner = FarmPatchAutoFinisher(fixture.ledger, mockk(relaxed = true), h.tasks)
+            world.unloadChunk(0, 0, true) shouldBe true
+            fun process(limit: Int): Int {
+                val pass = owner.processAsync(runtime, limit)
+                h.until { pass.isDone }
+                return pass.join()
+            }
+            process(100) shouldBe 100
+            owner.waitingForChunk(runtime) shouldBe false
+            process(100) shouldBe 50
+            owner.waitingForChunk(runtime) shouldBe true
+            owner.hasPending(runtime) shouldBe true
+            world.getChunkAt(0, 0).load()
+            owner.waitingForChunk(runtime) shouldBe false
+            process(300) shouldBe 150
+            owner.hasPending(runtime) shouldBe false
+        }
+    }
+
     test("a new patch in the same shift discards the old unloaded remainder") {
         FarmAsyncHarness("AutoFinishNewPatch").use { h ->
             val fixture = autoFinishFixture(h, "actual", "till")
@@ -146,6 +170,7 @@ class FarmPatchAutoFinisherAsyncTest : FunSpec({
             val foreignSoil = otherWorld.getBlockAt(foreign.x, foreign.y, foreign.z).apply { type = Material.DIRT }
             runtime.state = runtime.state.copy(preparationPatch = listOf(foreign, bed))
 
+            owner.waitingForChunk(runtime) shouldBe false
             val next = owner.processAsync(runtime, 2)
             h.until { next.isDone }
             next.join() shouldBe 1
