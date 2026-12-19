@@ -52,7 +52,16 @@ class MineExpeditionMarkerGeometryTest : FunSpec({
         val previous = Quaternionf().rotateZ((2 * PI - .001).toFloat())
         val next = MineExpeditionMarkerGeometry.continuousRotation(Quaternionf(), previous)
 
-        (next.dot(previous) > 0f) shouldBe true
+        next.w shouldBe -1f
         (next.transform(Vector3f(1f, 0f, 0f)).distance(Vector3f(1f, 0f, 0f)) < .001f) shouldBe true
+    }
+
+    test("rotation sign uses the vector components and keeps the supplied sign for a tie") {
+        val previous = Quaternionf(.5f, .5f, .5f, .5f)
+        val next = Quaternionf(-.5f, -.5f, -.5f, .5f)
+        MineExpeditionMarkerGeometry.continuousRotation(next, previous) shouldBe Quaternionf(.5f, .5f, .5f, -.5f)
+        val tie = Quaternionf(.5f, .5f, -.5f, -.5f)
+        MineExpeditionMarkerGeometry.continuousRotation(tie, previous) shouldBe Quaternionf(.5f, .5f, -.5f, -.5f)
+        previous shouldBe Quaternionf(.5f, .5f, .5f, .5f)
     }
 })

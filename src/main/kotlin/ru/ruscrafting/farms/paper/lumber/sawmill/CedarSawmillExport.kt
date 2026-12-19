@@ -7,6 +7,7 @@ import java.nio.file.Path
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillGeometry.SCENE_SCALE
+import ru.ruscrafting.farms.paper.worksite.quaternionDot
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.round
@@ -126,7 +127,7 @@ internal object CedarSawmillExport {
         ready.poses.zip(next.poses).forEach { (a, b) ->
             check(a.visible == b.visible) { "Stock/output visibility changed between passes: ${a.partId}" }
             if (a.visible) check(a.center.distance(b.center) < 1e-5 && a.size.distance(b.size) < 1e-5 &&
-                abs(abs(a.rotation.dot(b.rotation)) - 1) < 1e-5) { "Material jumped between passes: ${a.partId}" }
+                abs(abs(quaternionDot(a.rotation, b.rotation)) - 1) < 1e-5) { "Material jumped between passes: ${a.partId}" }
         }
         check(sweptMin.x >= 183 && sweptMin.y >= 73 - 1e-5 && sweptMin.z >= 167 &&
             sweptMax.x <= 196 && sweptMax.y < 78 && sweptMax.z <= 201) { "Sawmill escapes the captured hall and receiving apron: $sweptMin / $sweptMax" }

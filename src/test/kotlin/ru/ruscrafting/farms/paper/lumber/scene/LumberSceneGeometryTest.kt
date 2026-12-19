@@ -17,6 +17,7 @@ import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillAnimation
 import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillGeometry
 import ru.ruscrafting.farms.paper.lumber.sawmill.CedarSawmillController
+import ru.ruscrafting.farms.paper.worksite.quaternionDot
 
 class LumberSceneGeometryTest : FunSpec({
     val root = WorksitePosition("rc_atelier_cedar_sawmill", 140, 72, 204)
@@ -154,7 +155,7 @@ class LumberSceneGeometryTest : FunSpec({
             val expected = final.getValue(actual.id)
             actual.center.distance(Vector3f(expected.center).add(CedarSawmillGeometry.origin)) shouldBe (0f plusOrMinus .0001f)
             actual.size shouldBe expected.size
-            kotlin.math.abs(actual.rotation.dot(expected.rotation)) shouldBe (1f plusOrMinus .0001f)
+            kotlin.math.abs(quaternionDot(actual.rotation, expected.rotation)) shouldBe (1f plusOrMinus .0001f)
         }
         val cant = boards.single { it.id == "timber-final-3" }
         val plank = boards.single { it.id == "timber-board-3" }

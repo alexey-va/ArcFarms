@@ -3,6 +3,8 @@ package ru.ruscrafting.farms.paper
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import ru.ruscrafting.farms.paper.mine.MineModule
+import java.lang.classfile.ClassFile
+import java.lang.classfile.constantpool.MethodRefEntry
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -47,6 +49,20 @@ class ArcFarmsArchitectureContractTest : FunSpec({
     )
     val greenhouseIncidentPath = farmRoot.resolve("incident/greenhouse/FarmHellGreenhouseIncident.kt")
     val moleControllerPath = farmRoot.resolve("care/mole/FarmMoleBurrowController.kt")
+
+    test("display rotations avoid the incompatible JOML 1.10.8 and 1.10.9 Quaternionf dot signatures") {
+        val classes = Path.of(MineModule::class.java.protectionDomain.codeSource.location.toURI())
+        val reader = ClassFile.of()
+        val offenders = Files.walk(classes.resolve("ru/ruscrafting/farms/paper")).use { paths ->
+            paths.filter { it.toString().endsWith(".class") }.filter { path ->
+                reader.parse(path).constantPool().any {
+                    it is MethodRefEntry && it.owner().asInternalName() == "org/joml/Quaternionf" &&
+                        it.name().equalsString("dot")
+                }
+            }.map(classes::relativize).toList()
+        }
+        offenders shouldBe emptyList()
+    }
 
     test("shift engines do not share one global event enum") {
         val source = Files.readString(domainPath)

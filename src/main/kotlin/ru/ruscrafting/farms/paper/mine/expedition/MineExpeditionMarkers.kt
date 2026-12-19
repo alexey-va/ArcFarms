@@ -15,6 +15,7 @@ import org.bukkit.util.Vector
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import ru.arc.paper.display.*
+import ru.ruscrafting.farms.paper.worksite.quaternionDot
 
 /** Large readable controls; only their click hitboxes are server entities. */
 internal class MineExpeditionMarkers(
@@ -415,7 +416,7 @@ internal object MineExpeditionMarkerGeometry {
 
     /** Choose the quaternion sign closest to the last packet pose at a full turn. */
     fun continuousRotation(next: Quaternionf, previous: Quaternionf): Quaternionf =
-        if (next.dot(previous) >= 0f) next else next.set(-next.x, -next.y, -next.z, -next.w)
+        if (quaternionDot(next, previous) >= 0f) next else next.set(-next.x, -next.y, -next.z, -next.w)
 
     private fun corners(part: MineDisplayBlueprints.Part): List<Vector3f> {
         val rotation = MineDisplayBlueprints.rotation(part, 0f)
