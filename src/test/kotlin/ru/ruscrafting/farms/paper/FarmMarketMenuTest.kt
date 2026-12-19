@@ -162,7 +162,7 @@ class FarmMarketMenuTest : FunSpec({
                                         PlainTextComponentSerializer.plainText().serialize(footer.label) shouldBe "Закрыть"
                                     } else {
                                         // Direct NPC entry starts a flow; Core owns the client-localized root Close.
-                                        footer.label shouldBe Component.translatable("mco.selectServer.close", NamedTextColor.WHITE)
+                                        footer.label shouldBe Component.translatable("mco.notification.dismiss", "Закрыть", NamedTextColor.WHITE)
                                         footer.tooltip shouldBe footer.label
                                     }
                                     footer.closeDialogBeforeAction shouldBe closeOnEscape

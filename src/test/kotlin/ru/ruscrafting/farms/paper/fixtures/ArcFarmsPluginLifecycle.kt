@@ -18,6 +18,11 @@ internal fun MockBukkitTestRuntime.awaitFarmsReload(plugin: ArcFarmsPlugin) {
     check(plugin.isEnabled) { "ArcFarms failed during asynchronous reload" }
 }
 
+internal fun MockBukkitTestRuntime.awaitFarmsStorageIdle(plugin: ArcFarmsPlugin) {
+    val service = plugin.field("service") as ArcFarmsService
+    awaitFarmsCondition("pending state writes") { service.adminStatus().storage.pendingRequests == 0 }
+}
+
 internal fun MockBukkitTestRuntime.drainFarmsPlugin() {
     val plugin = server.pluginManager.getPlugin("ArcFarms") as? ArcFarmsPlugin ?: return
     server.pluginManager.disablePlugin(plugin)

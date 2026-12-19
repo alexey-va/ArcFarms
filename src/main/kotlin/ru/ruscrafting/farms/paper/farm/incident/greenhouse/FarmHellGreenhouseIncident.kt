@@ -449,10 +449,14 @@ internal class FarmHellGreenhouseIncident(
         }
     }
     fun cleanup() {
-        pendingInitializations.values.forEach { it.complete(false) }
+        // A lifecycle boundary is not a failed placement: do not advance the saved incident.
+        pendingInitializations.values.forEach { it.cancel(false) }
         pendingInitializations.clear()
-        activeRuntimes.values.forEach(::clear)
-        rooms.clearQueues() // Unrestored chunk journals remain durable for the next startup.
+        activeRuntimes.values.removeIf(::evacuate) // Keep blocked returns available for a retry.
+        clocks.clear()
+        restoreRequested.clear()
+        // No new work during teardown. reconcileLoaded resumes or restores the durable chunk journals.
+        rooms.clearQueues()
         entrances.values.flatten().forEach(Entity::remove)
         entrances.clear()
         scene.cleanup()

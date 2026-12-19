@@ -39,7 +39,7 @@ import java.nio.file.Files
 class MineNativeBreakingMockBukkitTest : FunSpec({
     lateinit var paper: MockBukkitTestRuntime
     beforeEach { paper = MockBukkitTestRuntime.open() }
-    afterEach { paper.drainFarmsPlugin(); paper.close() }
+    afterEach { paper.use { it.drainFarmsPlugin() } }
 
     test("real listener service and versioned router preserve foreign cancellations and the admitted journal") {
         var now = 1_000L

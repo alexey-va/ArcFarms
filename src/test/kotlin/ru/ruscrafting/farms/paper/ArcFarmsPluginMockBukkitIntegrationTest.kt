@@ -23,6 +23,7 @@ import org.bukkit.inventory.ItemStack
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReady
 import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReload
+import ru.ruscrafting.farms.paper.fixtures.awaitFarmsStorageIdle
 import ru.ruscrafting.farms.paper.fixtures.drainFarmsPlugin
 import java.io.InputStreamReader
 import java.nio.file.Files
@@ -30,8 +31,7 @@ import java.nio.file.Path
 
 class ArcFarmsPluginMockBukkitIntegrationTest : FunSpec({
     test("menu name composition reloads through the ARC Core text template") {
-        val paper = MockBukkitTestRuntime.open()
-        try {
+        withFarmsRuntime { paper ->
             paper.installArcSidebarHost()
             paper.server.addSimpleWorld("sp11")
             paper.server.addSimpleWorld("world")
@@ -55,15 +55,11 @@ class ArcFarmsPluginMockBukkitIntegrationTest : FunSpec({
 
             operator.openInventory.topInventory.getItem(3).plainName() shouldBe "Ферма · Core API"
             paper.server.pluginManager.disablePlugin(plugin)
-        } finally {
-            paper.drainFarmsPlugin()
-            paper.close()
         }
     }
 
     test("complete plugin boot registers commands, remains entity-stable, and shuts down cleanly") {
-        val paper = MockBukkitTestRuntime.open()
-        try {
+        withFarmsRuntime { paper ->
             paper.installArcSidebarHost()
             val world = paper.server.addSimpleWorld("sp11")
             paper.server.addSimpleWorld("world")
@@ -79,6 +75,8 @@ class ArcFarmsPluginMockBukkitIntegrationTest : FunSpec({
             operator.isOp = true
             val plain = PlainTextComponentSerializer.plainText()
             val console = paper.server.consoleSender
+            // Compare both senders at the same queue depth, after asynchronous startup writes.
+            paper.awaitFarmsStorageIdle(plugin)
             while (console.nextComponentMessage() != null) Unit
             val command = requireNotNull(paper.server.getPluginCommand("arcfarms"))
             command.execute(console, "arcfarms", arrayOf("admin")) shouldBe true
@@ -86,6 +84,7 @@ class ArcFarmsPluginMockBukkitIntegrationTest : FunSpec({
             summary shouldContain "Рабочие смены доступны"
             summary shouldContain "Ферм "
             summary shouldContain "шахт "
+            summary shouldContain "Запросов к хранилищу 0"
             summary shouldContain "/arcfarms status"
             summary shouldContain "/arcfarms admin help"
             summary shouldNotContain "debug"
@@ -308,12 +307,15 @@ class ArcFarmsPluginMockBukkitIntegrationTest : FunSpec({
             paper.server.pluginManager.disablePlugin(plugin)
             plugin.isEnabled shouldBe false
             world.entities.count { it !is Player } shouldBe 0
-        } finally {
-            paper.drainFarmsPlugin()
-            paper.close()
         }
     }
 })
+
+private inline fun withFarmsRuntime(block: (MockBukkitTestRuntime) -> Unit) {
+    MockBukkitTestRuntime.open().use { paper ->
+        AutoCloseable { paper.drainFarmsPlugin() }.use { block(paper) }
+    }
+}
 
 private fun preparePluginData(dataRoot: Path) {
     Files.createDirectories(dataRoot.resolve("lang"))

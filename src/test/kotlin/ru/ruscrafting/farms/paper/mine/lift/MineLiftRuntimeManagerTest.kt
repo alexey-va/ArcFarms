@@ -68,8 +68,7 @@ class MineLiftRuntimeManagerTest : FunSpec({
             Files.readString(corrupt) shouldBe "corrupt-west-journal"
             paper.server.pluginManager.disablePlugin(plugin)
         } finally {
-            paper.drainFarmsPlugin()
-            paper.close()
+            paper.use { it.drainFarmsPlugin() }
         }
     }
 })

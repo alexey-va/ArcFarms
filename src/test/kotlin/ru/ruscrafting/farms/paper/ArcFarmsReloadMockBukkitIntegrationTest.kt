@@ -184,9 +184,9 @@ class ArcFarmsReloadMockBukkitIntegrationTest : FunSpec({
             horseAfter.passengers.singleOrNull() shouldBe participant
             service.farmScoreboardTitle(participant.uniqueId) shouldBe "§aReloaded farm"
         } finally {
-            paper.drainFarmsPlugin()
-            unmockkAll()
-            paper.close()
+            paper.use {
+                try { it.drainFarmsPlugin() } finally { unmockkAll() }
+            }
         }
     }
 })
