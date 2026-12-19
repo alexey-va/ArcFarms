@@ -125,6 +125,7 @@ tick replaces missing seats independently, repairs a lost horse and retries
 on loaded outdoor beds when the original anchor is unavailable. The compass
 points to the available horse or seat until the player mounts. Both field and
 burrow compasses follow turns every tick without repeating target discovery.
+When both bars are visible, the compass stays above the farm objective.
 The resource pack supplies the same dial and icons as in dungeons. The text
 strip remains available without the pack.
 After either planting path, the boss bar switches to one
@@ -142,9 +143,11 @@ center:
   to distant flower patches, returning to the hive as needed;
 - storm preparation distributes a configurable set of cover anchors across the
   actual field;
-- scarecrow duty stocks one decoy stand at receiving. Workers carry five
-  configurable scarecrows to any free marked bed; approaching a marker places
-  the carried scarecrow automatically, while leaving the farm returns it;
+- scarecrow duty stocks one decoy stand at receiving. A solo worker places
+  three scarecrows, while a group shares the configured `scarecrow-target-count`
+  (five by default). The configured count and available beds cap both modes.
+  The quota stays fixed once the stage starts. Walking to any free marker
+  places the carried scarecrow automatically. Leaving the farm returns it;
 - animal rescue spawns glowing tagged farm animals, attaches a visible leash
   when a player calls one, and leads them to the highlighted barn;
 - crop disease begins with a few purple outbreaks. It grows locally around the

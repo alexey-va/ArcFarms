@@ -5,6 +5,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TranslatableComponent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
@@ -12,6 +13,7 @@ import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.block.data.Ageable
 import org.bukkit.entity.Player
+import org.mockbukkit.mockbukkit.entity.PlayerMock
 import ru.arc.dungeons.api.CompassStrip
 import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.domain.FarmCareRole
@@ -36,6 +38,65 @@ import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmBlockPassability
 import ru.ruscrafting.farms.paper.fixtures.requiredMockBukkitScenario
 
 class FarmCompassTest : FunSpec({
+    test("the compass keeps the first farm row on entry, turns and a route starting between HUD passes") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { f ->
+            val audience = f.hudAudience()
+            // PlayerMock stores bars in a HashSet. Record show order like the client's LinkedHashMap.
+            val player = object : PlayerMock(f.paper.server, "CompassOrder") {
+                val visible = linkedSetOf<BossBar>()
+                var changes = 0
+                override fun showBossBar(bar: BossBar) {
+                    check(visible.add(bar))
+                    changes++
+                }
+                override fun hideBossBar(bar: BossBar) {
+                    check(visible.remove(bar))
+                    changes++
+                }
+            }
+            f.paper.server.addPlayer(player)
+            val outside = BossBar.bossBar(Component.text("Other plugin"), 1f, BossBar.Color.GREEN, BossBar.Overlay.PROGRESS)
+            player.showBossBar(outside)
+            fun objective() = mutableSetOf<ActivityBarKey>().also {
+                audience.updateBar(player, "farm:field", Component.text("Crates"), 0.25f, BossBar.Color.PURPLE, it)
+            }
+            fun compass(expected: MutableSet<ActivityBarKey>, bearing: String) {
+                audience.updateBar(player, "farm-compass:field", Component.text(bearing), 1f, BossBar.Color.WHITE, expected)
+            }
+            fun rows() = player.visible.map { PlainTextComponentSerializer.plainText().serialize(it.name()) }
+
+            val entry = objective()
+            val top = player.visible.last()
+            compass(entry, "North")
+            audience.reconcileBars(entry)
+            rows() shouldBe listOf("Other plugin", "North", "Crates")
+            val task = player.visible.last()
+            player.visible.toList() shouldBe listOf(outside, top, task)
+            task.progress() shouldBe 0.25f
+            task.color() shouldBe BossBar.Color.PURPLE
+            repeat(20) { compass(mutableSetOf(), "Heading $it") }
+            audience.reconcileBars(objective().also { compass(it, "East") })
+            rows() shouldBe listOf("Other plugin", "East", "Crates")
+            player.changes shouldBe 3
+
+            audience.reconcileBars(objective())
+            player.visible.toList() shouldBe listOf(outside, task)
+            compass(mutableSetOf(), "South")
+            rows() shouldBe listOf("Other plugin", "South", "Crates")
+            player.visible.elementAt(1) shouldBe task
+            player.changes shouldBe 5
+            audience.removePlayerBars(player)
+            player.visible.toList() shouldBe listOf(outside)
+
+            val burrow = mutableSetOf<ActivityBarKey>()
+            compass(burrow, "Lair")
+            audience.reconcileBars(burrow)
+            rows() shouldBe listOf("Other plugin", "Lair")
+            audience.hideAllBars()
+            player.visible.toList() shouldBe listOf(outside)
+        } }
+    }
+
     test("late arrival points to the nearest intact block and turns without rescanning the sculpture") {
         compassScenario {
             every { special.giantTargets(runtime) } returns listOf(cell(20, 8), cell(18, 8))

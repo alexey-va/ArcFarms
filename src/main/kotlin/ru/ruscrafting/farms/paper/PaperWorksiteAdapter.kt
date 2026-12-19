@@ -175,22 +175,28 @@ internal class PaperWorksiteAdapter(
         expected += key
         if (!settings().bossbars) return
         val existing = activeBars[key]
-        val bar = existing ?: BossBar.bossBar(
-            name,
-            progress.coerceIn(0f, 1f),
-            color,
-            BossBar.Overlay.PROGRESS,
-        ).also {
-            activeBars[key] = it
-            player.showBossBar(it)
-            debug.message("bossbar", "local", runtimeKey, player, name)
+        val fill = progress.coerceIn(0f, 1f)
+        if (existing?.name() != name) debug.message("bossbar", "local", runtimeKey, player, name)
+        if (existing != null) {
+            existing.name(name).progress(fill).color(color)
+            return
         }
-        if (existing != null && existing.name() != name) {
-            debug.message("bossbar", "local", runtimeKey, player, name)
+        // The client stacks bars in first-show order. Keep the first row visible even
+        // when a route starts between HUD passes, and append just the displaced objective.
+        if (runtimeKey.startsWith("farm-compass:")) {
+            val objectiveKey = key.copy(runtimeKey = "farm:${runtimeKey.substringAfter(':')}")
+            activeBars[objectiveKey]?.let { first ->
+                val objective = BossBar.bossBar(first.name(), first.progress(), first.color(), first.overlay(), first.flags())
+                first.name(name).progress(fill).color(color)
+                activeBars[key] = first
+                activeBars[objectiveKey] = objective
+                player.showBossBar(objective)
+                return
+            }
         }
-        bar.name(name)
-        bar.progress(progress.coerceIn(0f, 1f))
-        bar.color(color)
+        val bar = BossBar.bossBar(name, fill, color, BossBar.Overlay.PROGRESS)
+        activeBars[key] = bar
+        player.showBossBar(bar)
     }
 
     override fun updateSidebar(player: Player, runtimeKey: String, title: Component, rows: List<Component>) {

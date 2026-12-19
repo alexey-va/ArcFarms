@@ -22,6 +22,7 @@ import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.domain.FarmRules
+import ru.ruscrafting.farms.domain.FarmShiftEngine
 import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.nextPlacementSequence
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
@@ -325,10 +326,9 @@ class FarmCarePlanServiceMockBukkitTest : FunSpec({
         }
     }
 
-    test("scarecrow targets occupy the middle field ring and remain spaced") {
-        val paper = MockBukkitTestRuntime.open()
-        try {
-            val world = paper.server.addSimpleWorld("sp11")
+    test("scarecrow duty fixes three solo deliveries or the full group quota on spaced field beds") {
+        FarmAsyncHarness("ScarecrowPlanning").use { h ->
+            val world = h.paper.server.addSimpleWorld("sp11")
             for (chunkX in 0..6) world.getChunkAt(chunkX, 0).load()
             val beds = (0..96 step 4).map { x ->
                 world.getBlockAt(x, 64, 4).type = Material.FARMLAND
@@ -344,19 +344,22 @@ class FarmCarePlanServiceMockBukkitTest : FunSpec({
                 every { scarecrowTargetCount } returns 5
                 every { scarecrowMinSpacing } returns 12.0
             }
+            val order = FarmOrder("bakery_supply", mapOf("WHEAT" to 64), careTypes = listOf(FarmCareType.SCARECROWS))
             val runtime = FarmRuntime(
                 settings = settings,
                 region = CuboidActivityRegion(world, "farm", CuboidBounds(0, 60, 0, 100, 70, 8)),
-                orders = emptyMap(),
-                orderList = emptyList(),
+                orders = mapOf(order.id to order),
+                orderList = listOf(order),
                 rules = FarmRules(listOf(50), 1, 1_000),
                 state = FarmShiftState(
                     phase = FarmPhase.HARVESTING,
+                    orderId = order.id,
                     sequence = 7,
                     placementSequence = 11,
                     preparationPatch = beds.take(3),
                 ),
             )
+            var workers = 1
             val service = FarmCarePlanService(
                 debug = ArcFarmsDebug({ false }) {},
                 registry = registry,
@@ -365,12 +368,38 @@ class FarmCarePlanServiceMockBukkitTest : FunSpec({
                 overrides = { FarmLocationOverrides() },
                 random = mockk<RandomGenerator>(relaxed = true),
                 moleBurrow = mockk<FarmMoleBurrowWorld>(relaxed = true),
-                participantCount = { 1 },
+                participantCount = { workers },
                 log = { _, _ -> },
+                tasks = h.tasks,
             )
 
-            val targets = requireNotNull(service.targets(runtime, FarmCareType.SCARECROWS, null))
+            val farmer = h.paper.server.addPlayer("Farmer").uniqueId
+            val initial = runtime.state
+            for ((count, goal) in listOf(1 to 3, 2 to 5)) {
+                workers = count
+                runtime.state = initial
+                val forced = requireNotNull(service.select(runtime, FarmCareType.SCARECROWS, null))
+                forced.goal shouldBe goal
+                val planning = service.selectAsync(runtime, null, null)
+                workers = if (count == 1) 2 else 1
+                h.until { planning.isDone }
+                val plan = requireNotNull(planning.join())
+                plan.goal shouldBe goal
+                plan.targets.size shouldBe goal
+                plan.targets.distinctBy { it.position }.size shouldBe goal
+                runtime.state = FarmShiftEngine.startCare(initial, plan.type, plan.targets, plan.goal).state
+                plan.targets.forEachIndexed { index, target ->
+                    runtime.state = FarmShiftEngine.advanceCare(runtime.state, target.id, farmer).state
+                    runtime.state.phase shouldBe if (index + 1 == goal) FarmPhase.HARVESTING else FarmPhase.CARE
+                    if (index == 0) {
+                        // Refreshing the guide point must keep existing placements even after a join or departure.
+                        service.targets(runtime, plan.type, null) shouldBe runtime.state.careTargets
+                    }
+                }
+                runtime.state.contributors[farmer] shouldBe goal
+            }
 
+            val targets = runtime.state.careTargets
             targets.size shouldBe 5
             targets.all { it.role == FarmCareRole.SCARECROW } shouldBe true
             val xs = targets.map { it.position.x.toInt() }
@@ -380,8 +409,6 @@ class FarmCarePlanServiceMockBukkitTest : FunSpec({
             xs.indices.all { first ->
                 (first + 1 until xs.size).all { second -> abs(xs[first] - xs[second]) >= 12 }
             } shouldBe true
-        } finally {
-            paper.close()
         }
     }
 })

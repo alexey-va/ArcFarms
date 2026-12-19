@@ -276,7 +276,7 @@ internal class FarmMoleBurrowController(
         // Balance the compact path length on the right so the sight stays on the crosshair.
         val left = " ".repeat((14 + distance.toString().length * 6 + 2) / 4)
         audience.updateBar(
-            player, "farm:${scene.zoneId}", Component.text(left).append(strip).appendSpace().append(label),
+            player, "farm-compass:${scene.zoneId}", Component.text(left).append(strip).appendSpace().append(label),
             FarmMoleGuidance.progress(distance, scene.maxPathDistance), BossBar.Color.YELLOW, expected,
         )
     }

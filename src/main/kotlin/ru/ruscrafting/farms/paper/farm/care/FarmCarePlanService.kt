@@ -12,6 +12,7 @@ import ru.ruscrafting.farms.domain.FarmSeederFormation
 import ru.ruscrafting.farms.domain.FarmDeliveryPlanner
 import ru.ruscrafting.farms.domain.FarmLocationOverrides
 import ru.ruscrafting.farms.domain.FarmOrchardPlanner
+import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.domain.FarmPointPosition
@@ -214,10 +215,9 @@ internal class FarmCarePlanService(
                     FarmCareType.WEEDS -> bedTargets(FarmCareRole.WEED_ROOT, count)
                     FarmCareType.IRRIGATION -> FarmCarePlanner.orient(bedTargets(FarmCareRole.VALVE, count), explicit?.get(FarmPointKind.IRRIGATION))
                     FarmCareType.STORM_COVERS -> FarmCarePlanner.orient(bedTargets(FarmCareRole.COVER_ANCHOR, count), explicit?.get(FarmPointKind.COVERS))
-                    FarmCareType.SCARECROWS -> FarmCarePlanner.orient(
-                        FarmCarePlanner.centralSpread(allBeds, zoneSettings.scarecrowTargetCount.coerceAtMost(allBeds.size), zoneSettings.scarecrowMinSpacing, salt)
-                            .mapIndexed { index, plot -> FarmCareTarget(index, FarmCareRole.SCARECROW, FarmPointPosition(plot.world, plot.x + 0.5, plot.y + 1.05, plot.z + 0.5)) },
-                        explicit?.get(FarmPointKind.SCARECROWS),
+                    FarmCareType.SCARECROWS -> FarmCarePlanner.scarecrows(
+                        allBeds, participants, zoneSettings.scarecrowTargetCount, zoneSettings.scarecrowMinSpacing,
+                        salt, explicit?.get(FarmPointKind.SCARECROWS),
                     )
                     FarmCareType.DISEASE -> bedTargets(FarmCareRole.DISEASED_CROP, zoneSettings.diseaseInitialSpots.coerceAtMost(patch.size))
                     else -> error("Handled by native capture branch: $type")
@@ -428,6 +428,11 @@ internal class FarmCarePlanService(
     }
 
     fun targets(runtime: FarmRuntime, type: FarmCareType, actor: Player?): List<FarmCareTarget>? {
+        fun explicit(kind: FarmPointKind): FarmPointPosition? = overrides().zones[runtime.settings.id]?.get(kind)
+        // Moving the guide point during a shift only reorders the already assigned beds.
+        if (type == FarmCareType.SCARECROWS && runtime.state.phase == FarmPhase.CARE && runtime.state.careType == type) {
+            return FarmCarePlanner.orient(runtime.state.careTargets, explicit(FarmPointKind.SCARECROWS))
+        }
         val patch = runtime.state.preparationPatch.filter { plot ->
             plot.block()?.let(FarmSurfacePolicy::isOutdoorBed) == true
         }
@@ -435,8 +440,9 @@ internal class FarmCarePlanService(
         val farmBeds = registry.beds(runtime.settings.id).filter { plot ->
             plot.block()?.let(FarmSurfacePolicy::isOutdoorBed) == true
         }.ifEmpty { patch }
+        val participants = participantCount(runtime.region)
         val count = FarmCarePlanner.targetCount(
-            participantCount(runtime.region),
+            participants,
             runtime.settings.careTargetsPerPlayer,
             runtime.settings.careTargetsMax,
             patch.size,
@@ -465,8 +471,6 @@ internal class FarmCarePlanService(
                     required = required,
                 )
             }
-        fun explicit(kind: FarmPointKind): FarmPointPosition? = overrides().zones[runtime.settings.id]?.get(kind)
-
         return when (type) {
             FarmCareType.SEEDER -> {
                 val origin = actor?.location?.takeIf(runtime.region::contains) ?: areaCenter(patch)?.location() ?: return null
@@ -483,23 +487,9 @@ internal class FarmCarePlanService(
                 bedTargets(FarmCareRole.COVER_ANCHOR, count),
                 explicit(FarmPointKind.COVERS),
             )
-            FarmCareType.SCARECROWS -> FarmCarePlanner.orient(
-                // Scarecrows protect the whole farm, not only the currently harvested patch.
-                // Prefer central beds so delivery stays readable and convenient, but retain
-                // the outer field as a fallback when the interior cannot keep targets apart.
-                FarmCarePlanner.centralSpread(
-                    farmBeds,
-                    runtime.settings.scarecrowTargetCount.coerceAtMost(farmBeds.size),
-                    minimumSpacing = runtime.settings.scarecrowMinSpacing,
-                    selectionIndex = salt,
-                ).mapIndexed { index, plot ->
-                    FarmCareTarget(
-                        id = index,
-                        role = FarmCareRole.SCARECROW,
-                        position = FarmPointPosition(plot.world, plot.x + 0.5, plot.y + 1.05, plot.z + 0.5),
-                    )
-                },
-                explicit(FarmPointKind.SCARECROWS),
+            FarmCareType.SCARECROWS -> FarmCarePlanner.scarecrows(
+                farmBeds, participants, runtime.settings.scarecrowTargetCount, runtime.settings.scarecrowMinSpacing,
+                salt, explicit(FarmPointKind.SCARECROWS),
             )
             FarmCareType.ANIMAL_RESCUE -> {
                 val pen = fixturePoint(runtime, FarmPointKind.PEN, placementSequence) ?: return null
@@ -543,7 +533,7 @@ internal class FarmCarePlanService(
                     salt xor 0x4D4F4C45L,
                 ) { plot, distance -> hasRegionClearance(runtime.region, plot, distance) }
                 val bedCandidates = centralBeds
-                val requested = participantCount(runtime.region).coerceAtLeast(1)
+                val requested = participants.coerceAtLeast(1)
                     .coerceAtMost(runtime.settings.moleBurrow.maxBurrows)
                 val startedAt = System.nanoTime()
                 var tested = 0

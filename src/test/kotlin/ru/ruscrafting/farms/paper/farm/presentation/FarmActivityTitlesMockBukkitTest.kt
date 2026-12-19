@@ -77,7 +77,7 @@ class FarmActivityTitlesMockBukkitTest : FunSpec({
         requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { f ->
             val player = f.paper.addPlayer("Rejoining")
             val runtime = f.runtime(giantCrop())
-            val audience = f.titleAudience()
+            val audience = f.hudAudience()
             val hud = f.farmHud(audience = audience) { 10_000L }
             hud.enter(player, runtime)
             hud.removePlayer(player, "left_zone")
@@ -101,7 +101,7 @@ class FarmActivityTitlesMockBukkitTest : FunSpec({
             val player = f.paper.addPlayer("MillVisitor")
             val runtime = f.runtime(giantCrop())
             val debug = ArcFarmsDebug({ false }) {}
-            val audience = f.titleAudience()
+            val audience = f.hudAudience()
             val titles = FarmActivityTitles(f.locale, audience, debug, mockk(), mockk())
             audience.showScreenTitle(player, MessageKey.FARM_GIANT_CROP_STARTED, mapOf("crop" to f.locale.renderPath("crop.pumpkin", player)))
             val start = f.paper.adventureTitles(player).single()
@@ -129,7 +129,7 @@ class FarmActivityTitlesMockBukkitTest : FunSpec({
         requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { f ->
             val player = f.paper.addPlayer("FastRider")
             val runtime = f.runtime(seederCare())
-            val audience = f.titleAudience()
+            val audience = f.hudAudience()
             val care = mockk<FarmCareController>()
             val titles = FarmActivityTitles(f.locale, audience, ArcFarmsDebug({ false }) {}, mockk(), care)
             every { care.seederRole(runtime, player) } returns FarmSeederRole.BOARD
@@ -234,7 +234,7 @@ private fun giantCrop() = FarmShiftState(
     specialIncident = FarmSpecialIncidentState(crop = "PUMPKIN"),
 )
 
-private fun FarmIncidentScenarioFixture.titleAudience() = PaperWorksiteAdapter(
+internal fun FarmIncidentScenarioFixture.hudAudience() = PaperWorksiteAdapter(
     plugin, locale, { settings }, ArcFarmsDebug({ false }) {}, mockk(), mockk(), mockk(), mockk(),
     operational = { true }, access = { _, _ -> true }, interaction = { _, _ -> true },
     interactionReset = {}, interactionResetMatching = {}, adminEditing = { false },

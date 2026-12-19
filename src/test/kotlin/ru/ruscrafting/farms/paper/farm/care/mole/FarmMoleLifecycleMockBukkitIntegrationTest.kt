@@ -42,6 +42,7 @@ class FarmMoleLifecycleMockBukkitIntegrationTest : FunSpec({
             val titles = mutableMapOf<UUID, Component>()
             every { fixture.port.updateBar(any(), any(), any(), any(), any(), any()) } answers {
                 val player = firstArg<Player>()
+                secondArg<String>() shouldBe "farm-compass:${fixture.runtime.settings.id}"
                 titles[player.uniqueId] = thirdArg()
                 arg<MutableSet<ActivityBarKey>>(5).add(ActivityBarKey(player.uniqueId, secondArg()))
                 Unit

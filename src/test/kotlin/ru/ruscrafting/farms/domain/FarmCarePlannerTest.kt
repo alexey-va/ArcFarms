@@ -27,6 +27,17 @@ class FarmCarePlannerTest : FunSpec({
         FarmCarePlanner.targetCount(8, 15, 45, 12) shouldBe 12
     }
 
+    test("scarecrow plans respect smaller profiles, group settings and available beds") {
+        fun count(workers: Int, cap: Int, beds: List<FarmPlotPosition> = field) =
+            FarmCarePlanner.scarecrows(beds, workers, cap, 4.0, 7L, null).size
+
+        count(0, 5) shouldBe 3
+        count(1, 2) shouldBe 2
+        count(3, 6) shouldBe 6
+        count(1, 5, field.take(2)) shouldBe 2
+        count(2, 5, emptyList()) shouldBe 0
+    }
+
     test("storm cover anchors follow the actual field corners even on an uneven patch") {
         val uneven = field.filterNot { it.x > 8 && it.z > 7 }
         val corners = FarmCarePlanner.corners(uneven)

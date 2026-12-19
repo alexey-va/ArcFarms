@@ -16,6 +16,25 @@ object FarmCarePlanner {
             .coerceAtMost(maximum.toLong()).coerceAtMost(available.toLong()).toInt()
     }
 
+    internal fun scarecrows(
+        beds: List<FarmPlotPosition>,
+        activePlayers: Int,
+        configuredCount: Int,
+        minimumSpacing: Double,
+        selectionIndex: Long,
+        anchor: FarmPointPosition?,
+    ): List<FarmCareTarget> {
+        if (beds.isEmpty()) return emptyList()
+        val count = if (activePlayers <= 1) minOf(3, configuredCount) else configuredCount
+        // Use the entire indexed field, even when the current harvest patch is smaller.
+        val plots = centralSpread(beds, minOf(count, beds.size), minimumSpacing, selectionIndex)
+        val targets = plots.mapIndexed { index, plot ->
+            val position = FarmPointPosition(plot.world, plot.x + 0.5, plot.y + 1.05, plot.z + 0.5)
+            FarmCareTarget(index, FarmCareRole.SCARECROW, position)
+        }
+        return orient(targets, anchor)
+    }
+
     fun orient(
         targets: List<FarmCareTarget>,
         anchor: FarmPointPosition?,
