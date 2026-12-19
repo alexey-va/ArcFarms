@@ -34,9 +34,13 @@ class FarmActivityPortalTest : FunSpec({
             val player = fixture.paper.addPlayer("PortalVisitor")
             val inside = fixture.location(point)
             val outside = inside.clone().add(5.0, 0.0, 0.0)
-            player.teleport(outside)
+            val lip = inside.clone().add(1.7, 0.0, 0.0)
+            val approach = inside.clone().add(2.0, 0.0, 0.0)
+            lip.blockX shouldBe approach.blockX
+            player.teleport(approach)
             // PlayerMoveEvent destination is new while player.location can still be old.
-            portals.enter(player, inside) shouldBe true
+            portals.enter(player, lip, approach) shouldBe true
+            portals.enter(player, inside, lip) shouldBe true
             verify(exactly = 1) { fixture.port.showScreenTitle(player,
                 MessageKey.FARM_ACTIVITY_PORTAL_COUNTDOWN, any(), "activity_portal") }
             player.teleport(inside)
@@ -73,7 +77,8 @@ class FarmActivityPortalTest : FunSpec({
                 portals.update(true)
                 verify(exactly = 2) { FarmPortalRenderer.render(any(), match { player in it }, any()) }
             } finally { unmockkObject(FarmPortalRenderer) }
-            portals.enter(player, inside) shouldBe true
+            // A portal opening around a player also accepts their first step inside.
+            portals.enter(player, inside, lip) shouldBe true
             portals.clear(runtime.settings.id)
             fixture.runDelayedTasks() shouldBe listOf(20L)
             arrivals shouldBe 1

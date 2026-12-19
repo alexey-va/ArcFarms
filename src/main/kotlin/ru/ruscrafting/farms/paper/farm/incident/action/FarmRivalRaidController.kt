@@ -406,7 +406,8 @@ internal class FarmRivalRaidController(
         return true
     }
 
-    fun enterPortal(player: Player, destination: Location): Boolean = portals.enter(player, destination)
+    fun enterPortal(player: Player, destination: Location, from: Location? = null): Boolean =
+        portals.enter(player, destination, from)
 
     fun onProjectileHit(event: ProjectileHitEvent): Boolean {
         val projectile = event.entity

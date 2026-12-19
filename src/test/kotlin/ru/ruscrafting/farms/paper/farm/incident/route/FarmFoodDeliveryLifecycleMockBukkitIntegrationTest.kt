@@ -135,15 +135,15 @@ class FarmFoodDeliveryLifecycleMockBukkitIntegrationTest : FunSpec({
             }
             val passerby = fixture.paper.addPlayer("PortalPasserby")
             passerby.teleport(portal.location)
-            delivery.enterPortal(passerby, portal.location, listOf(runtime)) shouldBe true
+            delivery.enterPortal(passerby, portal.location) shouldBe true
             val outsidePortal = portal.location.clone().add(portal.interactionWidth.toDouble(), 0.0, 0.0)
             passerby.teleport(outsidePortal)
-            delivery.enterPortal(passerby, outsidePortal, listOf(runtime)) shouldBe false
+            delivery.enterPortal(passerby, outsidePortal) shouldBe false
             fixture.runDelayedTasks() shouldContainExactly listOf(20L)
             horse.passengers shouldBe emptyList()
 
             driver.teleport(portal.location)
-            delivery.enterPortal(driver, portal.location, listOf(runtime)) shouldBe true
+            delivery.enterPortal(driver, portal.location) shouldBe true
             var seat = fixture.world.entities.filterIsInstance<Interaction>().filter(delivery::owns)
                 .minBy { it.location.distanceSquared(horse.location) }
             horse.passengers shouldBe emptyList()

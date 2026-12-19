@@ -51,9 +51,9 @@ internal class FarmContractSceneController(
     private val enterprise: FarmEnterprisePort? = null,
     private val workers: FarmHarvestWorkers? = null,
     displays: PaperPacketDisplays? = null,
+    private val harvestProgress: FarmHarvestProgress? = null,
 ) {
     private val scene = FarmContractSceneManager(plugin, debug, textDisplays, displays)
-    private val barn = displays?.let { FarmBarnProgress(it, textDisplays, locale, points) }
 
     fun owns(entity: Entity): Boolean = scene.owns(entity) || workers?.owns(entity) == true
 
@@ -78,12 +78,12 @@ internal class FarmContractSceneController(
         }
         if (runtime.settings.harvestWorkers) workers?.tick(runtime, players, System.currentTimeMillis())
         else workers?.clear(runtime.settings.id)
-        barn?.update(runtime, players)
+        harvestProgress?.update(runtime, players)
     }
 
     fun ensure(runtime: FarmRuntime, depart: Boolean = false) {
         if (runtime.state.phase != FarmPhase.HARVESTING) workers?.clear(runtime.settings.id)
-        if (runtime.state.phase !in STOCK_PHASES) barn?.clear(runtime.settings.id)
+        if (runtime.state.phase !in STOCK_PHASES) harvestProgress?.clear(runtime.settings.id)
         val order = currentOrder(runtime)
         if (order == null || runtime.state.phase == FarmPhase.IDLE) {
             clear(runtime, "contract_inactive")
@@ -227,12 +227,12 @@ internal class FarmContractSceneController(
 
     private fun clearAmbient(zone: String) {
         workers?.clear(zone)
-        barn?.clear(zone)
+        harvestProgress?.clear(zone)
     }
 
     fun clearAmbient() {
         workers?.cleanup()
-        barn?.cleanup()
+        harvestProgress?.cleanup()
     }
 
     fun cleanup(reason: String) {

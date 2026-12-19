@@ -51,7 +51,11 @@ class FarmMoleLifecycleMockBukkitIntegrationTest : FunSpec({
                 return mutableSetOf<ActivityBarKey>().also(fixture.controller::updateGuidance)
             }
             val plain = PlainTextComponentSerializer.plainText()
-            fun expectedStrip(yaw: Float) = plain.serialize(CompassStrip.render(yaw, 0.0, "◇", 0xffcf70))
+            fun checkBearing(player: Player, yaw: Float) {
+                val title = titles.getValue(player.uniqueId)
+                title.children().first() shouldBe CompassStrip.render(yaw, 0.0, "◇", 0xffcf70)
+                plain.serialize(title.children().last()) shouldBe "1 м"
+            }
 
             update() shouldBe emptySet()
             fixture.enter(first, scenes[0])
@@ -59,8 +63,16 @@ class FarmMoleLifecycleMockBukkitIntegrationTest : FunSpec({
             first.teleport(scenes[0].lair.clone().add(0.0, 0.0, -1.0).apply { yaw = 0f })
             second.teleport(scenes[1].lair.clone().add(0.0, 0.0, -1.0).apply { yaw = 90f })
             update().map { it.playerId }.toSet() shouldBe setOf(first.uniqueId, second.uniqueId)
-            plain.serialize(titles.getValue(first.uniqueId)) shouldBe "${expectedStrip(0f)}  До логова: 1 блоков"
-            plain.serialize(titles.getValue(second.uniqueId)) shouldBe "${expectedStrip(90f)}  До логова: 1 блоков"
+            checkBearing(first, 0f)
+            checkBearing(second, 90f)
+            titles.clear()
+            first.teleport(first.location.apply { yaw = 12f })
+            fixture.controller.refreshCompass()
+            titles.keys shouldBe setOf(first.uniqueId)
+            checkBearing(first, 12f)
+            titles.clear()
+            fixture.controller.refreshCompass()
+            titles shouldBe emptyMap()
 
             fixture.controller.interact(first, fixture.interaction("EXIT", scenes[0].burrowId)) shouldBe true
             update().map { it.playerId } shouldBe listOf(second.uniqueId)

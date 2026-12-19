@@ -16,8 +16,8 @@ import ru.ruscrafting.farms.paper.platform.FarmTextDisplayRenderer
 import ru.ruscrafting.farms.paper.platform.FarmTextDisplayStyle
 import java.util.UUID
 
-/** A short local sign above the barn. The pen is also the barn-fire anchor. */
-internal class FarmBarnProgress(
+/** A local harvest meter above the central arrival square, independent of the barn and its incidents. */
+internal class FarmHarvestProgress(
     private val displays: PaperPacketDisplays,
     private val renderer: FarmTextDisplayRenderer,
     private val locale: ArcFarmsLocale,
@@ -31,11 +31,8 @@ internal class FarmBarnProgress(
         val zone = runtime.settings.id
         val order = runtime.state.orderId?.let(runtime.orders::get) ?: return clear(zone)
         if (players.isEmpty()) return clear(zone)
-        val point = points.configured(runtime, FarmPointKind.PEN) ?: points.resolve(runtime, FarmPointKind.RECEIVING)
+        val at = anchor(runtime) ?: return clear(zone)
         val world = runtime.region.world
-        if (point.world != world.name) return clear(zone)
-        val at = Location(world, point.x, point.y + 3.15, point.z)
-        if (!runtime.region.contains(at) || !world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return clear(zone)
         val percent = (runtime.state.completed(order).toLong() * 100 / order.totalRequired).toInt().coerceIn(0, 100)
         val local = signs.getOrPut(zone) { mutableMapOf() }
         val visible = mutableSetOf<UUID>()
@@ -49,6 +46,7 @@ internal class FarmBarnProgress(
                 previous.language == language && previous.percent == percent) continue
             val label = previous?.display?.takeIf { it.isValid } ?: displays.spawnText(at, Component.empty()).apply {
                 isVisibleByDefault = false
+                transformation = transformation.also { it.scale.set(1.5f) }
                 showTo(player)
             }
             if (previous != null && previous.at != at) label.teleport(at)
@@ -59,6 +57,26 @@ internal class FarmBarnProgress(
             (id !in visible).also { if (it) sign.display.remove() }
         }
         if (local.isEmpty()) signs.remove(zone)
+    }
+
+    private fun anchor(runtime: FarmRuntime): Location? {
+        val region = runtime.region
+        val world = region.world
+        val travel = points.resolve(runtime, FarmPointKind.TRAVEL)
+        val at = Location(world, travel.x, travel.y, travel.z)
+        // The global destination can belong to another zone. Use this zone's own ground level then.
+        if (travel.world != world.name || !region.contains(at)) {
+            val bounds = region.bounds
+            at.x = (bounds.minX + bounds.maxX + 1.0) / 2
+            at.z = (bounds.minZ + bounds.maxZ + 1.0) / 2
+            at.y = runtime.settings.delivery.y
+        }
+        // Leave the lower sight line for the cart portal and its caption on the same square.
+        at.y += 5.75
+        if (!world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return null
+        val top = at.clone().add(0.0, 0.8, 0.0)
+        if (!region.contains(at) || !region.contains(top) || !at.block.type.isAir || !top.block.type.isAir) return null
+        return at
     }
 
     private fun caption(player: Player, percent: Int): Component {

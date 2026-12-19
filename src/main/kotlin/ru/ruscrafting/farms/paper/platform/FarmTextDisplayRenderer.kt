@@ -6,6 +6,8 @@ import org.bukkit.entity.Display
 import org.bukkit.entity.TextDisplay
 import ru.arc.paper.display.PacketTextDisplay
 
+internal val FARM_LABEL_LIGHT = Display.Brightness(15, 15)
+
 internal data class FarmTextDisplayStyle(
     val billboard: Display.Billboard = Display.Billboard.VERTICAL,
     val alignment: TextDisplay.TextAlignment = TextDisplay.TextAlignment.CENTER,
@@ -14,6 +16,7 @@ internal data class FarmTextDisplayStyle(
     val shadowed: Boolean = true,
     val viewRange: Float,
     val persistent: Boolean = false,
+    val brightness: Display.Brightness? = FARM_LABEL_LIGHT,
 )
 
 /** Applies the complete visual contract of one farm TextDisplay. */
@@ -27,6 +30,7 @@ internal fun interface FarmTextDisplayRenderer {
         entity.lineWidth = style.lineWidth
         entity.backgroundColor = style.backgroundColor
         entity.isShadowed = style.shadowed
+        entity.brightness = style.brightness
         entity.viewRange = style.viewRange
     }
 }
@@ -39,6 +43,7 @@ internal object PaperFarmTextDisplayRenderer : FarmTextDisplayRenderer {
         entity.lineWidth = style.lineWidth
         entity.backgroundColor = style.backgroundColor
         entity.isShadowed = style.shadowed
+        entity.brightness = style.brightness
         entity.viewRange = style.viewRange
         entity.isPersistent = style.persistent
     }

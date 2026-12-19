@@ -13,6 +13,7 @@ import ru.arc.paper.display.PacketTextDisplay
 import org.bukkit.Location
 import net.kyori.adventure.text.Component
 import org.bukkit.Material
+import org.bukkit.entity.Display
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
@@ -195,6 +196,7 @@ class FarmSupplyControllerMockBukkitTest : FunSpec({
 
     test("supply scene promotes only the currently required point to full-field visibility") {
         val handles = mutableListOf<PacketItemDisplay>()
+        val labels = mutableListOf<PacketTextDisplay>()
         val displays = mockk<PaperPacketDisplays>(relaxed = true)
         every { displays.spawnItem(any(), any()) } answers {
             val at = firstArg<Location>().clone()
@@ -208,12 +210,14 @@ class FarmSupplyControllerMockBukkitTest : FunSpec({
             mockk<PacketTextDisplay>(relaxed = true) {
                 every { isValid } returns true
                 every { location } returns at
-            }
+            }.also(labels::add)
         }
         val controller = controller(plugin, displays = displays)
         val runtime = runtime(world)
         controller.ensure(runtime, supplyPoints(world)::getValue)
         handles shouldHaveSize FarmSupplyKind.entries.size
+        labels shouldHaveSize FarmSupplyKind.entries.size
+        labels.forEach { label -> verify(exactly = 1) { label.brightness = Display.Brightness(15, 15) } }
         handles.forEach { handle ->
             verify { handle.viewRange = FarmFieldPoiVisibility.nearby(30.0f) }
         }

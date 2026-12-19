@@ -33,6 +33,7 @@ import ru.ruscrafting.farms.paper.BukkitFarmEntityLookup
 import ru.ruscrafting.farms.paper.FarmEntityLookup
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.MaterialRules
+import ru.ruscrafting.farms.paper.platform.FARM_LABEL_LIGHT
 import ru.ruscrafting.farms.paper.worksite.WorksitePlayerItemScope
 import ru.ruscrafting.farms.paper.worksite.WorksitePlayerItems
 import java.util.UUID
@@ -130,6 +131,7 @@ internal class FarmSupplyController(
             }
             val label = displays.spawnText(location.clone().add(0.0, LABEL_Y_OFFSET, 0.0), label(runtime, kind, visual)).also { entity ->
                 entity.billboard = Display.Billboard.VERTICAL
+                entity.brightness = FARM_LABEL_LIGHT
                 entity.alignment = TextDisplay.TextAlignment.CENTER
                 entity.lineWidth = 180
                 entity.backgroundColor = Color.fromARGB(128, 16, 16, 16)

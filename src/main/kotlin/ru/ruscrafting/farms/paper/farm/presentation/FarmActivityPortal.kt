@@ -8,6 +8,8 @@ import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
+import ru.arc.paper.display.PacketBlockDisplay
+import ru.arc.paper.display.PacketDisplayAudienceGroup
 import ru.arc.paper.display.PacketTextDisplay
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.particle.PaperViewerParticles
@@ -79,10 +81,10 @@ internal class FarmActivityPortal(
         if (!world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4)) return
         val entry = entries.getOrPut(runtime.settings.id) {
             removeOwned(runtime.settings.id)
-            PortalEntry(runtime, runtime.state.sequence, runtime.state.incidentType!!, style, destination)
+            PortalEntry(runtime, runtime.state.sequence, runtime.state.incidentType!!, style, destination,
+                displays.createAudienceGroup { !access.isAdminEditing(it) })
         }
         entry.runtime = runtime
-        entry.style = style
         entry.destination = destination
         val portal = (entry.portalId?.let(Bukkit::getEntity) as? Interaction)?.takeIf(Entity::isValid)
             ?: world.spawn(at, Interaction::class.java).also { entry.portalId = it.uniqueId }
@@ -93,9 +95,18 @@ internal class FarmActivityPortal(
         portal.isPersistent = false
         mark(portal, runtime, "portal")
 
-        val labelAt = at.clone().add(0.0, style.labelHeight, 0.0).apply { yaw = 0f; pitch = 0f }
+        // The Interaction is axis-aligned even when an admin recorded the point looking sideways.
+        val anchor = Location(world, point.x, point.y, point.z)
+        if (entry.style != style || entry.frame.firstOrNull()?.location != anchor || entry.frame.any { !it.isValid }) {
+            val frame = FarmPortalRenderer.spawnFrame(displays, entry.viewers, anchor, style, entry.incidentType)
+            entry.frame.forEach { it.remove() }
+            entry.frame = frame
+            entry.style = style
+        }
+        val labelAt = anchor.clone().add(0.0, style.labelHeight, 0.0)
         val display = entry.label?.takeIf { it.isValid }
             ?: displays.spawnText(labelAt, net.kyori.adventure.text.Component.empty()).also { entry.label = it }
+        display.audienceGroup = entry.viewers
         display.teleport(labelAt)
         textDisplays.renderPacket(
             display,
@@ -132,22 +143,27 @@ internal class FarmActivityPortal(
         }
     }
 
-    fun enter(player: Player, location: Location): Boolean {
+    fun enter(player: Player, location: Location, from: Location? = null): Boolean {
+        if (entries.isEmpty()) return false
+        var alreadyInside = false
         val entry = entries.values.firstOrNull { candidate ->
-            val portal = candidate.portalId?.let(Bukkit::getEntity) as? Interaction
-            active(candidate) && portal?.isValid == true && contains(portal, location)
+            if (!active(candidate)) return@firstOrNull false
+            val portal = candidate.portalId?.let(Bukkit::getEntity) as? Interaction ?: return@firstOrNull false
+            if (!portal.isValid || !contains(portal, location)) return@firstOrNull false
+            alreadyInside = from != null && contains(portal, from)
+            true
         } ?: run { cancel(player); return false }
+        // An entrance may have opened around a player since their last step.
+        if (pending[player.uniqueId]?.entry === entry) return true
         if (!access.hasAccess(player, entry.runtime.settings.permission)) {
             cancel(player)
-            audience.sendChat(player, MessageKey.ZONE_LOCKED)
+            if (!alreadyInside) audience.sendChat(player, MessageKey.ZONE_LOCKED)
             return true
         }
         if (!entry.destination.canEnter(player)) {
             cancel(player)
             return true
         }
-        val old = pending[player.uniqueId]
-        if (old?.entry === entry) return true
         cancel(player)
         val pendingEntry = PendingEntry(entry, entry.style.activationSeconds)
         pending[player.uniqueId] = pendingEntry
@@ -170,6 +186,8 @@ internal class FarmActivityPortal(
         entries.remove(zoneId)?.let { entry ->
             entry.portalId?.let(Bukkit::getEntity)?.remove()
             entry.label?.remove()
+            entry.frame.forEach { it.remove() }
+            entry.viewers.close()
         }
     }
 
@@ -251,10 +269,13 @@ internal class FarmActivityPortal(
             .forEach(Entity::remove)
     }
 
-    private fun contains(portal: Interaction, location: Location): Boolean = location.world === portal.world &&
-        kotlin.math.abs(location.x - portal.location.x) <= portal.interactionWidth / 2.0 &&
-        location.y >= portal.location.y - 0.5 && location.y <= portal.location.y + portal.interactionHeight &&
-        kotlin.math.abs(location.z - portal.location.z) <= portal.interactionWidth / 2.0
+    private fun contains(portal: Interaction, location: Location): Boolean {
+        if (location.world !== portal.world) return false
+        val at = portal.location
+        val radius = portal.interactionWidth / 2.0
+        return kotlin.math.abs(location.x - at.x) <= radius && kotlin.math.abs(location.z - at.z) <= radius &&
+            location.y >= at.y - 0.5 && location.y <= at.y + portal.interactionHeight
+    }
 
     private data class PortalEntry(
         var runtime: FarmRuntime,
@@ -262,8 +283,10 @@ internal class FarmActivityPortal(
         val incidentType: FarmIncidentType,
         var style: FarmPortalStyle,
         var destination: FarmPortalDestination,
+        val viewers: PacketDisplayAudienceGroup,
         var portalId: UUID? = null,
         var label: PacketTextDisplay? = null,
+        var frame: List<PacketBlockDisplay> = emptyList(),
     )
 
     private data class PendingEntry(val entry: PortalEntry, var remainingSeconds: Int)

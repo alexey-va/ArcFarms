@@ -6,6 +6,7 @@ import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.FarmCareVisualSettings
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.farm.FarmFieldPoiVisibility
+import ru.ruscrafting.farms.paper.platform.FARM_LABEL_LIGHT
 import ru.ruscrafting.farms.paper.platform.FarmTextDisplayRenderer
 import org.bukkit.Location
 import ru.ruscrafting.farms.paper.worksite.WorksiteEntryMarker
@@ -16,7 +17,7 @@ internal class FarmUndergroundEntryMarker(
     private val locale: ArcFarmsLocale,
     private val textDisplays: FarmTextDisplayRenderer,
 ) {
-    private val marker = WorksiteEntryMarker(locale, textDisplays)
+    private val marker = WorksiteEntryMarker(locale, textDisplays, labelBrightness = FARM_LABEL_LIGHT)
 
     fun spawn(
         runtime: FarmRuntime,

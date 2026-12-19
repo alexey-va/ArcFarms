@@ -1,6 +1,7 @@
 package ru.ruscrafting.farms.paper.worksite
 
 import org.bukkit.Location
+import org.bukkit.entity.Display
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Interaction
 import org.bukkit.entity.ItemDisplay
@@ -20,8 +21,9 @@ import ru.ruscrafting.farms.paper.platform.FarmTextDisplayStyle
 internal class WorksiteEntryMarker(
     private val locale: ArcFarmsLocale,
     private val textDisplays: FarmTextDisplayRenderer,
+    labelBrightness: Display.Brightness? = null,
 ) {
-    private val labelStyle = FarmTextDisplayStyle(viewRange = 0.8f)
+    private val labelStyle = FarmTextDisplayStyle(viewRange = 0.8f, brightness = labelBrightness)
 
     fun spawn(
         location: Location,

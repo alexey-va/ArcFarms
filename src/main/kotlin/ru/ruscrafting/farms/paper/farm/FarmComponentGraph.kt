@@ -49,6 +49,7 @@ import ru.ruscrafting.farms.paper.farm.recovery.FarmFixedCropRecoveryController
 import ru.ruscrafting.farms.paper.farm.recovery.FarmIncidentRecoveryController
 import ru.ruscrafting.farms.paper.farm.reward.FarmRewardService
 import ru.ruscrafting.farms.paper.farm.scene.FarmContractSceneController
+import ru.ruscrafting.farms.paper.farm.scene.FarmHarvestProgress
 import ru.ruscrafting.farms.paper.farm.shift.FarmOrderCycleController
 import ru.ruscrafting.farms.paper.farm.shift.FarmShiftCoordinator
 import ru.ruscrafting.farms.paper.farm.shift.FarmShiftStartService
@@ -442,6 +443,7 @@ internal class FarmComponentGraph(
         enterprise = enterprise,
         workers = workers,
         displays = displays,
+        harvestProgress = FarmHarvestProgress(displays, textDisplays, locale, basePoints),
     )
     private val pests = FarmPestIncident(
         plugin = plugin,
@@ -479,7 +481,6 @@ internal class FarmComponentGraph(
         clock = clock,
     )
     private val guidance = FarmGuidanceController(
-        actions = actionIncidents,
         special = special,
         settings = settings,
         access = ports.access,

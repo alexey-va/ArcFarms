@@ -179,6 +179,16 @@ internal class FarmEventRouter(
             ?.let { harvest.onBlockDrop(event, it) }
     }
 
+    // A berry bush must not consume the block action or suppress a raised shield.
+    // Preserve any item veto from a different listener.
+    private fun shieldUse(event: PlayerInteractEvent, runtime: FarmRuntime): Boolean {
+        if (runtime.state.incidentType != FarmIncidentType.BOAR_BREAKOUT || runtime.state.phase != FarmPhase.INCIDENT ||
+            event.action != Action.RIGHT_CLICK_BLOCK || event.item?.type != Material.SHIELD
+        ) return false
+        event.setUseInteractedBlock(Event.Result.DENY)
+        return true
+    }
+
     fun onInteractLowest(event: PlayerInteractEvent) {
         if (WorldEditToolGuard.ownsInteraction(event.player, event.item)) return
         if (worldAdmin.isInspecting(event.player)) {
@@ -196,6 +206,7 @@ internal class FarmEventRouter(
             deny(event)
             return
         }
+        if (shieldUse(event, runtime)) return
         if (event.action == Action.PHYSICAL && clicked.type == Material.FARMLAND) {
             deny(event)
             return
@@ -236,6 +247,7 @@ internal class FarmEventRouter(
             deny(event)
             return true
         }
+        if (clickedFarm != null && shieldUse(event, clickedFarm)) return true
         if (event.hand == EquipmentSlot.HAND && event.action != Action.PHYSICAL &&
             care.markSeederPlot(event.player, event.clickedBlock)
         ) {
@@ -309,6 +321,13 @@ internal class FarmEventRouter(
         } else if (protected(event.block.location) || protected(event.toBlock.location)) event.isCancelled = true
     }
 
+    // A fractional step can cross the illuminated threshold without changing block.
+    fun onPortalStep(event: PlayerMoveEvent): Boolean {
+        if (worldAdmin.isEditing(event.player)) return false
+        return actionIncidents.enterPortal(event.player, event.to, event.from) ||
+            foodDelivery.enterPortal(event.player, event.to, event.from)
+    }
+
     fun onMove(event: PlayerMoveEvent): Boolean {
         routeAdmin.onMove(event)
         care.onMove(event)
@@ -317,8 +336,7 @@ internal class FarmEventRouter(
             event.from.blockY == destination.blockY && event.from.blockZ == destination.blockZ
         ) return false
         val player = event.player
-        if (!worldAdmin.isEditing(player) && actionIncidents.enterPortal(player, destination)) return true
-        if (!worldAdmin.isEditing(player) && foodDelivery.enterPortal(player, destination, runtimes())) return true
+        if (onPortalStep(event)) return true
         val from = farmAt(event.from)
         val to = farmAt(destination)
         val routeRuntime = foodDelivery.participantRuntime(player, runtimes()) ?: actionIncidents.participantRuntime(player)
@@ -384,7 +402,8 @@ internal class FarmEventRouter(
         if (care.owns(event.rightClicked) || supplies.owns(event.rightClicked) || delivery.owns(event.rightClicked) ||
             foodDelivery.owns(event.rightClicked) || perks.owns(event.rightClicked) ||
             scene.owns(event.rightClicked) || special.ownsScene(event.rightClicked) || processing.owns(event.rightClicked) ||
-            greenhouse.owns(event.rightClicked) || frost.owns(event.rightClicked) || actionIncidents.owns(event.rightClicked)
+            greenhouse.owns(event.rightClicked) || frost.owns(event.rightClicked) ||
+            (actionIncidents.owns(event.rightClicked) && !actionIncidents.allowsShieldUse(event))
         ) event.isCancelled = true
     }
 

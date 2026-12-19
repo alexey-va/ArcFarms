@@ -3,9 +3,12 @@ package ru.ruscrafting.farms.paper.platform
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
+import io.mockk.mockk
+import io.mockk.verify
 import net.kyori.adventure.text.Component
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.entity.Display
 import org.bukkit.entity.Horse
 import org.bukkit.entity.TextDisplay
 import ru.arc.paper.testing.MockBukkitTestRuntime
@@ -16,6 +19,15 @@ import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmVehiclePassengers
 import ru.ruscrafting.farms.paper.fixtures.MockBukkitMoleBurrowChunkRetention
 
 class FarmPlatformPortsMockBukkitTest : FunSpec({
+    test("native farm labels stay bright while shared markers can retain ambient light") {
+        val label = mockk<TextDisplay>(relaxed = true)
+        val style = FarmTextDisplayStyle(viewRange = 1.25f)
+        PaperFarmTextDisplayRenderer.render(label, Component.text("Farm"), style)
+        verify(exactly = 1) { label.brightness = Display.Brightness(15, 15) }
+        PaperFarmTextDisplayRenderer.render(label, Component.text("Mine"), style.copy(brightness = null))
+        verify(exactly = 1) { label.brightness = null }
+    }
+
     test("test entity adapter preserves passenger and display semantics") {
         MockBukkitTestRuntime.open().use { paper ->
             val world = paper.server.addSimpleWorld("farm")

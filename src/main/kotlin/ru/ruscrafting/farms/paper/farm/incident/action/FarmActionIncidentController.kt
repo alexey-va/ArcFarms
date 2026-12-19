@@ -87,11 +87,10 @@ internal class FarmActionIncidentController(
         PacketFarmBlastDebrisVisuals(plugin),
     displays: PaperPacketDisplays,
     viewerParticles: PaperViewerParticles,
-    boarSight: FarmBoarSight = PaperFarmBoarSight,
 ) {
     private val boars = FarmBoarIncident(
-        plugin, settings, locale, debug, access, audience, state, serviceItems, ledger, beds, points,
-        transitions, runtimes, mobDespawns, mobNavigation, random, displays, viewerParticles, boarSight,
+        plugin, settings, locale, debug, access, audience, state, serviceItems, ledger, beds,
+        transitions, runtimes, mobDespawns, mobNavigation, random, displays,
     )
     private val raid = FarmRivalRaidController(
         plugin,
@@ -231,9 +230,9 @@ internal class FarmActionIncidentController(
 
     fun updateRaidMotion(runtime: FarmRuntime) = raid.updateMotion(runtime)
 
-    fun boarDestination(runtime: FarmRuntime, player: Player): Location? = boars.destination(runtime, player)
-
     fun boarDiagnostics(runtime: FarmRuntime): String = boars.diagnostics(runtime)
+
+    fun allowsShieldUse(event: PlayerInteractEntityEvent): Boolean = boars.allowsShieldUse(event)
 
     fun interact(event: PlayerInteractEntityEvent): Boolean = boars.interact(event) || raid.interact(event)
 
@@ -243,7 +242,7 @@ internal class FarmActionIncidentController(
 
     fun onDeath(event: EntityDeathEvent): Boolean = boars.onDeath(event) || raid.onDeath(event)
 
-    fun onTarget(event: EntityTargetLivingEntityEvent): Boolean = boars.onTarget(event) || raid.onTarget(event)
+    fun onTarget(event: EntityTargetLivingEntityEvent): Boolean = raid.onTarget(event)
 
     fun onDismount(event: EntityDismountEvent): Boolean = raid.onDismount(event)
 
@@ -255,12 +254,10 @@ internal class FarmActionIncidentController(
 
     fun participants(runtime: FarmRuntime): List<Player> = raid.participants(runtime)
 
-    fun enterPortal(player: Player, destination: Location): Boolean = raid.enterPortal(player, destination)
+    fun enterPortal(player: Player, destination: Location, from: Location? = null): Boolean =
+        raid.enterPortal(player, destination, from)
 
-    fun onQuit(player: Player) {
-        boars.onQuit(player)
-        raid.onQuit(player)
-    }
+    fun onQuit(player: Player) = raid.onQuit(player)
 
     fun leaveZone(player: Player, runtime: FarmRuntime) = boars.leaveZone(player, runtime)
 

@@ -6,6 +6,7 @@ import org.bukkit.entity.AbstractHorse
 import org.bukkit.entity.Animals
 import org.bukkit.entity.ArmorStand
 import org.bukkit.entity.Hanging
+import org.bukkit.entity.Hoglin
 import org.bukkit.entity.Player
 import org.bukkit.event.Event
 import org.bukkit.event.EventHandler
@@ -75,6 +76,7 @@ internal class FarmPlayerProtection(
     @EventHandler(priority = EventPriority.LOWEST)
     fun onUseEntity(event: PlayerInteractEntityEvent) {
         val entity = event.rightClicked
+        if (entity is Hoglin && event.player.inventory.getItem(event.hand).type == Material.SHIELD) return
         if ((entity is ArmorStand || entity is Hanging || entity is AbstractHorse || entity is Animals) &&
             protected(entity.location, event.player)
         ) event.isCancelled = true

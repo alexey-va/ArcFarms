@@ -7,6 +7,7 @@ import io.kotest.assertions.withClue
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
+import io.mockk.mockk
 import io.mockk.mockkConstructor
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
@@ -18,6 +19,7 @@ import org.bukkit.event.player.PlayerInteractEntityEvent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import ru.arc.config.Config
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReady
 import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReload
@@ -68,6 +70,13 @@ class ArcFarmsReloadMockBukkitIntegrationTest : FunSpec({
             mockkConstructor(PaperPacketDisplays::class)
             every { anyConstructed<PaperPacketDisplays>().spawnText(any(), any()) } answers {
                 mockFarmPacketTextDisplay(firstArg())
+            }
+            every { anyConstructed<PaperPacketDisplays>().spawnBlock(any(), any()) } answers {
+                val at = firstArg<Location>().clone()
+                mockk<PacketBlockDisplay>(relaxed = true) {
+                    every { location } returns at
+                    every { isValid } returns true
+                }
             }
             paper.server.pluginManager.enablePlugin(plugin)
             paper.awaitFarmsReady(plugin)

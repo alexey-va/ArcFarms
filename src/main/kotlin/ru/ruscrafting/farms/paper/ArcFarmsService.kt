@@ -382,7 +382,10 @@ class ArcFarmsService(
     fun onInteract(event: PlayerInteractEvent) = worksiteEvents.onInteract(event)
     fun onBlockFromTo(event: org.bukkit.event.block.BlockFromToEvent) = farm.events.onBlockFromTo(event)
     fun guardMovement(event: PlayerMoveEvent) = worksiteEvents.guardMovement(event)
-    fun onMove(event: PlayerMoveEvent) = worksiteEvents.onMove(event)
+    fun onMove(event: PlayerMoveEvent): Boolean {
+        if (event.hasChangedBlock()) return worksiteEvents.onMove(event)
+        return event.hasChangedPosition() && farm.events.onPortalStep(event)
+    }
     fun onTeleport(event: PlayerTeleportEvent) = worksiteEvents.onTeleport(event)
     fun onPortal(event: PlayerPortalEvent) {
         worksiteEvents.onMove(event)

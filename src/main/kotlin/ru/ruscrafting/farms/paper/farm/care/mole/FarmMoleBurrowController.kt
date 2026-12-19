@@ -31,6 +31,7 @@ import ru.ruscrafting.farms.domain.FarmMoleGuidance
 import ru.ruscrafting.farms.domain.FarmShiftEngine
 import ru.ruscrafting.farms.domain.placement.WorksitePlacementPlanner
 import ru.ruscrafting.farms.domain.placement.WorksitePlacementPoint
+import ru.ruscrafting.farms.persistence.FarmBurrowReturn
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.ActivityBarKey
 import ru.ruscrafting.farms.paper.FarmRuntime
@@ -75,6 +76,13 @@ internal class FarmMoleBurrowController(
     private val expedition = FarmUndergroundExpedition(
         plugin, tasks, access, audience, state, FarmUndergroundVariant.MOLES, settings, locale, textDisplays,
     )
+    private class CompassView(
+        val runtime: FarmRuntime,
+        val record: FarmBurrowReturn,
+        val scene: FarmMoleBurrowScene,
+        var origin: Location,
+    )
+    private val compasses = mutableListOf<CompassView>()
     private val entities = mutableMapOf<SceneKey, MutableSet<UUID>>()
     private val molesInitialized = mutableSetOf<SceneKey>()
     private val zoneKey = NamespacedKey(plugin, "farm_mole_zone")
@@ -183,7 +191,7 @@ internal class FarmMoleBurrowController(
         if (reason == "player_quit") expedition.quit(player) else expedition.reconcile(player, false)
     }
 
-    fun beforeReload() = Unit
+    fun beforeReload() = compasses.clear()
 
     fun onPlayerDeath(player: Player) = releasePlayer(player, "player_death")
 
@@ -203,6 +211,7 @@ internal class FarmMoleBurrowController(
     }
 
     fun cleanup(reason: String) {
+        compasses.clear()
         expedition.records().keys.mapNotNull(Bukkit::getPlayer).filter(Player::isOnline).forEach { expedition.exit(it) }
         Bukkit.getWorlds().asSequence().flatMap { it.entities.asSequence() }.filter(::owns).forEach(Entity::remove)
         entities.clear()
@@ -222,6 +231,8 @@ internal class FarmMoleBurrowController(
     }
 
     fun updateGuidance(expectedBars: MutableSet<ActivityBarKey>) {
+        compasses.clear()
+        if (!settings().bossbars) return
         expedition.records().values.forEach { record ->
             val runtime = runtimes().firstOrNull {
                 it.settings.id == record.zoneId && it.state.sequence == record.sequence && active(it)
@@ -229,24 +240,45 @@ internal class FarmMoleBurrowController(
             val player = Bukkit.getPlayer(record.playerId)?.takeIf(Player::isOnline) ?: return@forEach
             val location = player.location
             val scene = world.scenes(runtime).firstOrNull { it.contains(location) } ?: return@forEach
-            val distance = scene.pathDistanceToLair(location) ?: return@forEach
-            val dx = scene.lair.x - location.x
-            val dz = scene.lair.z - location.z
-            val bearing = if (dx * dx + dz * dz < 0.000001) location.yaw.toDouble() else Math.toDegrees(atan2(-dx, dz))
-            val compass = CompassStrip.render(location.yaw, bearing, "◇", 0xffcf70)
-            audience.updateBar(
-                player,
-                "farm:${runtime.settings.id}",
-                compass.append(Component.text("  ")).append(locale.render(
-                    MessageKey.FARM_MOLE_DISTANCE_BOSSBAR,
-                    player,
-                    mapOf("distance" to locale.text(distance)),
-                )),
-                FarmMoleGuidance.progress(distance, scene.maxPathDistance),
-                BossBar.Color.YELLOW,
-                expectedBars,
-            )
+            val view = CompassView(runtime, record, scene, location)
+            compasses += view
+            showCompass(player, view, expectedBars)
         }
+    }
+
+    /** Reuse the indexed tunnel between HUD passes. Looking around never rebuilds a scene. */
+    fun refreshCompass() {
+        if (compasses.isEmpty()) return
+        val updated = mutableSetOf<ActivityBarKey>()
+        compasses.removeIf { view ->
+            val player = Bukkit.getPlayer(view.record.playerId) ?: return@removeIf true
+            if (!player.isOnline || expedition.record(player) !== view.record || !active(view.runtime) ||
+                view.runtime.state.sequence != view.record.sequence) return@removeIf true
+            val at = player.location
+            if (!view.scene.contains(at)) return@removeIf true
+            if (at.yaw != view.origin.yaw || at.distanceSquared(view.origin) != 0.0) {
+                view.origin = at
+                showCompass(player, view, updated)
+            }
+            false
+        }
+    }
+
+    private fun showCompass(player: Player, view: CompassView, expected: MutableSet<ActivityBarKey>) {
+        val scene = view.scene
+        val at = view.origin
+        val distance = scene.pathDistanceToLair(at) ?: return
+        val dx = scene.lair.x - at.x
+        val dz = scene.lair.z - at.z
+        val bearing = if (dx * dx + dz * dz < 0.000001) at.yaw.toDouble() else Math.toDegrees(atan2(-dx, dz))
+        val strip = CompassStrip.render(at.yaw, bearing, "◇", 0xffcf70)
+        val label = locale.render(MessageKey.FARM_MOLE_DISTANCE_BOSSBAR, player, mapOf("distance" to locale.text(distance)))
+        // Balance the compact path length on the right so the sight stays on the crosshair.
+        val left = " ".repeat((14 + distance.toString().length * 6 + 2) / 4)
+        audience.updateBar(
+            player, "farm:${scene.zoneId}", Component.text(left).append(strip).appendSpace().append(label),
+            FarmMoleGuidance.progress(distance, scene.maxPathDistance), BossBar.Color.YELLOW, expected,
+        )
     }
 
     private fun enter(player: Player, runtime: FarmRuntime, scene: FarmMoleBurrowScene) {

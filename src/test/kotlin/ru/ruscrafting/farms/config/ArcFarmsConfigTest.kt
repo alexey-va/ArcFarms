@@ -1118,6 +1118,23 @@ class ArcFarmsConfigTest : FunSpec({
             .message shouldContain "crop target"
     }
 
+    test("boar instructions only teach shield defense in either language") {
+        val root = Path.of(requireNotNull(System.getProperty("arcfarms.projectDir"))).resolve("src/main/resources")
+        for ((language, shield) in listOf("ru" to "щит", "en" to "shield")) {
+            val messages = Config(root, "lang/$language.yml")
+            for (path in listOf(
+                "admin.stage-description.boar-breakout", "admin.event-description.boar-breakout",
+                "farm.entry-boar-breakout", "farm.boar-breakout.started-subtitle",
+                "farm.boar-breakout.required", "scoreboard.hint.boar-breakout",
+            )) {
+                val text = messages.string(path).lowercase()
+                text shouldContain shield
+                for (stale in listOf("shift", "загон", "амбар", "pen", "barn", "→")) text shouldNotContain stale
+            }
+            messages.string("farm.boar-breakout.started-subtitle") shouldContain "<total>"
+        }
+    }
+
     test("mounted fieldwork explains both controls, the rear implement and marking missed beds") {
         val repositoryRoot = Path.of(requireNotNull(System.getProperty("arcfarms.projectDir")))
         val root = repositoryRoot.resolve("src/main/resources")

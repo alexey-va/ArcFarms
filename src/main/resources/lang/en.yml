@@ -447,7 +447,7 @@ admin:
     processing: '<gray>loads raw crops, runs a mechanism, and stacks finished goods</gray>'
     barn-fire: '<gray>lights real hotspots around the barn while suppressing spread and block damage</gray>'
     frost: '<gray>places field campfires; carry firewood to them and hold the temperature</gray>'
-    boar-breakout: '<gray>shield or Shift+LMB/RMB</gray>'
+    boar-breakout: '<gray>shield defense</gray>'
     rival-raid: '<gray>mounts the crew on an autonomous ghast bound for the configured rival farm</gray>'
     tornado: '<gray>runs a harvest order during a tornado: work while staying clear of the funnel</gray>'
     hell-greenhouse: "<color:#b8c8c0>Follow the purple marker underground; manage heat and harvest wart</color>"
@@ -466,7 +466,7 @@ admin:
     processing: '<gray>starts processing at the configured input, machine, and output stations</gray>'
     barn-fire: '<gray>lights protected hotspots around the barn; take the hose and extinguish them</gray>'
     frost: '<gray>frost covers the field; collect firewood at the marked point and keep the campfires fueled</gray>'
-    boar-breakout: '<gray>Shift+LMB/RMB → pen</gray>'
+    boar-breakout: '<gray>block charges with a shield</gray>'
     rival-raid: '<gray>stand in the purple portal, wait to board, then fire from the ghast at marked workers</gray>'
     tornado: '<gray>harvest the order while moving across the field and avoiding the funnel</gray>'
     hell-greenhouse: "<color:#b8c8c0>Follow the purple marker underground; manage heat and harvest wart</color>"
@@ -713,7 +713,7 @@ farm:
   entry-processing: '<color:#f2fff7>Go inside the mill and find the processing workshop</color>'
   entry-barn-fire: '<color:#f2fff7>Use your issued fire hose to extinguish every hotspot</color>'
   entry-frost: '<color:#f2fff7>Carry logs from the woodpile and light the campfires in the field</color>'
-  entry-boar-breakout: '<color:#f2fff7>Shift + LMB or RMB on a boar</color>'
+  entry-boar-breakout: '<color:#f2fff7>Face the boar with your shield</color>'
   entry-rival-raid: '<color:#f2fff7>Stand in the purple portal and wait to board the ghast</color>'
   entry-tornado: '<color:#f2fff7>Harvest the order while moving across the field and avoiding the funnel</color>'
   entry-hell-greenhouse: "<color:#f2fff7>Click the entrance at the purple marker</color>"
@@ -908,10 +908,9 @@ farm:
   action-inventory-full: '<color:#ff5f6d>Free inventory space — equipment will be issued automatically.</color>'
   boar-breakout:
     started: '<color:#ff7a45><bold>Boar breakout</bold></color>'
-    started-subtitle: '<color:#f2fff7>Shift + LMB/RMB → pen · <total></color>'
+    started-subtitle: '<color:#f2fff7>Block with a shield · <total></color>'
     progress: '<color:#ff7a45>Boars stopped</color> <color:#707a76>•</color> <color:#f2fff7><done>/<total></color>'
-    required: '<color:#ffad42>Hold Shift and left- or right-click a boar to lure it</color>'
-    lured: '<color:#f2fff7>The boar is following you. Lead it to the <color:#55d98b>green pen marker</color></color>'
+    required: '<color:#ffad42>Face the boar and hold right-click with your shield</color>'
     bossbar: '<color:#ff7a45>Field defense</color> <color:#707a76>•</color> <color:#f2fff7><done>/<total></color>'
     shield: '<color:#ffc857>Farm shield</color>'
   rival-raid:
@@ -1185,7 +1184,7 @@ scoreboard:
     processing-packing: '<color:#b8c8c0>Packages → pallet</color>'
     barn-fire: '<color:#b8c8c0>Douse fires. Water ∞</color>'
     frost: '<color:#b8c8c0>Logs → campfires</color>'
-    boar-breakout: '<color:#b8c8c0>Shift + LMB or RMB. Lead to the pen or block with a shield</color>'
+    boar-breakout: '<color:#b8c8c0>Raise your shield to block</color>'
     rival-raid: '<color:#b8c8c0>Enter the portal</color>'
     tornado: '<color:#b8c8c0>Run from the funnel cloud and survive the storm</color>'
     hell-greenhouse: '<color:#b8c8c0>Lever controls heat</color>'
@@ -1722,7 +1721,7 @@ care:
       far: '<color:#b8c8c0>The den is far away</color>'
       closer: '<color:#d8a56d>The den is getting closer</color>'
       very-close: '<color:#ffc857>The den is very close</color>'
-    distance-bossbar: '<color:#d8a56d>Den distance:</color> <color:#ffc857><distance> blocks</color>'
+    distance-bossbar: '<color:#ffc857><distance> m</color>'
   apple_harvest:
     name: '<color:#ff5f6d>Orchard apples</color>'
     instruction: '<color:#f2fff7>Collect any <total> apples from across the orchard</color>'

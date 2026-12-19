@@ -8,6 +8,7 @@ import io.mockk.verify
 import net.kyori.adventure.text.Component
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.entity.Display
 import org.bukkit.entity.Horse
 import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
@@ -162,7 +163,10 @@ class FarmSeederRigManagerTest : FunSpec({
             scene.clear()
             parts.forEach { display -> verify(exactly = 1) { display.remove() } }
             captions.size shouldBe 2
-            captions.forEach { caption -> verify(exactly = 1) { caption.remove() } }
+            captions.forEach { caption ->
+                verify(exactly = 1) { caption.brightness = Display.Brightness(15, 15) }
+                verify(exactly = 1) { caption.remove() }
+            }
         } }
     }
 

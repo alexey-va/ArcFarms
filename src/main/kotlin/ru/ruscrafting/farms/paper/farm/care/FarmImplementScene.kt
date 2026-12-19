@@ -9,6 +9,7 @@ import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PacketTextDisplay
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.farms.domain.FarmSeederStage
+import ru.ruscrafting.farms.paper.platform.FARM_LABEL_LIGHT
 import java.util.UUID
 
 /** The only physical objects are the horse and its clickable seats. All parts share a level yaw pivot. */
@@ -51,6 +52,7 @@ internal class FarmImplementScene(private val displays: PaperPacketDisplays) {
                 label = displays.spawnText(caption(pivot), name)
                 label?.apply {
                     billboard = Display.Billboard.VERTICAL
+                    brightness = FARM_LABEL_LIGHT
                     backgroundColor = Color.fromARGB(128, 16, 16, 16)
                     isShadowed = true
                     viewRange = 0.7f

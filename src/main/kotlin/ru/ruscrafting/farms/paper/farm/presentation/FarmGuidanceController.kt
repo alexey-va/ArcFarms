@@ -27,7 +27,6 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import ru.ruscrafting.farms.paper.block
-import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
 import ru.ruscrafting.farms.paper.farm.incident.special.FarmNightShiftEffects
 import ru.ruscrafting.farms.paper.farm.care.FarmSeederRole
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
@@ -59,9 +58,8 @@ internal class FarmGuidanceController(
     private val points: FarmPointProvider,
     private val runtimes: () -> Collection<FarmRuntime>,
     special: FarmSpecialIncidentController,
-    actions: FarmActionIncidentController,
 ) {
-    private val compass = FarmCompass(access, audience, care, delivery, special, points, actions, harvest.market)
+    private val compass = FarmCompass(access, audience, care, delivery, special, points, harvest.market)
 
     fun updateCompass(expectedBars: MutableSet<ActivityBarKey>) {
         if (settings().bossbars) compass.update(runtimes(), expectedBars) else compass.clear()

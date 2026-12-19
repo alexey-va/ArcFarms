@@ -447,7 +447,7 @@ admin:
     processing: '<gray>загружает сырьё, запускает механизм и складывает готовую продукцию</gray>'
     barn-fire: '<gray>разжигает настоящие очаги у амбара, но блокирует распространение огня и урон постройке</gray>'
     frost: '<gray>размещает костры на поле; носите к ним дрова и удерживайте температуру</gray>'
-    boar-breakout: '<gray>щит или Shift+ЛКМ/ПКМ</gray>'
+    boar-breakout: '<gray>защита поля щитом</gray>'
     rival-raid: '<gray>сажает отряд на автономного гаста и отправляет к заданной соседней ферме</gray>'
     tornado: '<gray>запускает сбор урожая во время торнадо: работайте и держитесь подальше от воронки</gray>'
     hell-greenhouse: "<color:#b8c8c0>Спуститесь по фиолетовой метке; управляйте жаром и собирайте нарост</color>"
@@ -466,7 +466,7 @@ admin:
     processing: '<gray>запустит переработку на настроенных местах сырья, механизма и готовой продукции</gray>'
     barn-fire: '<gray>разожжёт защищённые очаги у амбара; возьмите водомёт и погасите их</gray>'
     frost: '<gray>мороз охватит поле; берите дрова в отмеченной точке и поддерживайте костры</gray>'
-    boar-breakout: '<gray>Shift+ЛКМ/ПКМ → загон</gray>'
+    boar-breakout: '<gray>отбейте рывки щитом</gray>'
     rival-raid: '<gray>встаньте в фиолетовый портал, дождитесь посадки и стреляйте с гаста по отмеченным работникам</gray>'
     tornado: '<gray>собирайте заказ, двигаясь по полю и избегая воронки</gray>'
     hell-greenhouse: "<color:#b8c8c0>Спуститесь по фиолетовой метке; управляйте жаром и собирайте нарост</color>"
@@ -713,7 +713,7 @@ farm:
   entry-processing: '<color:#f2fff7>Идите в мельницу и найдите перерабатывающий цех</color>'
   entry-barn-fire: '<color:#f2fff7>Выданным водомётом погасите все очаги</color>'
   entry-frost: '<color:#f2fff7>Берите поленья в дровнице и разжигайте костры на поле</color>'
-  entry-boar-breakout: '<color:#f2fff7>Shift + ЛКМ или ПКМ по кабану</color>'
+  entry-boar-breakout: '<color:#f2fff7>Встретьте кабана щитом</color>'
   entry-rival-raid: '<color:#f2fff7>Встаньте в фиолетовый портал и дождитесь посадки на гаста</color>'
   entry-tornado: '<color:#f2fff7>Собирайте заказ, двигаясь по полю и избегая воронки</color>'
   entry-hell-greenhouse: "<color:#f2fff7>Нажмите на вход у фиолетовой метки</color>"
@@ -908,10 +908,9 @@ farm:
   action-inventory-full: '<color:#ff5f6d>Освободите место — снаряжение выдастся автоматически.</color>'
   boar-breakout:
     started: '<color:#ff7a45><bold>Прорыв кабанов</bold></color>'
-    started-subtitle: '<color:#f2fff7>Shift + ЛКМ/ПКМ → в загон · <total></color>'
+    started-subtitle: '<color:#f2fff7>Отбейте рывки щитом · <total></color>'
     progress: '<color:#ff7a45>Кабаны остановлены</color> <color:#707a76>•</color> <color:#f2fff7><done>/<total></color>'
-    required: '<color:#ffad42>Shift + ЛКМ или ПКМ по кабану — приманить</color>'
-    lured: '<color:#f2fff7>Кабан идёт за вами. Ведите его к <color:#55d98b>зелёной метке загона</color></color>'
+    required: '<color:#ffad42>Повернитесь к кабану и удерживайте ПКМ со щитом</color>'
     bossbar: '<color:#ff7a45>Оборона поля</color> <color:#707a76>•</color> <color:#f2fff7><done>/<total></color>'
     shield: '<color:#ffc857>Фермерский щит</color>'
   rival-raid:
@@ -1185,7 +1184,7 @@ scoreboard:
     processing-packing: '<color:#b8c8c0>Упаковки → на поддон</color>'
     barn-fire: '<color:#b8c8c0>Гасите огонь. Вода ∞</color>'
     frost: '<color:#b8c8c0>Поленья → к кострам</color>'
-    boar-breakout: '<color:#b8c8c0>Shift + ЛКМ или ПКМ. Ведите к загону или отразите рывок щитом</color>'
+    boar-breakout: '<color:#b8c8c0>Поднимите щит перед кабаном</color>'
     rival-raid: '<color:#b8c8c0>Войдите в портал</color>'
     tornado: '<color:#b8c8c0>Убегайте от воронки и переживите бурю</color>'
     hell-greenhouse: '<color:#b8c8c0>Рычаг — жар</color>'
@@ -1722,7 +1721,7 @@ care:
       far: '<color:#b8c8c0>Логово далеко</color>'
       closer: '<color:#d8a56d>Логово уже ближе</color>'
       very-close: '<color:#ffc857>Логово совсем рядом</color>'
-    distance-bossbar: '<color:#d8a56d>До логова:</color> <color:#ffc857><distance> блоков</color>'
+    distance-bossbar: '<color:#ffc857><distance> м</color>'
   apple_harvest:
     name: '<color:#ff5f6d>Яблоки в саду</color>'
     instruction: '<color:#f2fff7>Соберите любые <total> яблок по всему саду</color>'

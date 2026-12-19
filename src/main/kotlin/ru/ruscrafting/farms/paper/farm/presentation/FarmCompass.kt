@@ -2,7 +2,6 @@ package ru.ruscrafting.farms.paper.farm.presentation
 
 import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.format.TextColor
 import org.bukkit.Bukkit
 import org.bukkit.Location
@@ -21,7 +20,6 @@ import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.FarmSpecialIncidentState
 import ru.ruscrafting.farms.paper.ActivityBarKey
 import ru.ruscrafting.farms.paper.FarmRuntime
-import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
 import ru.ruscrafting.farms.paper.farm.incident.special.FarmNightShiftEffects
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.care.FarmCareController
@@ -44,7 +42,6 @@ internal class FarmCompass(
     private val delivery: FarmDeliveryController,
     private val special: FarmSpecialIncidentController,
     private val points: FarmPointProvider,
-    private val actions: FarmActionIncidentController,
     private val market: FarmMarketGuidance,
     private val passability: FarmBlockPassability = PaperFarmBlockPassability,
 ) {
@@ -53,8 +50,17 @@ internal class FarmCompass(
         val runtime: FarmRuntime,
         var origin: Location,
         var target: Location,
+        var carrying: Boolean,
     ) {
-        val shift: FarmShiftState = runtime.state
+        private val shift: FarmShiftState = runtime.state
+
+        // Progress and timers replace the immutable snapshot without changing the objective.
+        fun current(): Boolean {
+            val state = runtime.state
+            return state.sequence == shift.sequence && state.placementSequence == shift.placementSequence &&
+                state.phase == shift.phase && state.careType == shift.careType && state.incidentType == shift.incidentType &&
+                state.specialIncident?.marketAccepted == shift.specialIncident?.marketAccepted
+        }
     }
 
     private val views = mutableListOf<View>()
@@ -73,35 +79,36 @@ internal class FarmCompass(
                 val player = Bukkit.getPlayer(key.playerId) ?: continue
                 val at = player.location
                 if (!eligible(player, runtime, at)) continue
-                val target = destination(player, runtime, at, shared) ?: continue
+                val carrying = carrying(player, runtime)
+                val target = destination(player, runtime, at, carrying) { shared } ?: continue
                 if (!runtime.region.contains(target)) continue
                 if (runtime.state.incidentType == FarmIncidentType.MARKET &&
                     runtime.state.specialIncident?.marketAccepted == true) market.remember(runtime, target)
-                val view = View(player.uniqueId, runtime, at, target)
+                val view = View(player.uniqueId, runtime, at, target, carrying)
                 views += view
                 show(player, view, expected)
             }
         }
     }
 
-    /** Between HUD passes only reproject saved targets. Do not rediscover plots or scan the world. */
+    /** Reuse a saved target until a personal action changes it. Field scans stay on the HUD pass. */
     fun refresh() {
         if (views.isEmpty()) return
         val updated = mutableSetOf<ActivityBarKey>()
         views.removeIf { view ->
             val runtime = view.runtime
-            if (runtime.state !== view.shift) return@removeIf true
+            if (!view.current()) return@removeIf true
             val player = Bukkit.getPlayer(view.playerId) ?: return@removeIf true
             val at = player.location
             if (!eligible(player, runtime, at)) return@removeIf true
-            val target = when {
-                view.shift.phase == FarmPhase.CARE && view.shift.careType == FarmCareType.SEEDER ->
-                    care.seederDestination(runtime, player)
-                view.shift.phase == FarmPhase.INCIDENT && view.shift.incidentType == FarmIncidentType.BOAR_BREAKOUT ->
-                    actions.boarDestination(runtime, player)
-                else -> view.target
-            }?.takeIf(runtime.region::contains) ?: return@removeIf true
-            if (view.origin != at || view.target != target) {
+            val carrying = carrying(player, runtime)
+            val moving = runtime.state.phase == FarmPhase.CARE && runtime.state.careType == FarmCareType.SEEDER
+            val target = if (moving || carrying != view.carrying) {
+                view.carrying = carrying
+                destination(player, runtime, at, carrying) { candidates(runtime) }
+                    ?.takeIf(runtime.region::contains) ?: return@removeIf true
+            } else view.target
+            if (view.origin.yaw != at.yaw || view.origin.distanceSquared(at) != 0.0 || view.target != target) {
                 view.origin = at
                 view.target = target
                 show(player, view, updated)
@@ -121,21 +128,26 @@ internal class FarmCompass(
         )
     }
 
-    private fun destination(player: Player, runtime: FarmRuntime, at: Location, shared: List<Location>): Location? {
+    private fun carrying(player: Player, runtime: FarmRuntime): Boolean = when (runtime.state.phase) {
+        FarmPhase.CARE -> runtime.state.careType == FarmCareType.POLLINATION && care.hasPollen(player, runtime)
+        FarmPhase.DELIVERY -> delivery.isCarrying(runtime.settings.id, player.uniqueId)
+        else -> false
+    }
+
+    private inline fun destination(
+        player: Player, runtime: FarmRuntime, at: Location, carrying: Boolean, shared: () -> List<Location>,
+    ): Location? {
         val state = runtime.state
         if (state.phase == FarmPhase.CARE) {
             if (state.careType == FarmCareType.SEEDER) return care.seederDestination(runtime, player)
-            if (state.careType == FarmCareType.POLLINATION && !care.hasPollen(player, runtime)) {
+            if (state.careType == FarmCareType.POLLINATION && !carrying) {
                 return state.careTargets.firstOrNull { it.role == FarmCareRole.HIVE }?.position?.inZone(runtime)
             }
         }
-        if (state.phase == FarmPhase.INCIDENT && state.incidentType == FarmIncidentType.BOAR_BREAKOUT) {
-            return actions.boarDestination(runtime, player)
-        }
-        if (state.phase == FarmPhase.DELIVERY && delivery.isCarrying(runtime.settings.id, player.uniqueId)) {
+        if (state.phase == FarmPhase.DELIVERY && carrying) {
             return points.resolve(runtime, FarmPointKind.RECEIVING).inZone(runtime)
         }
-        return shared.minByOrNull(at::distanceSquared)
+        return shared().minByOrNull(at::distanceSquared)
     }
 
     /** One bounded selection per zone per second, independent of the number of participants. */
@@ -204,16 +216,12 @@ internal class FarmCompass(
             val horizontal = dx * dx + dz * dz
             val overhead = horizontal < 2.25 && target.y - at.y > 2.0
             val bearing = if (overhead || horizontal < 0.000001) at.yaw.toDouble() else Math.toDegrees(atan2(-dx, dz))
-            val marker = if (overhead) "↑" else "◇"
+            val marker = if (overhead) "↑" else "♧"
             val distance = at.distance(target).roundToInt().toString()
             val strip = CompassStrip.render(at.yaw, bearing, marker, GOLD)
-            // Reserve room for a three-digit range even at 320 GUI pixels. Keep every marker and cardinal.
-            val cells = strip.children().filterIndexed { index, cell ->
-                index % 6 != 3 || (cell as? TextComponent)?.content() != " "
-            }
             // Vanilla digits advance six pixels and spaces four. Balance the range across the crosshair.
             val left = " ".repeat(1 + (distance.length * 3 + 1) / 2)
-            return Component.text(left).append(strip.children(cells))
+            return Component.text(left).append(strip)
                 .append(Component.text(" $distance", TextColor.color(GOLD)))
         }
     }

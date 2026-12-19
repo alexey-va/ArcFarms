@@ -31,6 +31,7 @@ import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
 import ru.ruscrafting.farms.paper.farm.enterprise.FarmEnterprisePort
 import ru.ruscrafting.farms.paper.farm.field.FarmFieldController
 import ru.ruscrafting.farms.paper.farm.harvest.FarmHarvestController
+import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
 import ru.ruscrafting.farms.paper.farm.incident.bird.FarmBirdIncident
 import ru.ruscrafting.farms.paper.farm.incident.drought.FarmDroughtIncident
 import ru.ruscrafting.farms.paper.farm.incident.fire.FarmBarnFireIncident
@@ -232,6 +233,7 @@ internal fun farmEventRouter(
     frost: FarmFrostIncident = mockk(relaxed = true),
     worldAdmin: FarmWorldAdminService = mockk(relaxed = true),
     care: FarmCareController = mockk(relaxed = true),
+    actionIncidents: FarmActionIncidentController = mockk(relaxed = true),
 ): FarmEventRouter = FarmEventRouter(
     locale = fixture.locale,
     debug = ArcFarmsDebug({ false }) {},
@@ -256,7 +258,7 @@ internal fun farmEventRouter(
     barnFire = barnFire,
     greenhouse = io.mockk.mockk(relaxed = true),
     frost = frost,
-    actionIncidents = mockk(relaxed = true),
+    actionIncidents = actionIncidents,
     delivery = mockk<FarmDeliveryController>(relaxed = true),
     enterprise = mockk<FarmEnterprisePort>(relaxed = true),
     supplies = supplies,

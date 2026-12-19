@@ -7,7 +7,7 @@ plugins {
     jacoco
 }
 group = "ru.ruscrafting"
-version = "0.47.32"
+version = "0.47.33"
 description = "Shared farm, lumbermill, and mine activities for RusCrafting"
 
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
@@ -39,7 +39,7 @@ dependencies {
     implementation("ru.ruscrafting.arc:arc-core-paper-menu:$arcCoreVersion")
     implementation("ru.ruscrafting.arc:arc-core-redis:$arcCoreVersion")
     compileOnly("ru.ruscrafting.arc:arc-core-paper-api:$arcCoreVersion")
-    compileOnly("ru.ruscrafting.arc:arc-dungeons-api:0.1.1")
+    compileOnly("ru.ruscrafting.arc:arc-dungeons-api:0.1.6")
     compileOnly("ru.ruscrafting.arc:arc-onboarding-api:0.1.1")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
@@ -64,7 +64,7 @@ dependencies {
     testImplementation("ru.ruscrafting.arc:arc-core-paper-testing:$arcCoreVersion")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-api:$arcCoreVersion")
     testImplementation("com.sk89q.worldguard:worldguard-bukkit:7.0.16")
-    testImplementation("ru.ruscrafting.arc:arc-dungeons-api:0.1.1")
+    testImplementation("ru.ruscrafting.arc:arc-dungeons-api:0.1.6")
     testImplementation("ru.ruscrafting.arc:arc-onboarding-api:0.1.1")
     testRuntimeOnly("me.clip:placeholderapi:2.12.3")
     testRuntimeOnly("com.github.retrooper:packetevents-spigot:2.12.1") {

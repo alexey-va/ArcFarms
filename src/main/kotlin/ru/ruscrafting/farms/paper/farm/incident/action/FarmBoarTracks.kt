@@ -11,7 +11,6 @@ import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.farm.FarmFieldPoiVisibility
-import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
@@ -21,41 +20,9 @@ internal class FarmBoarTracks(
     private val displays: PaperPacketDisplays,
     private var last: Location,
 ) {
-    var leader: UUID? = null
-        set(value) {
-            field = value
-            resetRoute()
-        }
-    private var routeAnchor: Location? = null
-    private var stationaryUpdates = 0
-    private var rejectedPaths = 0
     private val prints = arrayOfNulls<Pair<PacketBlockDisplay, PacketBlockDisplay>>(6)
     private var cursor = 0
     private var side = 1
-
-    private fun resetRoute() {
-        routeAnchor = null
-        stationaryUpdates = 0
-        rejectedPaths = 0
-    }
-
-    /** The pathfinder can accept a partial path that ends against a fence. Jumping there is not progress. */
-    fun lostRoute(at: Location, waiting: Boolean, routed: Boolean): Boolean {
-        if (waiting) {
-            resetRoute()
-            return false
-        }
-        rejectedPaths = if (routed) 0 else rejectedPaths + 1
-        val anchor = routeAnchor ?: at.also { routeAnchor = it }
-        val dx = at.x - anchor.x
-        val dz = at.z - anchor.z
-        if (dx * dx + dz * dz >= 0.25) {
-            routeAnchor = at
-            stationaryUpdates = 0
-        } else stationaryUpdates++
-        // Four observations per second. Allow detours and transient path failures.
-        return rejectedPaths >= 8 || stationaryUpdates >= 24
-    }
 
     fun step(boar: Hoglin, runtime: FarmRuntime, players: List<Player>) {
         val slot = cursor

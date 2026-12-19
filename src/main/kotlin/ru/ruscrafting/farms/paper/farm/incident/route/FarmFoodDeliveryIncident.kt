@@ -311,15 +311,15 @@ internal class FarmFoodDeliveryIncident(
         }
         val session = sessions[runtime.settings.id] ?: return true
         if (entityRole == ROLE_PORTAL) {
-            enterPortal(event.player, event.player.location, runtimes)
+            enterPortal(event.player, event.player.location)
             return true
         }
         val horse = session.horseId?.let(Bukkit::getEntity) as? Horse ?: return true
         return mountAvailableSeat(event.player, runtime, session, horse)
     }
 
-    fun enterPortal(player: Player, destination: Location, runtimes: Collection<FarmRuntime>): Boolean =
-        portals.enter(player, destination)
+    fun enterPortal(player: Player, destination: Location, from: Location? = null): Boolean =
+        portals.enter(player, destination, from)
 
     private fun mountAvailableSeat(
         player: Player,

@@ -6,6 +6,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TranslatableComponent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Location
 import org.bukkit.Material
@@ -72,7 +73,7 @@ class FarmCompassTest : FunSpec({
                 player.teleport(Location(world, 8.5, 65.5, 8.5, yaw, 0f))
                 pulse() shouldBe setOf(hud, compassKey)
                 val original = CompassStrip.render(yaw, -90.0, "◇", 0xffcf70)
-                val landmarks = PlainTextComponentSerializer.plainText().serialize(original).replace(" ", "")
+                val landmarks = PlainTextComponentSerializer.plainText().serialize(original.textStrip()).replace(" ", "")
                 last().substringBeforeLast(' ').replace(" ", "") shouldBe landmarks
                 distance() shouldBe 100
                 val width = last().fold(0) { total, glyph ->
@@ -228,17 +229,34 @@ class FarmCompassTest : FunSpec({
         }
     }
 
-    test("the boar compass follows a moving animal and switches to the pen while leading") {
+    test("shield defense retires the previous bearing and never points at a pen or the barn") {
         compassScenario {
-            runtime.state = runtime.state.copy(incidentType = FarmIncidentType.BOAR_BREAKOUT)
-            every { actions.boarDestination(runtime, player) } returns Location(world, 14.5, 65.5, 8.5)
+            every { special.giantTargets(runtime) } returns listOf(cell(18, 8))
             pulse() shouldBe setOf(hud, compassKey)
-            distance() shouldBe 6
-            every { actions.boarDestination(runtime, player) } returns Location(world, 11.5, 65.5, 8.5)
+            runtime.state = runtime.state.copy(incidentType = FarmIncidentType.BOAR_BREAKOUT)
+            player.teleport(player.location.apply { yaw = -90f })
             compass.refresh()
-            distance() shouldBe 3
-            every { actions.boarDestination(runtime, player) } returns null
+            rendered.size shouldBe 1
             pulse() shouldBe setOf(hud)
+            verify(exactly = 0) { points.resolve(any(), any()) }
+        }
+    }
+
+    test("each turn between HUD pulses reprojects the same objective through progress snapshots") {
+        compassScenario {
+            every { special.giantTargets(runtime) } returns listOf(cell(18, 8))
+            pulse()
+            for (step in 1..20) {
+                runtime.state = runtime.state.copy(incidentProgress = step)
+                player.teleport(player.location.apply { yaw = -100f + step })
+                compass.refresh()
+                rendered.size shouldBe step + 1
+                last().contains('◇') shouldBe true
+            }
+            player.teleport(player.location.apply { pitch = 30f })
+            compass.refresh()
+            rendered.size shouldBe 21
+            verify(exactly = 1) { special.giantTargets(runtime) }
         }
     }
 
@@ -256,8 +274,11 @@ class FarmCompassTest : FunSpec({
             pulse()
             distance() shouldBe 15
             every { care.hasPollen(player, runtime) } returns true
-            pulse()
+            compass.refresh()
             distance() shouldBe 4
+            every { care.hasPollen(player, runtime) } returns false
+            compass.refresh()
+            distance() shouldBe 15
             runtime.state = FarmShiftState(phase = FarmPhase.DELIVERY)
             every { delivery.uncarriedLocations(runtime) } returns listOf(Location(world, 14.5, 65.5, 8.5))
             every { delivery.isCarrying(runtime.settings.id, player.uniqueId) } returns false
@@ -265,8 +286,13 @@ class FarmCompassTest : FunSpec({
             distance() shouldBe 6
             every { delivery.isCarrying(runtime.settings.id, player.uniqueId) } returns true
             every { points.resolve(runtime, FarmPointKind.RECEIVING) } returns point(20, 8)
-            pulse()
+            compass.refresh()
             distance() shouldBe 12
+            compass.refresh()
+            verify(exactly = 1) { points.resolve(runtime, FarmPointKind.RECEIVING) }
+            every { delivery.isCarrying(runtime.settings.id, player.uniqueId) } returns false
+            compass.refresh()
+            distance() shouldBe 6
             runtime.state = FarmShiftState(
                 phase = FarmPhase.INCIDENT, incidentType = FarmIncidentType.MARKET,
                 specialIncident = FarmSpecialIncidentState(),
@@ -296,9 +322,8 @@ private class CompassScenario(val fixture: FarmIncidentScenarioFixture) {
     val delivery = mockk<FarmDeliveryController>()
     val special = mockk<FarmSpecialIncidentController>()
     val points = mockk<FarmPointProvider>()
-    val actions = mockk<ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController>()
     val index = mockk<ru.ruscrafting.farms.paper.FarmHarvestCropIndex>()
-    val compass = FarmCompass(fixture.port, fixture.port, care, delivery, special, points, actions,
+    val compass = FarmCompass(fixture.port, fixture.port, care, delivery, special, points,
         FarmMarketGuidance(index), MockBukkitFarmBlockPassability)
     val hud = ActivityBarKey(player.uniqueId, "farm:${runtime.settings.id}")
     val compassKey = ActivityBarKey(player.uniqueId, "farm-compass:${runtime.settings.id}")
@@ -309,7 +334,12 @@ private class CompassScenario(val fixture: FarmIncidentScenarioFixture) {
         every { fixture.port.updateBar(any(), any(), any(), any(), any(), any()) } answers {
             val key = ActivityBarKey(firstArg<Player>().uniqueId, secondArg<String>())
             arg<MutableSet<ActivityBarKey>>(5) += key
-            rendered += PlainTextComponentSerializer.plainText().serialize(arg<Component>(2))
+            val title = arg<Component>(2)
+            val strip = title.children().filterIsInstance<TranslatableComponent>().single()
+            strip.key() shouldBe "arc.ui.compass.strip"
+            (strip.arguments()[1].value() as Component).font()?.asString() shouldBe "arc:compass"
+            val fallback = title.children(title.children().map { if (it === strip) it.textStrip() else it })
+            rendered += PlainTextComponentSerializer.plainText().serialize(fallback)
         }
     }
 
@@ -319,3 +349,5 @@ private class CompassScenario(val fixture: FarmIncidentScenarioFixture) {
     fun point(x: Int, z: Int) = FarmPointPosition(world.name, x + 0.5, 65.0, z + 0.5)
     fun cell(x: Int, z: Int) = FarmPlotPosition(world.name, x, 65, z)
 }
+
+private fun Component.textStrip(): Component = (this as TranslatableComponent).arguments()[0].value() as Component

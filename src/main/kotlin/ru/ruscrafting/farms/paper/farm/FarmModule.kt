@@ -272,7 +272,6 @@ internal class FarmModule(
     }
 
     fun updateAmbient() {
-        guidance.refreshCompass()
         worldAdmin.renderInspectViews()
         registry.snapshot().forEach { runtime ->
             tasks.guarded("farm_harvest_scene:${runtime.settings.id}") {
@@ -299,6 +298,8 @@ internal class FarmModule(
     fun updatePlayerTimes() = tasks.guarded("farm_night_time") { special.updatePlayerTimes() }
 
     override fun updateVisuals() {
+        guidance.refreshCompass()
+        moles.refreshCompass()
         val runtimes = registry.snapshot()
         val tick = Bukkit.getCurrentTick()
         tasks.guarded("farm_cart_departures") { scene.updateDepartures(tick.toLong()) }

@@ -5,13 +5,17 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import org.bukkit.GameMode
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.block.BlockFace
+import org.bukkit.entity.Cow
+import org.bukkit.entity.Hoglin
 import org.bukkit.event.Event
 import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.block.BlockPlaceEvent
 import org.bukkit.event.player.PlayerInteractEvent
+import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
 import ru.ruscrafting.farms.domain.FarmShiftState
@@ -75,6 +79,27 @@ class FarmPlayerProtectionTest : FunSpec({
             val before = air.useItemInHand()
             guard.onUse(air)
             air.useItemInHand() shouldBe before
+        } }
+    }
+
+    test("shield use against a hoglin in either hand preserves vetoes and other animal protection") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val runtime = fixture.runtime(FarmShiftState())
+            val guard = FarmPlayerProtection({ listOf(runtime) }, mockk<FarmWorldAdminService>(relaxed = true))
+            val player = fixture.paper.addPlayer("Defender")
+            val at = Location(fixture.world, 16.5, 65.0, 16.5)
+            val hoglin = fixture.world.spawn(at, Hoglin::class.java)
+            val cow = fixture.world.spawn(at, Cow::class.java)
+            for (slot in listOf(EquipmentSlot.HAND, EquipmentSlot.OFF_HAND)) {
+                player.inventory.setItem(slot, ItemStack(Material.SHIELD))
+                PlayerInteractEntityEvent(player, hoglin, slot).also { guard.onUseEntity(it) }.isCancelled shouldBe false
+                val veto = PlayerInteractEntityEvent(player, hoglin, slot).also { it.isCancelled = true }
+                guard.onUseEntity(veto)
+                veto.isCancelled shouldBe true
+                PlayerInteractEntityEvent(player, cow, slot).also { guard.onUseEntity(it) }.isCancelled shouldBe true
+                player.inventory.setItem(slot, ItemStack(Material.CRIMSON_FUNGUS))
+                PlayerInteractEntityEvent(player, hoglin, slot).also { guard.onUseEntity(it) }.isCancelled shouldBe true
+            }
         } }
     }
 })

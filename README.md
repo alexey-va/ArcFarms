@@ -123,7 +123,10 @@ The rig is saved with the field before the first interaction. A legacy oversized
 hand-worked field resumes with its existing plots and contributions. The care
 tick replaces missing seats independently, repairs a lost horse and retries
 on loaded outdoor beds when the original anchor is unavailable. The compass
-points to the available horse or seat until the player mounts.
+points to the available horse or seat until the player mounts. Both field and
+burrow compasses follow turns every tick without repeating target discovery.
+The resource pack supplies the same dial and icons as in dungeons. The text
+strip remains available without the pack.
 After either planting path, the boss bar switches to one
 randomly selected field-care story before harvesting begins.
 Every story is spread across the active bed instead of clustering around its
@@ -169,8 +172,8 @@ other active boss bars show only the current action and progress. The contract
 name stays in the roomier farm scoreboard instead of consuming boss-bar space.
 Only requested mature crops fill the order. The sidebar splits a large harvest into
 even batches near 128 crops, with a small celebration on each completed batch.
-All batches, the four cargo stages and the nearby barn meter derive from the
-shared order total. They award no extra items, credits, money or experience.
+All batches, the four cargo stages and the harvest meter above the centre
+of the field derive from the shared order total. They award no extra items, credits, money or experience.
 
 The implement draws its working width as it moves. Its wheels turn with travel,
 and the driver sees the actual number of newly worked beds. Moving for three
@@ -254,8 +257,8 @@ A personal compass leads to a remaining block, including the stalk. Stable
 crop families and field positions rotate separately to vary the choice. Crop
 fragments reflect the block hit and the last one triggers a final burst.
 Barn fires show remaining work and a reusable spray. Frost recedes as warmth
-returns. Wild boars leave tracks and can be led to the pen with sneak and a
-click, or stopped with a shield. A travelling funnel marks tornado danger.
+returns. Face a charging boar and hold up the issued farm shield to stop it.
+Only animal rescue uses the barn marker. A travelling funnel marks tornado danger.
 A blocked irrigation canal places configurable debris along the route,
 lets players clear it cooperatively in any order, and advances a visible water
 trail only through the cleared prefix; night shift uses per-player night without changing the world clock,
@@ -320,7 +323,9 @@ failed walks. The feature is enabled on Spawn and defaults to off elsewhere.
 The customer waits beside receiving by default, while both
 `cart` and `customer` support administrator point overrides. The final route
 portal uses the exact `food-delivery-portal` point and falls back to receiving.
-Standing inside it for three seconds joins the active convoy: the first arrival
+Both the convoy and raid entrances have glowing frames even with particles
+off. Farm labels stay lit at night. Standing inside the convoy portal for
+three seconds joins the active convoy: the first arrival
 takes the driver seat, the second takes the gunner seat, and later arrivals join
 as walking escorts. Ambush checkpoints are stable for one persisted delivery
 but sampled from different route bands on later deliveries, so combat does not

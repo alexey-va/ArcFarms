@@ -2,42 +2,35 @@ package ru.ruscrafting.farms.paper.farm.presentation
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.confirmVerified
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
+import io.mockk.slot
 import io.mockk.verify
-import net.kyori.adventure.text.Component
-import org.bukkit.Bukkit
+import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.Particle
 import org.bukkit.World
+import org.bukkit.entity.Display
 import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
-import org.bukkit.plugin.Plugin
-import org.bukkit.util.Transformation
-import org.joml.Quaternionf
 import org.joml.Vector3f
+import ru.arc.paper.display.PacketBlockDisplay
+import ru.arc.paper.display.PacketDisplayAudienceGroup
 import ru.arc.paper.display.PacketTextDisplay
-import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.particle.PaperViewerParticles
-import ru.ruscrafting.farms.config.ArcFarmsLocale
-import ru.ruscrafting.farms.config.FarmZoneSettings
 import ru.ruscrafting.farms.config.MessageKey
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.domain.FarmShiftState
-import ru.ruscrafting.farms.paper.ActivityRegion
-import ru.ruscrafting.farms.paper.FarmRuntime
+import ru.ruscrafting.farms.paper.fixtures.FarmIncidentScenarioFixture
+import ru.ruscrafting.farms.paper.fixtures.mockFarmPacketTextDisplay
+import ru.ruscrafting.farms.paper.fixtures.requiredMockBukkitScenario
 import ru.ruscrafting.farms.paper.platform.PaperFarmTextDisplayRenderer
-import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
-import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
-import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
-import java.util.UUID
 
 class FarmPortalPacketVisualTest : FunSpec({
-    test("portal particles retain viewer-local ring frame and field geometry") {
+    test("one sparse portal pulse per viewer leaves the persistent frame clear") {
         val world = mockk<World>()
         val portal = mockk<Interaction> {
             every { location } answers { Location(world, 12.5, 65.0, 12.5) }
@@ -46,67 +39,111 @@ class FarmPortalPacketVisualTest : FunSpec({
         }
         val viewer = mockk<Player>()
         val particles = mockk<PaperViewerParticles>(relaxed = true)
+        FarmPortalRenderer.render(portal, emptyList(), particles)
         FarmPortalRenderer.render(portal, listOf(viewer), particles)
-        verify(exactly = 74) { particles.emit(viewer, any(), Particle.DUST, 1, 0.0, 0.0, 0.0, 0.0, any()) }
         verify(exactly = 1) {
-            particles.emit(viewer, match { it.x == 13.65 && it.y == 65.12 && it.z == 12.5 },
-                Particle.DUST, 1, 0.0, 0.0, 0.0, 0.0,
-                match<Particle.DustOptions> { it.color.asRGB() == 0xc778ff && it.size == 1.15f })
+            particles.emit(viewer, match { it.x == 12.5 && it.y == 66.05 && it.z == 12.5 },
+                Particle.REVERSE_PORTAL, 4, 3.6f * 0.21, 3.0f * 0.2, 3.6f * 0.21, 0.025)
         }
-        verify(exactly = 1) {
-            particles.emit(viewer, match { it.x == 12.5 && it.y == 66.5 && it.z == 12.5 }, Particle.REVERSE_PORTAL,
-                24, 3.6f * 0.35, 3.0f * 0.38, 3.6f * 0.35, 0.035)
+        confirmVerified(particles)
+    }
+
+    test("threshold follows the actual square hitbox and leaves a clear opening on all sides") {
+        for ((width, height) in listOf(1f to 1f, 3.6f to 3.2f, 8f to 8f)) {
+            val parts = FarmPortalRenderer.frame(width, height)
+            val floor = parts.filter { it.billboard == Display.Billboard.FIXED }
+            val arch = parts.filter { it.billboard == Display.Billboard.VERTICAL }
+            floor.size shouldBe 4
+            arch.size shouldBe 5
+            val half = width / 2
+            floor.count { it.pose.scale.z == width } shouldBe 2
+            floor.count { it.pose.scale.x == width - .2f } shouldBe 2
+            for ((pose, facing) in parts) {
+                for (x in 0..1) for (y in 0..1) for (z in 0..1) {
+                    val corner = Vector3f(x.toFloat(), y.toFloat(), z.toFloat()).mul(pose.scale)
+                        .rotate(pose.leftRotation).add(pose.translation)
+                    (kotlin.math.abs(corner.x) <= half + .0001f && kotlin.math.abs(corner.z) <= half + .0001f) shouldBe true
+                    (corner.y > 0f && corner.y < height) shouldBe true
+                    if (facing == Display.Billboard.VERTICAL && corner.y < height * .6f) {
+                        (kotlin.math.abs(corner.x) > width / 3) shouldBe true
+                    }
+                }
+            }
         }
     }
 
-    test("label refresh retains packet handle and native portal identity until clear") {
-        mockkStatic(Bukkit::class)
-        try {
-            val plugin = mockk<Plugin> {
-                every { name } returns "FarmPortalTest"
-                every { namespace() } returns "farmportaltest"
+    test("both portals glow with particles off, reuse their frame and retire every handle on switch or clear") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val runtime = fixture.runtime(FarmShiftState(phase = FarmPhase.INCIDENT, sequence = 4,
+                incidentType = FarmIncidentType.FOOD_DELIVERY))
+            val parts = mutableListOf<PacketBlockDisplay>()
+            val labels = mutableListOf<PacketTextDisplay>()
+            val groups = mutableListOf<PacketDisplayAudienceGroup>()
+            val allowed = slot<(Player) -> Boolean>()
+            every { fixture.displays.createAudienceGroup(capture(allowed)) } answers {
+                mockk<PacketDisplayAudienceGroup>(relaxed = true).also(groups::add)
             }
-            val world = mockk<World>(relaxed = true) {
-                every { name } returns "farm"
-                every { isChunkLoaded(any<Int>(), any<Int>()) } returns true
-                every { entities } returns emptyList()
+            every { fixture.displays.spawnText(any(), any()) } answers {
+                mockFarmPacketTextDisplay(firstArg()).also(labels::add)
             }
-            val inputId = UUID.randomUUID()
-            val portal = mockk<Interaction>(relaxed = true) {
-                every { uniqueId } returns inputId
-                every { isValid } returns true
+            every { fixture.displays.spawnBlock(any(), any()) } answers {
+                val at = firstArg<Location>().clone()
+                mockk<PacketBlockDisplay>(relaxed = true) {
+                    every { location } returns at
+                    every { isValid } returns true
+                }.also(parts::add)
             }
-            every { world.spawn(any<Location>(), Interaction::class.java) } returns portal
-            every { Bukkit.getWorld("farm") } returns world
-            every { Bukkit.getWorlds() } returns listOf(world)
-            every { Bukkit.getEntity(inputId) } returns portal
-            every { Bukkit.getConsoleSender() } returns mockk(relaxed = true)
-            val label = mockk<PacketTextDisplay>(relaxed = true) {
-                every { isValid } returns true
-                every { transformation } answers { Transformation(Vector3f(), Quaternionf(), Vector3f(1f), Quaternionf()) }
-            }
-            val displays = mockk<PaperPacketDisplays> { every { spawnText(any(), any()) } returns label }
-            val locale = mockk<ArcFarmsLocale>(relaxed = true) {
-                every { render(any(), any(), any()) } returns Component.text("Portal")
-            }
-            val settings = mockk<FarmZoneSettings> { every { id } returns "farm" }
-            val region = mockk<ActivityRegion> { every { this@mockk.world } returns world }
-            val runtime = FarmRuntime(settings, region, emptyMap(), emptyList(), mockk(),
-                FarmShiftState(phase = FarmPhase.INCIDENT, sequence = 4, incidentType = FarmIncidentType.FOOD_DELIVERY))
-            val owner = FarmActivityPortal(plugin, locale, mockk<WorksiteAccessPort>(), mockk<WorksiteAudiencePort>(),
-                mockk<WorksiteTaskPort>(), PaperFarmTextDisplayRenderer, "test_portal",
-                displays = displays, viewerParticles = mockk())
-            val point = FarmPointPosition("farm", 12.5, 65.0, 12.5)
-            val style = FarmPortalStyle(3.6f, 3.0f, 3.35, 1f, 3, 2f)
+            val particles = mockk<PaperViewerParticles>()
+            val owner = FarmActivityPortal(fixture.plugin, fixture.locale, fixture.port, fixture.port,
+                fixture.port, PaperFarmTextDisplayRenderer, "test_portal", displays = fixture.displays,
+                viewerParticles = particles)
+            val point = FarmPointPosition(fixture.world.name, 12.5, 65.0, 12.5, 70f, -23f)
+            val style = FarmPortalStyle(3.6f, 3.2f, 3.35, 1.8f, 3, 2f)
             val destination = object : FarmPortalDestination { override fun enter(player: Player) = true }
-            repeat(2) { owner.ensure(runtime, point, style, MessageKey.FARM_ROUTE_PORTAL_LABEL, destination) }
-            verify(exactly = 1) { world.spawn(any<Location>(), Interaction::class.java) }
-            verify(exactly = 1) { displays.spawnText(any(), any()) }
-            verify(exactly = 2) { portal.interactionWidth = 3.6f }
-            verify(exactly = 2) { label.teleport(match { it.y == 68.35 && it.yaw == 0f && it.pitch == 0f }) }
-            owner.clear("farm")
-            verify(exactly = 1) { portal.remove() }
-            verify(exactly = 1) { label.remove() }
-        } finally { unmockkStatic(Bukkit::class) }
+            val player = fixture.paper.addPlayer("PortalVisitor")
+            player.teleport(fixture.location(point))
+            fun checkPortal(label: MessageKey, color: Int) {
+                val before = parts.size
+                owner.ensure(runtime, point, style, label, destination)
+                val portal = fixture.world.entities.single(owner::owns) as Interaction
+                owner.ensure(runtime, point, style, label, destination)
+                owner.update(false)
+                fixture.world.entities.single(owner::owns).uniqueId shouldBe portal.uniqueId
+                portal.interactionWidth shouldBe style.width
+                portal.interactionHeight shouldBe style.height
+                parts.size shouldBe before + 9
+                parts.drop(before).forEach { part ->
+                    part.location shouldBe Location(fixture.world, 12.5, 65.0, 12.5)
+                    verify(exactly = 1) {
+                        part.audienceGroup = groups.last()
+                        part.isGlowing = true
+                        part.glowColorOverride = Color.fromRGB(color)
+                        part.brightness = Display.Brightness(15, 15)
+                        part.viewRange = 2f
+                    }
+                }
+                val caption = labels.last()
+                verify(exactly = 2) {
+                    caption.teleport(match { it.y == 68.35 && it.yaw == 0f && it.pitch == 0f })
+                    caption.brightness = Display.Brightness(15, 15)
+                    caption.audienceGroup = groups.last()
+                }
+            }
+            checkPortal(MessageKey.FARM_ROUTE_PORTAL_LABEL, 0x45c8f5)
+            allowed.captured(player) shouldBe true
+            every { fixture.port.isAdminEditing(player) } returns true
+            allowed.captured(player) shouldBe false
+            runtime.state = runtime.state.copy(incidentType = FarmIncidentType.RIVAL_RAID)
+            checkPortal(MessageKey.FARM_RIVAL_RAID_PORTAL_LABEL, 0xc778ff)
+            labels.size shouldBe 2
+            groups.size shouldBe 2
+            verify(exactly = 1) { groups.first().close() }
+            owner.clear(runtime.settings.id)
+            owner.clear(runtime.settings.id)
+            parts.forEach { verify(exactly = 1) { it.remove() } }
+            labels.forEach { verify(exactly = 1) { it.remove() } }
+            groups.forEach { verify(exactly = 1) { it.close() } }
+            fixture.world.entities.none(owner::owns) shouldBe true
+        } }
     }
 })
