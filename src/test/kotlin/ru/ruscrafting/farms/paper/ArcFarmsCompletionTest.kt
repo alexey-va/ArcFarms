@@ -31,6 +31,7 @@ class ArcFarmsCompletionTest : FunSpec({
             every { worksiteAdmins } returns WorksiteAdminRegistry(listOf(mine))
         }
         val sender = mockk<Player> {
+            every { isOnline } returns true
             every { hasPermission("arcfarms.admin") } returns true
             every { hasPermission("arcfarms.bypass") } returns false
         }
@@ -38,14 +39,15 @@ class ArcFarmsCompletionTest : FunSpec({
         val handler = ArcFarmsCommand(service, mockk<ArcFarmsLocale>(), mockk<ArcFarmsMenu>()) { java.util.concurrent.CompletableFuture.completedFuture(Unit) }
         val cases = listOf(
             emptyList<String>() to emptyList(),
-            listOf("") to listOf("status", "top", "travel", "expedition", "reload", "admin", "debug"),
+            listOf("") to listOf("status", "top", "travel", "expedition", "reload", "admin"),
             listOf("ExP") to listOf("expedition"),
             listOf("expedition", "") to emptyList(),
             listOf("TrAvEl", "M") to listOf("mine"),
             listOf("top", "") to listOf("farm", "lumber", "mine"),
             listOf("unknown", "") to emptyList(),
             listOf("admin", "WORK") to listOf("worksite"),
-            listOf("debug", "FaRmB") to listOf("FarmBeta"),
+            listOf("debug", "FaRmB") to emptyList(),
+            listOf("admin", "qa", "FaRmB") to listOf("FarmBeta"),
             listOf("ADMIN", "point", "FARM") to listOf("FarmAlpha", "FarmBeta"),
             listOf("admin", "point", "OldMine", "g") to emptyList(),
             listOf("admin", "point", "OldMine", "WORK") to listOf("working_1", "working_2"),
@@ -72,8 +74,8 @@ class ArcFarmsCompletionTest : FunSpec({
             listOf("admin", "blockreset", "FarmAlpha", "") to listOf("status", "help"),
             listOf("admin", "backup", "FarmAlpha", "") to listOf("save", "list", "status", "restore", "help"),
             listOf("admin", "next", "FarmAlpha", "") to listOf("help"),
-            listOf("debug", "FarmAlpha", "contract", "C") to listOf("carrot"),
-            listOf("debug", "FarmAlpha", "give", "") to listOf("tool", "seeds", "water", "archery"),
+            listOf("admin", "qa", "FarmAlpha", "contract", "C") to listOf("carrot"),
+            listOf("admin", "qa", "FarmAlpha", "give", "") to listOf("tool", "seeds", "water", "archery"),
             listOf("admin", "route", "FarmAlpha", "REMOVE", "MA") to listOf("main", "market"),
             listOf("admin", "point", "FarmAlpha", "tool", "") to listOf("clear", "remove", "help"),
             listOf("admin", "backup", "FarmAlpha", "restore", "") to listOf("help"),

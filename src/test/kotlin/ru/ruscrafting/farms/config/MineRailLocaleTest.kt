@@ -24,7 +24,8 @@ class MineRailLocaleTest:FunSpec({
                 expected.isNotBlank() shouldBe true
                 if (ops != null) {
                     for(profile in listOf("classic","classic_survival","parkour"))
-                        Config(ops.resolve("$profile/plugins/ArcFarms"),"lang/$lang.yml").string("mine.working.$key") shouldBe expected
+                        ops.resolve("$profile/plugins/ArcFarms").readProfileConfig("lang/$lang.yml")
+                            .string("mine.working.$key") shouldBe expected
                 }
             }
         }

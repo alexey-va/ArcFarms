@@ -26,7 +26,7 @@ class MineLastDescentLocaleTest : FunSpec({
                 text.contains("<prefix>") shouldBe false
                 MiniMessage.builder().strict(true).build().deserialize(text)
                 for(profile in if(ops == null) emptyList() else listOf("classic","classic_survival","parkour")) {
-                    Config(requireNotNull(ops).resolve("$profile/plugins/ArcFarms"),"lang/$lang.yml")
+                    requireNotNull(ops).resolve("$profile/plugins/ArcFarms").readProfileConfig("lang/$lang.yml")
                         .string("mine.expedition.$key") shouldBe text
                 }
             }

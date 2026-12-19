@@ -5,6 +5,7 @@ package ru.ruscrafting.farms.paper
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import net.kyori.adventure.text.format.TextDecoration
@@ -76,6 +77,37 @@ class ArcFarmsPluginMockBukkitIntegrationTest : FunSpec({
 
             val operator = paper.addPlayer("FarmOperator")
             operator.isOp = true
+            val plain = PlainTextComponentSerializer.plainText()
+            val console = paper.server.consoleSender
+            while (console.nextComponentMessage() != null) Unit
+            val command = requireNotNull(paper.server.getPluginCommand("arcfarms"))
+            command.execute(console, "arcfarms", arrayOf("admin")) shouldBe true
+            val summary = plain.serialize(requireNotNull(console.nextComponentMessage()))
+            summary shouldContain "Рабочие смены доступны"
+            summary shouldContain "Ферм "
+            summary shouldContain "шахт "
+            summary shouldContain "/arcfarms status"
+            summary shouldContain "/arcfarms admin help"
+            summary shouldNotContain "debug"
+            summary shouldNotContain "storage_pending"
+            operator.performCommand("arcfarms ADMIN") shouldBe true
+            plain.serialize(requireNotNull(operator.nextComponentMessage())) shouldBe summary
+            operator.performCommand("arcfarms DeBuG") shouldBe true
+            plain.serialize(requireNotNull(operator.nextComponentMessage())) shouldContain "Недостаточно прав"
+            operator.nextComponentMessage() shouldBe null
+
+            command.execute(console, "arcfarms", arrayOf("debug")) shouldBe true
+            val snapshot = generateSequence { console.nextComponentMessage() }.joinToString("\n") { plain.serialize(it) }
+            snapshot shouldContain "ArcFarms build="
+            snapshot shouldContain "ready=true"
+            snapshot shouldContain "workday="
+            snapshot shouldContain "storage_pending="
+            snapshot shouldContain "storage_failures="
+            snapshot shouldContain "storage_last_ms="
+            snapshot shouldContain "mine_pending_blocks="
+            snapshot shouldContain "lumber_phase="
+            snapshot shouldNotContain operator.name
+
             operator.performCommand("arcfarms status") shouldBe true
             PlainTextComponentSerializer.plainText().serialize(requireNotNull(operator.nextComponentMessage())) shouldContain
                 "Текущие рабочие смены"

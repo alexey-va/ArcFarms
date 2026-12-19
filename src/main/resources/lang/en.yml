@@ -36,6 +36,9 @@ admin-inspect:
     giant-crop: '<gray>big-harvest block</gray>'
     orchard: '<gray>apple anchor</gray>'
 admin:
+  summary: '<prefix> <gray>Work shifts</gray> <state><newline>  <gray>Farms <white><farms></white> · mines <white><mines></white></gray><newline>  <gray>Pending storage requests <white><pending></white></gray><newline>  <white>/arcfarms status</white> <gray>— shift stages</gray><newline>  <white>/arcfarms admin help</white> <gray>— controls</gray>'
+  ready: '<green>available</green>'
+  paused: '<gold>paused</gold>'
   expeditions:
     editor:
       title: 'Machine · placement'
@@ -315,7 +318,7 @@ admin:
   moles-state-changed: '<prefix> <red>Burrow startup was cancelled because the farm state changed.</red> <gray>Run the command again.</gray>'
   incident-recovery-pending: '<prefix> <color:#ffad42>The field is still recovering:</color> <white><count></white> <gray>blocks. Try the command again in a moment.</gray>'
   debug:
-    help: '<prefix> <gray>Farm test:</gray> <white>/arcfarms debug \<zone> status</white> <dark_gray>•</dark_gray> <gray>actions:</gray> <white>contract, stage, next, finish, event, give, show, points, reset</white>'
+    help: '<prefix> <gray>Farm test</gray><newline>  <white>/arcfarms admin qa \<zone> status</white><newline>  <gray>Actions</gray> <white>contract, stage, next, finish, event</white><newline>  <white>give, show, point, reset</white>'
     header: '<prefix> <gold>Farm diagnostics: <zone></gold>'
     shift: '<dark_gray>Shift</dark_gray> <gray>Stage:</gray> <phase> <dark_gray>│</dark_gray> <gray>#</gray><white><sequence></white> <dark_gray>│</dark_gray> <gray>Order:</gray> <order> <white><done>/<total></white> <dark_gray>│</dark_gray> <gray><rarity>, <customer>, cart <cart>%</gray>'
     patch: '<dark_gray>Field</dark_gray> <gray>Beds:</gray> <white><size></white> <dark_gray>│</dark_gray> <gray>tilled:</gray> <white><tilled></white> <dark_gray>│</dark_gray> <gray>planted:</gray> <white><planted></white> <dark_gray>│</dark_gray> <gray>damaged:</gray> <white><damaged></white>'

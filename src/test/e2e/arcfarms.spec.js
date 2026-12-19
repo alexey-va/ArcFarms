@@ -9,6 +9,8 @@ test('admin help is exposed through the live command executor', async ({ player 
   await player.makeOp();
   player.chat('/arcfarms help');
   await expect(player).toHaveReceivedMessage(/Farm • \/arcfarms/);
+  player.chat('/arcfarms admin');
+  await expect(player).toHaveReceivedMessage(/Work shifts available|Рабочие смены доступны/);
   player.chat('/arcfarms debug');
-  await expect(player).toHaveReceivedMessage(/ArcFarms build=.* ready=true/);
+  await expect(player).toHaveReceivedMessage(/permission|Недостаточно прав/i);
 });

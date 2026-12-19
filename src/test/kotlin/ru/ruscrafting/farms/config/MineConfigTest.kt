@@ -91,7 +91,7 @@ class MineConfigTest : FunSpec({
         val expectedMoney = mapOf("coal_order" to 27_600L, "foundry_order" to 28_400L, "deep_alloy" to 27_000L, "crystal_order" to 26_800L)
         val expectedExperience = mapOf("coal_order" to 414, "foundry_order" to 426, "deep_alloy" to 405, "crystal_order" to 402)
         profiles.forEach { root ->
-            val mine = ArcFarmsConfig.inspect(root).mines.single { it.id == "old_shafts" }
+            val mine = ArcFarmsConfig.inspect(root.requireProfileFiles("config.yml")).mines.single { it.id == "old_shafts" }
             mine.miningOnly shouldBe true
             mine.guidanceRadius shouldBe 128.0
             mine.incidentCountMin shouldBe 1

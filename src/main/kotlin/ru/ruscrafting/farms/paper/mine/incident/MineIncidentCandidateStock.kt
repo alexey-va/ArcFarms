@@ -71,7 +71,9 @@ internal class MineIncidentCandidateStock(private val index: MineBlockIndex) {
         if (type == MineIncidentType.CRYSTAL_RESONANCE) return p.blockType() == Material.AMETHYST_CLUSTER && hasMineObjectiveMarkerSpace(p)
         if (!runtime.isIncidentSurface(p)) return false
         if (type == MineIncidentType.CREATURE_NEST) return (-2..2).all { dx -> (-2..2).all { dz ->
-            dx * dx + dz * dz > 4 || index.isLiveTarget(runtime.settings.id, p.copy(x = p.x + dx, z = p.z + dz), MineAnchorRole.NEST, runtime.railMaterials)
+            // The NEST anchor at the centre passed the same live check above.
+            dx * dx + dz * dz !in 1..4 ||
+                index.isLiveTarget(runtime.settings.id, p.copy(x = p.x + dx, z = p.z + dz), MineAnchorRole.NEST, runtime.railMaterials)
         } }
         return hasMineObjectiveMarkerSpace(p)
     }

@@ -620,7 +620,7 @@ contribution payout or stock to sell, trade or submit to contracts.
 
 ## Commands
 
-Console operators with `arcfarms.admin` can inspect and rebuild mine
+Local console operators can inspect and rebuild mine
 indexes with `/arcfarms admin worksite mine <zone> status` and
 `reindex start|tick|cancel`. Starting a shift or forcing an incident still
 requires a player. Relocate only idle mines with an empty block-recovery
@@ -637,6 +637,9 @@ are available through commands such as `/arcfarms admin point <zone> help`,
 - `/arcfarms travel <farm|lumber|mine>` — route to the exact configured server,
   world, and location.
 - `/arcfarms reload` — validate and reload configuration/locales (admin).
+- `/arcfarms admin` — local shift availability, farm and mine counts, and
+  pending storage requests. The local console and online players with
+  `arcfarms.admin` can open it. Use `/arcfarms admin help` for the full list.
 - `/arcfarms admin edit` — toggle deliberate farm-bed deletion and PDC cleanup;
   edit mode stays authoritative even during an active scene (admin).
 - `/arcfarms admin inspect` — toggle read-only block inspection. Clicking a
@@ -724,17 +727,20 @@ additionally requires an explicit accounting migration; ordinary
 `/arcfarms reload` rejects it. A rare unconfirmed enterprise state-write failure
 stops the plugin, so gameplay never continues on an ambiguous accounting
 generation.
-- `/arcfarms debug <zone> status` — print the exact shift, patch, crop damage,
+
+The following QA tools require an online player with `arcfarms.admin`.
+
+- `/arcfarms admin qa <zone> status` — print the exact shift, patch, crop damage,
   order rarity, customer, cart fill, water-flow, care targets, animal followers,
   nest, pest, and delivery state used by the server.
-- `/arcfarms debug <zone> contract <order-id>` — reset the QA scene and start
+- `/arcfarms admin qa <zone> contract <order-id>` — reset the QA scene and start
   that exact ordinary or rare contract with normal patch selection.
-- `/arcfarms debug <zone> stage <stage>` / `event <story>` / `next` / `finish` —
+- `/arcfarms admin qa <zone> stage <stage>` / `event <story>` / `next` / `finish` —
   force a deterministic QA transition without waiting for random gameplay.
-- `/arcfarms debug <zone> give <tool|seeds|water>` — issue the tagged service
+- `/arcfarms admin qa <zone> give <tool|seeds|water|archery>` — issue the tagged service
   item for the requested interaction, even before that stage is active.
-- `/arcfarms debug <zone> show` — repeat active-target and configured-point
-  columns for five seconds; `points` lists exact coordinates and `reset`
+- `/arcfarms admin qa <zone> show` — repeat active-target and configured-point
+  columns for five seconds. `point` lists exact coordinates and `reset`
   removes temporary entities/water and restores managed blocks.
 
 ## PlaceholderAPI
@@ -893,9 +899,10 @@ movement and display animation additionally need a Paper client smoke.
 
 ### Inspect the farm without changing the shift
 
-The console and players with `arcfarms.admin` can run `/arcfarms debug`
+Only the local server console can run `/arcfarms debug`
 or `/arcfarms debug communal_farm status`. The current snapshot includes
-service readiness, storage queue, workday, field protection, progress,
+service readiness, storage backlog and timings, workday, pending mine blocks,
+sawmill phase, field protection, progress,
 horse and seat availability, placement rejections and the last recovery.
 Ages are milliseconds since the observed event in the current scene.
 No repair, entity scan, chunk load or database request is triggered.

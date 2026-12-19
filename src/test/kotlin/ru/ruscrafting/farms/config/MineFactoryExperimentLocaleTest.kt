@@ -4,7 +4,6 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import org.opentest4j.TestAbortedException
-import ru.arc.config.Config
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -53,7 +52,7 @@ class MineFactoryExperimentLocaleTest : FunSpec({
         )
         val values = roots.mapValues { (_, root) ->
             listOf("ru", "en").associateWith { language ->
-                val catalog = Config(root, "lang/$language.yml")
+                val catalog = root.readProfileConfig("lang/$language.yml")
                 val section = expected.associateWith { key ->
                     catalog.string("mine.expedition.experiment.$key")
                 }

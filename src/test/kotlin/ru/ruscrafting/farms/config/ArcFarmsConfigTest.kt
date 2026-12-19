@@ -148,7 +148,7 @@ class ArcFarmsConfigTest : FunSpec({
         )
 
         profiles.forEach { (profile, root) ->
-            val config = Config(root, "config.yml")
+            val config = root.readProfileConfig("config.yml")
             itemPaths.forEach { path ->
                 withClue("$profile:$path") {
                     config.stringOrNull("$path.material")?.isNotBlank() shouldBe true
@@ -757,7 +757,9 @@ class ArcFarmsConfigTest : FunSpec({
                 withClue("shared mine message $path/$key") { relay.getString(key) shouldBe bundled.getString(key) }
             }
         }
-        val classicSettings = ArcFarmsConfig.inspect(repositoryRoot.resolve("classic/plugins/ArcFarms"))
+        val classicSettings = ArcFarmsConfig.inspect(
+            repositoryRoot.resolve("classic/plugins/ArcFarms").requireProfileFiles("config.yml"),
+        )
         classicSettings.farmScoreboard.provider shouldBe FarmScoreboardProvider.BUKKIT
         classicSettings.farms.single().delivery.itemMaterial shouldBe "PAPER"
         classicSettings.farms.single().delivery.itemCustomModelData shouldBe 10_774
@@ -833,6 +835,17 @@ class ArcFarmsConfigTest : FunSpec({
             "elitecreatures:medieval_market_decoration_v2_crate_3: 10774"
     }
 
+    test("a sparse profile fails without installing bundled config, Redis or locale files") {
+        val root = Files.createTempDirectory("arcfarms-sparse-profile-")
+        try {
+            for (relative in listOf("config.yml", "modules/redis.yml", "lang/ru.yml", "lang/en.yml")) {
+                shouldThrow<java.nio.file.NoSuchFileException> { root.readProfileConfig(relative) }
+                    .file shouldBe root.resolve(relative).toString()
+            }
+            Files.list(root).use { it.count() } shouldBe 0L
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     test("survival and parkour profiles are standalone network relays") {
         val repositoryRoot = opsRoot()
         mapOf(
@@ -841,8 +854,9 @@ class ArcFarmsConfigTest : FunSpec({
             "parkour" to "parkour",
         ).forEach { (runtime, expectedServerId) ->
             val root = repositoryRoot.resolve("$runtime/plugins/ArcFarms")
+                .requireProfileFiles("config.yml", "lang/ru.yml", "lang/en.yml")
             val settings = ArcFarmsConfig.inspect(root)
-            val redis = RedisModuleConfig(Config(root, "modules/redis.yml"))
+            val redis = RedisModuleConfig(root.readProfileConfig("modules/redis.yml"))
 
             settings.serverId shouldBe expectedServerId
             settings.network.enabled shouldBe true
@@ -1138,8 +1152,8 @@ class ArcFarmsConfigTest : FunSpec({
     test("mounted fieldwork explains both controls, the rear implement and marking missed beds") {
         val repositoryRoot = Path.of(requireNotNull(System.getProperty("arcfarms.projectDir")))
         val root = repositoryRoot.resolve("src/main/resources")
-        val ru = Config(root, "lang/ru.yml")
-        val en = Config(root, "lang/en.yml")
+        val ru = root.readProfileConfig("lang/ru.yml")
+        val en = root.readProfileConfig("lang/en.yml")
 
         ru.string("farm.care-seeder-following") shouldContain "Ведите коня по грядкам"
         ru.string("care.seeder.tilling-instruction") shouldContain "Сзади плуг"
@@ -1170,8 +1184,8 @@ class ArcFarmsConfigTest : FunSpec({
             "scoreboard.hint.processing-loading",
             "scoreboard.hint.processing-packing",
         )
-        val ru = Config(root, "lang/ru.yml")
-        val en = Config(root, "lang/en.yml")
+        val ru = root.readProfileConfig("lang/ru.yml")
+        val en = root.readProfileConfig("lang/en.yml")
 
         val russianGuidance = keys.joinToString(" ") { ru.string(it).lowercase() }
         listOf("слева", "справа", "левый", "правый").forEach(russianGuidance::shouldNotContain)
@@ -1477,6 +1491,18 @@ class ArcFarmsConfigTest : FunSpec({
             text shouldNotContain "&gt;"
             text shouldContain "<"
             text shouldContain ">"
+        }
+        for ((language, zone) in mapOf("ru" to "зона", "en" to "zone")) {
+            Config(root, "config.yml").apply {
+                setString("locale.default", language)
+                saveStrict()
+            }
+            val localized = ArcFarmsLocale(root) { ArcFarmsConfig.inspect(root) }
+            val help = PlainTextComponentSerializer.plainText().serialize(localized.render(MessageKey.ADMIN_DEBUG_HELP))
+            help.lines()[1] shouldBe "  /arcfarms admin qa <$zone> status"
+            help shouldNotContain "/arcfarms debug"
+            help shouldNotContain "&lt;"
+            help shouldNotContain "&gt;"
         }
     }
 
@@ -1813,6 +1839,7 @@ class ArcFarmsConfigTest : FunSpec({
 
     test("production locale renders every incident scoreboard instead of collapsing to section headers") {
         val root = opsRoot().resolve("classic/plugins/ArcFarms")
+            .requireProfileFiles("config.yml", "lang/ru.yml", "lang/en.yml")
         val settings = ArcFarmsConfig.inspect(root)
         val renderer = FarmScoreboardRenderer(ArcFarmsLocale(root) { settings })
         val base = FarmScoreboardView(

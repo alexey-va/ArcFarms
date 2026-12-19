@@ -36,6 +36,9 @@ admin-inspect:
     giant-crop: '<gray>блок большого урожая</gray>'
     orchard: '<gray>точка для яблок</gray>'
 admin:
+  summary: '<prefix> <gray>Рабочие смены</gray> <state><newline>  <gray>Ферм <white><farms></white> · шахт <white><mines></white></gray><newline>  <gray>Запросов к хранилищу <white><pending></white></gray><newline>  <white>/arcfarms status</white> <gray>— этапы смен</gray><newline>  <white>/arcfarms admin help</white> <gray>— управление</gray>'
+  ready: '<green>доступны</green>'
+  paused: '<gold>приостановлены</gold>'
   expeditions:
     editor:
       title: 'Механизм · положение'
@@ -315,7 +318,7 @@ admin:
   moles-state-changed: '<prefix> <red>Запуск норы отменён: состояние фермы изменилось.</red> <gray>Повторите команду.</gray>'
   incident-recovery-pending: '<prefix> <color:#ffad42>Поле ещё восстанавливается:</color> <white><count></white> <gray>блоков. Повторите команду через мгновение.</gray>'
   debug:
-    help: '<prefix> <gray>Тест фермы:</gray> <white>/arcfarms debug \<зона> status</white> <dark_gray>•</dark_gray> <gray>действия:</gray> <white>contract, stage, next, finish, event, give, show, points, reset</white>'
+    help: '<prefix> <gray>Проверка фермы</gray><newline>  <white>/arcfarms admin qa \<зона> status</white><newline>  <gray>Действия</gray> <white>contract, stage, next, finish, event</white><newline>  <white>give, show, point, reset</white>'
     header: '<prefix> <gold>Диагностика фермы <zone></gold>'
     shift: '<dark_gray>Смена</dark_gray> <gray>Этап:</gray> <phase> <dark_gray>│</dark_gray> <gray>№</gray><white><sequence></white> <dark_gray>│</dark_gray> <gray>Заказ:</gray> <order> <white><done>/<total></white> <dark_gray>│</dark_gray> <gray><rarity>, <customer>, телега <cart>%</gray>'
     patch: '<dark_gray>Поле</dark_gray> <gray>Грядок:</gray> <white><size></white> <dark_gray>│</dark_gray> <gray>вспахано:</gray> <white><tilled></white> <dark_gray>│</dark_gray> <gray>засеяно:</gray> <white><planted></white> <dark_gray>│</dark_gray> <gray>повреждено:</gray> <white><damaged></white>'

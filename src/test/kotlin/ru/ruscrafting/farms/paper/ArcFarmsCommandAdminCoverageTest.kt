@@ -10,6 +10,9 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
+import org.bukkit.command.BlockCommandSender
+import org.bukkit.command.ConsoleCommandSender
+import org.bukkit.command.RemoteConsoleCommandSender
 import org.bukkit.entity.Player
 import net.kyori.adventure.text.Component
 import ru.ruscrafting.farms.config.ArcFarmsLocale
@@ -23,37 +26,82 @@ import ru.ruscrafting.farms.paper.mine.incident.MineIncidentPlacementReport
 import ru.ruscrafting.farms.domain.MineIncidentType
 
 class ArcFarmsCommandAdminCoverageTest : FunSpec({
-    test("console and admin can inspect the live farm while debug completions and mutations stay gated") {
-        val console = mockk<org.bukkit.command.ConsoleCommandSender>(relaxed = true)
-        val admin = mockk<Player>(relaxed = true) { every { hasPermission("arcfarms.admin") } returns true }
-        val creative = mockk<Player>(relaxed = true) { every { gameMode } returns org.bukkit.GameMode.CREATIVE }
+    test("debug rejects every non-console source before lookups, including admins and fake consoles") {
+        val operator = mockk<Player>(relaxed = true) {
+            every { isOnline } returns true
+            every { isOp } returns true
+            every { hasPermission(any<String>()) } returns true
+        }
+        val invalidAdmins = listOf(
+            mockk<Player>(relaxed = true) { every { isOnline } returns true },
+            mockk<Player>(relaxed = true) { every { hasPermission(any<String>()) } returns true },
+            mockk<CommandSender>(relaxed = true) { every { name } returns "CONSOLE" },
+            mockk<RemoteConsoleCommandSender>(relaxed = true),
+            mockk<BlockCommandSender>(relaxed = true),
+        )
+        invalidAdmins.filterNot { it is Player }.forEach { every { it.hasPermission(any<String>()) } returns true }
+        val command = mockk<Command>()
+        val service = mockk<ArcFarmsService>()
+        val locale = mockk<ArcFarmsLocale>(relaxed = true)
+        val handler = ArcFarmsCommand(service, locale, mockk()) { error("reload not expected") }
+        val alias = "arcfarms:arcfarms"
+        for (sender in invalidAdmins + operator) {
+            handler.onTabComplete(sender, command, alias, arrayOf("dEb")) shouldBe emptyList()
+            handler.onTabComplete(sender, command, alias, arrayOf("DEBUG", "")) shouldBe emptyList()
+            handler.onTabComplete(sender, command, alias, arrayOf("debug", "communal_farm", "")) shouldBe emptyList()
+            handler.onCommand(sender, command, alias, arrayOf("DeBuG")) shouldBe true
+            handler.onCommand(sender, command, alias, arrayOf("debug", "communal_farm", "reset")) shouldBe true
+            verify(exactly = 2) { locale.render(MessageKey.NO_PERMISSION, sender, any()) }
+        }
+        for (sender in invalidAdmins) {
+            handler.onTabComplete(sender, command, alias, arrayOf("admin", "")) shouldBe emptyList()
+            handler.onCommand(sender, command, alias, arrayOf("admin")) shouldBe true
+            handler.onCommand(sender, command, alias, arrayOf("admin", "qa", "communal_farm", "reset")) shouldBe true
+            handler.onCommand(sender, command, alias, arrayOf("reload")) shouldBe true
+            verify(exactly = 5) { locale.render(MessageKey.NO_PERMISSION, sender, any()) }
+        }
+        handler.onCommand(operator, command, alias, arrayOf("admin", "debug")) shouldBe true
+        handler.onTabComplete(operator, command, alias, arrayOf("admin", "debug", "")) shouldBe emptyList()
+        verify { service wasNot Called }
+    }
+
+    test("the local console can only read debug while an online admin can run farm QA") {
+        val console = mockk<ConsoleCommandSender>(relaxed = true)
+        val admin = mockk<Player>(relaxed = true) {
+            every { isOnline } returns true
+            every { hasPermission("arcfarms.admin") } returns true
+        }
         val command = mockk<Command>(relaxed = true)
         val service = mockk<ArcFarmsService>(relaxed = true) {
             every { farmZoneIds() } returns listOf("communal_farm")
             every { debugSnapshot(null) } returns listOf("ArcFarms ready=true")
             every { debugSnapshot("communal_farm") } returns listOf("rig=ready")
         }
-        val handler = ArcFarmsCommand(service, mockk(relaxed = true), mockk(relaxed = true)) {
-            java.util.concurrent.CompletableFuture.completedFuture(Unit)
-        }
-        handler.onCommand(creative, command, "arcfarms", arrayOf("DEBUG"))
-        handler.onTabComplete(creative, command, "arcfarms", arrayOf("debug", "communal_farm", "")) shouldBe emptyList()
-        verify { service wasNot Called }
-        for (sender in listOf<CommandSender>(console, admin)) {
-            handler.onTabComplete(sender, command, "arcfarms", arrayOf("deb")) shouldBe listOf("debug")
-            handler.onCommand(sender, command, "arcfarms", arrayOf("debug"))
-            verify { sender.sendMessage(Component.text("ArcFarms ready=true")) }
-        }
+        val handler = ArcFarmsCommand(service, mockk(relaxed = true), mockk(relaxed = true)) { error("reload not expected") }
+        handler.onTabComplete(console, command, "arcfarms", arrayOf("deb")) shouldBe listOf("debug")
+        handler.onCommand(console, command, "arcfarms", arrayOf("debug"))
+        verify { console.sendMessage(Component.text("ArcFarms ready=true")) }
         handler.onTabComplete(console, command, "arcfarms", arrayOf("debug", "")) shouldBe listOf("communal_farm")
         handler.onTabComplete(console, command, "arcfarms", arrayOf("debug", "communal_farm", "")) shouldBe listOf("status")
         handler.onCommand(console, command, "arcfarms", arrayOf("debug", "communal_farm", "status"))
         verify { console.sendMessage(Component.text("rig=ready")) }
         handler.onCommand(console, command, "arcfarms", arrayOf("debug", "communal_farm", "reset"))
+        handler.onCommand(console, command, "arcfarms", arrayOf("admin", "qa", "communal_farm", "reset"))
+        handler.onTabComplete(console, command, "arcfarms", arrayOf("admin", "q")) shouldBe emptyList()
         verify(exactly = 0) { service.adminSetFarmStageAsync(any(), any(), any()) }
+
+        handler.onTabComplete(admin, command, "arcfarms", arrayOf("admin", "q")) shouldBe listOf("qa")
+        handler.onCommand(admin, command, "arcfarms", arrayOf("ADMIN", "QA", "communal_farm", "status"))
+        handler.onCommand(admin, command, "arcfarms", arrayOf("admin", "qa", "communal_farm", "reset"))
+        verify(exactly = 1) { service.adminDebugFarmStatus(admin, "communal_farm") }
+        verify(exactly = 1) { service.adminSetFarmStageAsync(admin, "communal_farm", "reset") }
+        verify(exactly = 2) { service.debugSnapshot(any()) }
+        verify(exactly = 0) { service.reportCommandFailure(any(), any(), any()) }
     }
 
     test("bypass permission exposes edit and its help without granting other admin commands") {
         val player = mockk<Player>(relaxed = true) {
+            every { isOnline } returns true
             every { hasPermission("arcfarms.bypass") } returns true
         }
         val service = mockk<ArcFarmsService>(relaxed = true)
@@ -78,7 +126,7 @@ class ArcFarmsCommandAdminCoverageTest : FunSpec({
 
         clearMocks(service, locale, answers = false)
         val denied = listOf(
-            arrayOf("admin", "help"), arrayOf("admin", "inspect"),
+            arrayOf("admin", "help"), arrayOf("admin", "inspect"), arrayOf("admin", "qa", "communal_farm", "reset"),
             arrayOf("admin", "point", "communal_farm", "tool"),
             arrayOf("admin", "next", "communal_farm"), arrayOf("admin", "finish", "communal_farm"),
             arrayOf("admin", "stage", "communal_farm", "complete"),
@@ -94,7 +142,7 @@ class ArcFarmsCommandAdminCoverageTest : FunSpec({
     }
 
     test("ordinary players cannot toggle or discover edit while administrators retain it") {
-        val player = mockk<Player>(relaxed = true)
+        val player = mockk<Player>(relaxed = true) { every { isOnline } returns true }
         val service = mockk<ArcFarmsService>(relaxed = true)
         val locale = mockk<ArcFarmsLocale>(relaxed = true)
         val command = mockk<Command>(relaxed = true)
@@ -115,6 +163,7 @@ class ArcFarmsCommandAdminCoverageTest : FunSpec({
 
     test("firewood point and frost event are executable and suggested to administrators") {
         val player = mockk<Player>(relaxed = true) {
+            every { isOnline } returns true
             every { hasPermission("arcfarms.admin") } returns true
         }
         val service = mockk<ArcFarmsService>(relaxed = true) {
@@ -174,9 +223,7 @@ class ArcFarmsCommandAdminCoverageTest : FunSpec({
     }
 
     test("console can inspect and reindex worksites while actor-bound operations stay player-only") {
-        val console = mockk<CommandSender>(relaxed = true) {
-            every { hasPermission("arcfarms.admin") } returns true
-        }
+        val console = mockk<ConsoleCommandSender>(relaxed = true)
         val mine = mockk<WorksiteAdminHandler>(relaxed = true) {
             every { kind } returns ActivityKind.MINE
             every { startReindex("old_shafts") } returns true
@@ -260,6 +307,7 @@ class ArcFarmsCommandAdminCoverageTest : FunSpec({
 
     test("factory preset validates the configured zone and queues only the next dead factory") {
         val player = mockk<Player>(relaxed = true) {
+            every { isOnline } returns true
             every { hasPermission("arcfarms.admin") } returns true
         }
         val service = mockk<ArcFarmsService>(relaxed = true) {

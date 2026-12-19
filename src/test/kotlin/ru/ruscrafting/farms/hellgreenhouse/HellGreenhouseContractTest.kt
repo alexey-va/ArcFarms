@@ -43,7 +43,10 @@ class HellGreenhouseContractTest : FunSpec({
     }
 
     test("admin event alias starts the greenhouse stage") {
-        val player = mockk<Player>(relaxed = true) { every { hasPermission("arcfarms.admin") } returns true }
+        val player = mockk<Player>(relaxed = true) {
+            every { isOnline } returns true
+            every { hasPermission("arcfarms.admin") } returns true
+        }
         val service = mockk<ArcFarmsService>(relaxed = true) { every { adminSetFarmStageAsync(any(), any(), any()) } returns java.util.concurrent.CompletableFuture.completedFuture(true) }
         val command = ArcFarmsCommand(service, mockk(relaxed = true), mockk<ArcFarmsMenu>(relaxed = true)) { java.util.concurrent.CompletableFuture.completedFuture(Unit) }
 

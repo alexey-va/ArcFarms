@@ -7,6 +7,7 @@ import org.bukkit.command.Command
 import org.bukkit.command.CommandExecutor
 import org.bukkit.command.CommandSender
 import org.bukkit.command.ConsoleCommandSender
+import org.bukkit.command.RemoteConsoleCommandSender
 import org.bukkit.command.TabCompleter
 import org.bukkit.entity.Player
 import ru.ruscrafting.farms.config.ArcFarmsLocale
@@ -142,7 +143,7 @@ class ArcFarmsCommand(
     }
 
     private fun reload(sender: CommandSender) {
-        if (!sender.hasPermission("arcfarms.admin")) {
+        if (!canManage(sender)) {
             sender.sendMessage(locale.render(MessageKey.NO_PERMISSION, sender))
             return
         }
@@ -157,12 +158,27 @@ class ArcFarmsCommand(
 
     private fun admin(sender: CommandSender, args: List<String>) {
         val action = args.firstOrNull()?.lowercase()
-        if (!sender.hasPermission("arcfarms.admin") &&
-            !(action == "edit" && FarmWorldAdminService.canEdit(sender))) {
+        if (!canManage(sender) && !(action == "edit" && canEdit(sender))) {
             sender.sendMessage(locale.render(MessageKey.NO_PERMISSION, sender))
             return
         }
-        if (action == null || action == "help") {
+        if (action == null) {
+            val status = service.adminStatus()
+            val state = if (status.ready) MessageKey.ADMIN_READY else MessageKey.ADMIN_PAUSED
+            sender.sendMessage(locale.render(MessageKey.ADMIN_SUMMARY, sender, mapOf(
+                "state" to locale.render(state, sender),
+                "farms" to locale.text(status.farms),
+                "mines" to locale.text(status.mines),
+                "pending" to locale.text(status.storage.pendingRequests),
+            )))
+            return
+        }
+        if (action == "qa") {
+            if (sender is Player) qa(sender, args.drop(1))
+            else sender.sendMessage(locale.render(MessageKey.PLAYER_ONLY, sender))
+            return
+        }
+        if (action == "help") {
             sender.sendMessage(locale.render(MessageKey.ADMIN_HELP, sender))
             return
         }
@@ -371,28 +387,37 @@ class ArcFarmsCommand(
         }
     }
 
-    private fun canDebug(sender: CommandSender) =
-        sender is ConsoleCommandSender || (sender is Player && sender.hasPermission("arcfarms.admin"))
+    private fun isLocalConsole(sender: CommandSender) =
+        sender is ConsoleCommandSender && sender !is RemoteConsoleCommandSender
+
+    private fun canManage(sender: CommandSender) =
+        isLocalConsole(sender) || (sender is Player && sender.isOnline && sender.hasPermission("arcfarms.admin"))
+
+    private fun canEdit(sender: CommandSender) =
+        sender is Player && sender.isOnline && FarmWorldAdminService.canEdit(sender)
 
     private fun debug(sender: CommandSender, args: List<String>) {
-        if (!canDebug(sender)) {
+        if (!isLocalConsole(sender)) {
             sender.sendMessage(locale.render(MessageKey.NO_PERMISSION, sender))
             return
         }
+        if (args.size > 2 || (args.size == 2 && !args[1].equals("status", true))) {
+            sender.sendMessage(Component.text("/arcfarms debug [zone] [status]"))
+            return
+        }
+        service.debugSnapshot(args.firstOrNull()).forEach { sender.sendMessage(Component.text(it)) }
+    }
+
+    private fun qa(player: Player, args: List<String>) {
         val zone = args.firstOrNull()
-        if (zone == null || args.size == 1 || (args.size == 2 && args[1].equals("status", true))) {
-            service.debugSnapshot(zone).forEach { sender.sendMessage(Component.text(it)) }
-            if (zone != null && args.size == 2 && sender is Player) service.adminDebugFarmStatus(sender, zone)
+        if (zone == null || args.any { it.equals("help", true) }) {
+            player.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, player))
             return
         }
-        val player = sender as? Player
-        if (player == null) {
-            sender.sendMessage(locale.render(MessageKey.PLAYER_ONLY, sender))
-            return
-        }
-        when (args[1].lowercase()) {
-            "point" -> if (!sendFarmPoints(sender, zone)) {
-                sender.sendMessage(locale.render(MessageKey.ADMIN_ZONE_UNKNOWN, sender, mapOf("zone" to locale.text(zone))))
+        when (args.getOrNull(1)?.lowercase()) {
+            null, "status" -> service.adminDebugFarmStatus(player, zone)
+            "point" -> if (!sendFarmPoints(player, zone)) {
+                player.sendMessage(locale.render(MessageKey.ADMIN_ZONE_UNKNOWN, player, mapOf("zone" to locale.text(zone))))
             }
             "show", "markers" -> service.adminShowFarmGuidance(player, zone)
             "next", "resolve" -> service.adminAdvanceFarmAsync(player, zone)
@@ -400,18 +425,18 @@ class ArcFarmsCommand(
             "reset" -> service.adminSetFarmStageAsync(player, zone, "reset")
             "contract" -> {
                 val orderId = args.getOrNull(2)
-                if (orderId == null) sender.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, sender))
+                if (orderId == null) player.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, player))
                 else service.adminSetFarmContract(player, zone, orderId)
             }
             "stage" -> {
                 val stage = args.getOrNull(2)
-                if (stage == null) sender.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, sender))
+                if (stage == null) player.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, player))
                 else service.adminSetFarmStageAsync(player, zone, stage)
             }
             "event" -> {
                 val event = args.getOrNull(2)?.lowercase()
                 if (event !in EVENT_STAGES) {
-                    sender.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, sender))
+                    player.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, player))
                 } else {
                     service.adminSetFarmStageAsync(player, zone, requireNotNull(event))
                 }
@@ -419,12 +444,12 @@ class ArcFarmsCommand(
             "give" -> {
                 val kind = args.getOrNull(2)?.lowercase()
                 if (kind !in setOf("tool", "seeds", "water", "archery")) {
-                    sender.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, sender))
+                    player.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, player))
                 } else {
                     service.adminGiveFarmSupply(player, zone, requireNotNull(kind))
                 }
             }
-            else -> sender.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, sender))
+            else -> player.sendMessage(locale.render(MessageKey.ADMIN_DEBUG_HELP, player))
         }
     }
 
@@ -739,21 +764,28 @@ class ArcFarmsCommand(
     ): List<String> {
         if (args.isEmpty()) return emptyList()
         val root = args[0].lowercase()
-        val admin = sender.hasPermission("arcfarms.admin")
-        val editor = FarmWorldAdminService.canEdit(sender)
+        if (root == "debug" && !isLocalConsole(sender)) return emptyList()
+        val admin = canManage(sender)
+        val editor = !admin && canEdit(sender)
         val candidates = when {
             args.size == 1 -> listOf("status", "top", "travel", "expedition") +
                 (if (admin) listOf("reload", "admin") else if (editor) listOf("admin") else emptyList()) +
-                (if (canDebug(sender)) listOf("debug") else emptyList())
+                (if (isLocalConsole(sender)) listOf("debug") else emptyList())
             root == "top" || root == "travel" -> if (args.size == 2) listOf("farm", "lumber", "mine") else emptyList()
-            root == "admin" && admin -> adminCompletions(args)
+            root == "admin" && admin && args.size > 2 && args[1].equals("qa", true) ->
+                if (sender is Player) qaCompletions(args.copyOfRange(1, args.size)) else emptyList()
+            root == "admin" && admin -> adminCompletions(args) +
+                (if (args.size == 2 && sender is Player) listOf("qa") else emptyList())
             root == "admin" && editor -> when {
                 args.size == 2 -> listOf("edit")
                 args.size == 3 && args[1].equals("edit", true) -> listOf("help")
                 else -> emptyList()
             }
-            root == "debug" && canDebug(sender) -> if (sender is Player || args.size == 2) debugCompletions(args)
-                else if (args.size == 3) listOf("status") else emptyList()
+            root == "debug" -> when (args.size) {
+                2 -> service.farmZoneIds()
+                3 -> listOf("status")
+                else -> emptyList()
+            }
             else -> emptyList()
         }
         return candidates.filter { it.startsWith(args.last(), ignoreCase = true) }
@@ -812,7 +844,7 @@ class ArcFarmsCommand(
         }
     }
 
-    private fun debugCompletions(args: Array<out String>): List<String> = when (args.size) {
+    private fun qaCompletions(args: Array<out String>): List<String> = when (args.size) {
         2 -> service.farmZoneIds()
         3 -> listOf("status", "contract", "stage", "next", "finish", "event", "give", "show", "point", "reset")
         4 -> when (args[2].lowercase()) {

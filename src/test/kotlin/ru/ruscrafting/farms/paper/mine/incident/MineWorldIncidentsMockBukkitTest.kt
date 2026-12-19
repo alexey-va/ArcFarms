@@ -40,6 +40,7 @@ import ru.ruscrafting.farms.paper.mine.immediateMinePort
 import ru.ruscrafting.farms.paper.mine.working.MineWorkingLayout
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityKind
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
+import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
 import ru.ruscrafting.farms.paper.mine.index.MineIndexDefinition
 import ru.ruscrafting.farms.paper.mine.index.MineIndexedTarget
 import ru.ruscrafting.farms.paper.mine.mineV2Settings
@@ -51,6 +52,37 @@ class MineWorldIncidentsMockBukkitTest : FunSpec({
     lateinit var paper: MockBukkitTestRuntime
     beforeEach { paper = MockBukkitTestRuntime.open() }
     afterEach { paper.close() }
+
+    test("nest prewarm checks each of the 13 live blocks once and rejects a bad centre or edge") {
+        val world = paper.server.addSimpleWorld("world")
+        world.getChunkAt(0, 0).load()
+        val centre = WorksitePosition(world.name, 7, 63, 7)
+        world.getBlockAt(centre.x, centre.y, centre.z).type = Material.STONE
+        val graph = worldGraph(paper, ImmediateMineJournal(), WorldIncidentItems(), "NestStock")
+        val runtime = graph.registry.byId("old_shafts")!!
+        val type = MineIncidentType.CREATURE_NEST
+        val edge = centre.copy(x = centre.x + 2)
+        for (blocked in listOf(null, centre, edge)) {
+            val checks = mutableListOf<WorksitePosition>()
+            val index = mockk<MineBlockIndex> {
+                every { incidentTargets(any(), any(), any()) } answers { emptyList<WorksitePosition>().iterator() }
+                every { incidentTargets("old_shafts", MineAnchorRole.NEST, false) } answers { listOf(centre).iterator() }
+                every { isLiveTarget("old_shafts", any(), MineAnchorRole.NEST, any()) } answers {
+                    val point = secondArg<WorksitePosition>()
+                    checks.add(point)
+                    point != blocked
+                }
+                every { allowsEvent(any()) } returns true
+            }
+            val stock = MineIncidentCandidateStock(index)
+            // Complete sliced iterators without advancing the 15 second refresh clock.
+            repeat(100) { stock.prewarm(runtime, 1_000L) }
+            checks.first() shouldBe centre
+            checks.size shouldBe if (blocked == centre) 1 else 13
+            checks.distinct() shouldBe checks
+            stock.candidates(runtime, type) shouldBe if (blocked == null) listOf(centre) else emptyList()
+        }
+    }
 
     test("flood reserve stops when full, refills after consumption and rejects changed terrain on start") {
         val world = paper.server.addSimpleWorld("world")

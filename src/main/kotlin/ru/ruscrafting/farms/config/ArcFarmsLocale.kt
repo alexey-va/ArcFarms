@@ -48,6 +48,9 @@ enum class MessageKey(val path: String) {
     ADMIN_UNMANAGE_WRONG_WORLD("admin.unmanage-wrong-world"),
     ADMIN_UNMANAGE_EMPTY("admin.unmanage-empty"),
     ADMIN_UNMANAGE_DONE("admin.unmanage-done"),
+    ADMIN_SUMMARY("admin.summary"),
+    ADMIN_READY("admin.ready"),
+    ADMIN_PAUSED("admin.paused"),
     ADMIN_HELP("admin.help"),
     ADMIN_HELP_EDIT("admin.command-help.edit"),
     ADMIN_HELP_INSPECT("admin.command-help.inspect"),
@@ -1151,9 +1154,10 @@ class ArcFarmsLocale(
             "reserved", "shares", "issued", "tilled", "time", "tool", "total", "tracking", "type", "water", "wood", "workers", "world", "x", "y", "z",
             "zone", "weeks", "plan", "week", "votes", "target", "date", "contribution", "usable", "required",
             "floor", "batch", "batches", "yaw", "arrow", "height", "strokes",
-            "considered", "requirement", "reasons",
+            "considered", "requirement", "reasons", "state", "farms", "mines", "pending",
         )
         private val EXPECTED_PLACEHOLDERS = mapOf(
+            "admin.summary" to setOf("prefix", "state", "farms", "mines", "pending"),
             "mine.guidance.bearing" to setOf("arrow", "distance"),
             "mine.guidance.above" to setOf("height"),
             "mine.guidance.below" to setOf("height"),
