@@ -10,6 +10,7 @@ import org.bukkit.entity.Entity
 import org.bukkit.entity.Interaction
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.TextDisplay
+import org.bukkit.entity.Vehicle
 import org.bukkit.entity.Villager
 import org.bukkit.inventory.ItemStack
 import org.mockbukkit.mockbukkit.ServerMock
@@ -60,7 +61,23 @@ class FarmContractSceneManagerMockBukkitTest : FunSpec({
             customerLabel = net.kyori.adventure.text.Component.text("Пекарь\nЗапасы пекарни\nПКМ — узнать заказ"),
         )
 
+        fun assertDisplayCart() {
+            val scene = world.entities.filter(manager::owns)
+            val cart = scene.single { manager.metadata(it)?.role == FarmContractSceneRole.CART } as ItemDisplay
+            cart.itemStack.type shouldBe Material.MINECART
+            val loads = scene.filter { manager.metadata(it)?.role == FarmContractSceneRole.CART_LOAD }
+            loads.map { (it as ItemDisplay).itemStack.type } shouldBe listOf(Material.HAY_BLOCK, Material.HAY_BLOCK)
+            val hitbox = scene.single { manager.metadata(it)?.role == FarmContractSceneRole.CART_INTERACTION } as Interaction
+            hitbox.isResponsive shouldBe true
+            world.entities.filterIsInstance<Vehicle>() shouldBe emptyList()
+            scene.filter(Entity::isPersistent) shouldBe emptyList()
+        }
+
         manager.ensure(base)
+        assertDisplayCart()
+        world.entities.filter(manager::owns).forEach { it.isPersistent = true }
+        manager.onChunkLoad(world.getChunkAt(0, 0))
+        assertDisplayCart()
         world.entities.filterIsInstance<Villager>().single().canPickupItems shouldBe false
         val customerLabel = world.entities.single {
             manager.metadata(it)?.role == FarmContractSceneRole.CUSTOMER_LABEL
@@ -102,6 +119,7 @@ class FarmContractSceneManagerMockBukkitTest : FunSpec({
 
         manager.ensure(base)
         world.entities.filter(manager::owns).size shouldBe 7
+        assertDisplayCart()
     }
 
     sceneTest("enterprise badge is one reconstructible display and disappears at stage zero", "sp12") { paper, world ->

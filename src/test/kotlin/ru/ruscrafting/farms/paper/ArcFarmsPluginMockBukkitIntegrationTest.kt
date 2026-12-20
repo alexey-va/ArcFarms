@@ -294,8 +294,11 @@ class ArcFarmsPluginMockBukkitIntegrationTest : FunSpec({
                 plugin.dataFolder.toPath(),
                 "ui.menus.templates.enterprise-market.material" to "AIR",
             )
+            while (operator.nextComponentMessage() != null) Unit
             operator.performCommand("arcfarms reload") shouldBe true
             paper.awaitFarmsReload(plugin)
+            plain.serialize(requireNotNull(operator.nextComponentMessage())) shouldContain "Перезагрузка отклонена"
+            operator.openInventory.topInventory shouldBe reloadedCompany
             clickTopInventory(paper, operator, 36)
             paper.performTicks(1)
             clickTopInventory(paper, operator, 3)

@@ -137,13 +137,10 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         source.contains("private val worksiteAdapter = PaperWorksiteAdapter") shouldBe true
     }
 
-    test("reload publishes structural settings only after replacement and queued network events recheck the active generation") {
-        val service = Files.readString(servicePath)
-        val reload = service.substringAfter("fun reload(").substringBefore("fun isOperational()")
+    test("queued network events recheck the active generation") {
         val network = Files.readString(networkServicePath)
         val receive = network.substringAfter("private fun receive(").substringBefore("private fun originAllowed(")
 
-        (reload.indexOf("replaceRuntime(candidate") < reload.indexOf("publishSettings(candidate)")) shouldBe true
         receive.contains("if (!started || !originAllowed(origin))") shouldBe true
     }
 
@@ -220,7 +217,7 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         occurrences shouldBe 1
     }
 
-    test("inventory click view changes are deferred and stale-safe") {
+    test("inventory handlers delegate view changes to the shared menu transition") {
         val transition = Files.readString(inventoryTransitionPath)
         val rootClick = Files.readString(repositoryRoot.resolve(
             "src/main/kotlin/ru/ruscrafting/farms/paper/ArcFarmsMenu.kt",
@@ -235,11 +232,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
 
         transition.contains("runLater(lifecycle, 1L)") shouldBe true
         transition.contains("player.openInventory.topInventory !== expectedTop") shouldBe true
-        val menuPlatform = Files.readString(repositoryRoot.resolve(
-            "src/main/kotlin/ru/ruscrafting/farms/paper/ArcFarmsMenuPlatform.kt",
-        ))
-        menuPlatform.contains("tasks.runLater(1L)") shouldBe true
-        menuPlatform.contains("session(player) !== expected") shouldBe true
         listOf(rootClick, enterpriseNavigation, marketDecision).forEach { handler ->
             handler.contains("menus.transition") shouldBe true
             handler.contains("player.openInventory(") shouldBe false

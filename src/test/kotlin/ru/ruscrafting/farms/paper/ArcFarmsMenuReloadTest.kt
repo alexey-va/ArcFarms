@@ -134,11 +134,39 @@ class ArcFarmsMenuReloadTest : FunSpec({
             verify(exactly = 0) { player.closeDialog() }
         }
     }
+
+    test("inventory reload discards a pending transition and the refreshed view can navigate next tick") {
+        withMenus(dialogMode = false) { menus, player, _, _ ->
+            val original = menus.open(player, ArcFarmsMenuPlatform.MAIN) { FarmMenuContent(Component.text("Activities")) }
+            var opens = 0
+            fun openCompanies() {
+                opens++
+                menus.open(player, ArcFarmsMenuPlatform.ENTERPRISE_OVERVIEW) { FarmMenuContent(Component.text("Companies")) }
+            }
+
+            menus.transition(player, original, ::openCompanies) shouldBe true
+            opens shouldBe 0
+            menus.replace(menus.prepareReload().copy(dialogMode = false))
+            val refreshed = requireNotNull(menus.session(player))
+            (refreshed !== original) shouldBe true
+            performTicks(1)
+            opens shouldBe 0
+            player.openInventory.topInventory shouldBe refreshed.inventory
+
+            menus.transition(player, refreshed, ::openCompanies) shouldBe true
+            menus.transition(player, refreshed, ::openCompanies) shouldBe false
+            opens shouldBe 0
+            player.openInventory.topInventory shouldBe refreshed.inventory
+            performTicks(1)
+            opens shouldBe 1
+            menus.session(player)?.menuId shouldBe ArcFarmsMenuPlatform.ENTERPRISE_OVERVIEW
+        }
+    }
 })
 
 private fun withMenus(
     dialogMode: Boolean = true,
-    test: (ArcFarmsMenuPlatform, Player, NativeDialogs, NativeDialogs) -> Unit,
+    test: MockBukkitTestRuntime.(ArcFarmsMenuPlatform, Player, NativeDialogs, NativeDialogs) -> Unit,
 ) {
     MockBukkitTestRuntime.open().use { paper ->
         val plugin = paper.createSimplePlugin("FarmMenuReload")
@@ -154,7 +182,7 @@ private fun withMenus(
                 val prepared = ArcFarmsMenuPlatform.prepare(root).copy(dialogMode = dialogMode)
                 val display = PaperFarmDialogDisplay(farm.runtime)
                 ArcFarmsMenuPlatform(plugin, display, prepared, escapeCloses = { false }).use { menus ->
-                    test(menus, player, farm, foreign)
+                    paper.test(menus, player, farm, foreign)
                 }
             }
         }
