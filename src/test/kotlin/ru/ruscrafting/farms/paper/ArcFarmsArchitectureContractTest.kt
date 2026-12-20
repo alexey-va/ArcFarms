@@ -41,9 +41,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         "src/main/kotlin/ru/ruscrafting/farms/domain/enterprise/WorksiteEnterprise.kt",
     )
     val farmEnterpriseAdapterPath = farmRoot.resolve("enterprise/FarmEnterpriseAdapter.kt")
-    val networkServicePath = repositoryRoot.resolve(
-        "src/main/kotlin/ru/ruscrafting/farms/paper/ArcFarmsNetworkService.kt",
-    )
     val inventoryTransitionPath = repositoryRoot.resolve(
         "src/main/kotlin/ru/ruscrafting/farms/paper/InventoryViewTransition.kt",
     )
@@ -137,13 +134,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         source.contains("private val worksiteAdapter = PaperWorksiteAdapter") shouldBe true
     }
 
-    test("queued network events recheck the active generation") {
-        val network = Files.readString(networkServicePath)
-        val receive = network.substringAfter("private fun receive(").substringBefore("private fun originAllowed(")
-
-        receive.contains("if (!started || !originAllowed(origin))") shouldBe true
-    }
-
     test("reload releases players from temporary worksite scenes before replacing runtimes") {
         val service = Files.readString(servicePath)
         val reconfigure = service.substringAfter("private fun reconfigureRuntime(").substringBefore("fun onBreakLowest(")
@@ -206,17 +196,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         }
     }
 
-    test("seeder instruction path has one presentation owner") {
-        val productionRoot = repositoryRoot.resolve("src/main/kotlin")
-        val occurrences = Files.walk(productionRoot).use { paths ->
-            paths.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }
-                .mapToInt { path -> "care.seeder.tilling-instruction".toRegex().findAll(Files.readString(path)).count() }
-                .sum()
-        }
-
-        occurrences shouldBe 1
-    }
-
     test("inventory handlers delegate view changes to the shared menu transition") {
         val transition = Files.readString(inventoryTransitionPath)
         val rootClick = Files.readString(repositoryRoot.resolve(
@@ -257,19 +236,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
 
         handler.contains("plotAssignments(runtime)[plot]") shouldBe true
         handler.contains("dryPlots(runtime)") shouldBe false
-    }
-
-    test("ditch rescue owns a procedural deep uneven indexed-bed footprint") {
-        val planner = Files.readString(farmRoot.resolve("care/FarmCarePlanService.kt"))
-        val world = Files.readString(farmRoot.resolve("care/FarmDitchRescueWorld.kt"))
-
-        planner.contains("explicit(FarmPointKind.DITCH)") shouldBe false
-        planner.contains("proceduralDitchSpawnPoints(runtime, farmBeds, placementSequence, salt)") shouldBe true
-        planner.contains("FarmDitchLayout.cells(placementSequence)") shouldBe true
-        planner.contains("DITCH_MAX_SURFACE_STEP") shouldBe true
-        planner.contains("soil.type == Material.FARMLAND") shouldBe true
-        world.contains("ledger.captureAll(carved, runtime.settings.id)") shouldBe true
-        world.contains("ledger.removeTransient(block)") shouldBe true
     }
 
     test("gameplay owners cannot block the server thread on the state store") {

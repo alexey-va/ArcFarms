@@ -276,7 +276,7 @@ class FarmCarePlanServiceMockBukkitTest : FunSpec({
         }
     }
 
-    test("procedural ditch follows small height changes across the field") {
+    test("ditch planning accepts uneven beds but rejects stale farmland and cliffs") {
         val paper = MockBukkitTestRuntime.open()
         try {
             val world = paper.server.addSimpleWorld("sp11")
@@ -321,6 +321,20 @@ class FarmCarePlanServiceMockBukkitTest : FunSpec({
             val targets = requireNotNull(service.targets(runtime, FarmCareType.DITCH_RESCUE, null))
 
             targets.map { it.position.y }.toSet() shouldBe setOf(64.0, 65.0)
+
+            // Every possible footprint straddles both halves of this checkerboard.
+            val raised = beds.filter { it.y == 65 }
+            raised.forEach { world.getBlockAt(it.x, it.y, it.z).type = Material.STONE }
+            service.targets(runtime, FarmCareType.DITCH_RESCUE, null) shouldBe null
+
+            beds.removeAll(raised.toSet())
+            for (plot in raised) {
+                val cliff = plot.copy(y = 67)
+                world.getBlockAt(cliff.x, cliff.y, cliff.z).type = Material.FARMLAND
+                beds.add(cliff)
+            }
+            runtime.state = runtime.state.copy(preparationPatch = beds.take(12))
+            service.targets(runtime, FarmCareType.DITCH_RESCUE, null) shouldBe null
         } finally {
             paper.close()
         }

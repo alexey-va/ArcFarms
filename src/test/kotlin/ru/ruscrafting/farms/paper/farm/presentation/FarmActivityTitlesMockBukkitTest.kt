@@ -186,6 +186,9 @@ class FarmActivityTitlesMockBukkitTest : FunSpec({
             runtime.state = runtime.state.copy(seederStage = FarmSeederStage.PLANTING)
             hud.update(listOf(runtime))
             bar shouldContain "сеялка"
+            sidebar.lowercase() shouldContain "сеялка"
+            bar shouldNotContain "плуг"
+            sidebar shouldNotContain "плуг"
             role = FarmSeederRole.JOIN_HELPER
             hud.update(listOf(runtime))
             bar shouldContain "скамь"

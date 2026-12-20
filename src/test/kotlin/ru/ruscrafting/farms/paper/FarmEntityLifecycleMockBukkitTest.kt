@@ -5,6 +5,8 @@ import io.kotest.matchers.shouldBe
 import io.mockk.mockk
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.entity.Interaction
+import org.bukkit.entity.ItemDisplay
 import org.bukkit.inventory.ItemStack
 import org.mockbukkit.mockbukkit.world.WorldMock
 import ru.arc.paper.testing.MockBukkitTestRuntime
@@ -81,7 +83,7 @@ class FarmEntityLifecycleMockBukkitTest : FunSpec({
         player.playerTime shouldBe 18_000L
     }
 
-    test("special scene keeps one tracked display and inactive clears stay scan free") {
+    test("reloaded channel blockage keeps one transient display and hitbox and inactive clears stay scan free") {
         val lookup = CountingFarmEntityLookup()
         val plugin = paper.createSimplePlugin("SpecialSceneLifecycleTest")
         val manager = FarmSpecialIncidentSceneManager(plugin, ArcFarmsDebug({ false }) {}, lookup)
@@ -96,11 +98,27 @@ class FarmEntityLifecycleMockBukkitTest : FunSpec({
                     location = Location(world, 4.5, 65.0, 4.5),
                     item = ItemStack(Material.LEVER),
                 ),
+                FarmSpecialSceneObject(
+                    role = FarmSpecialSceneRole.CHANNEL_BLOCKAGE_HITBOX,
+                    index = 0,
+                    location = Location(world, 4.5, 65.0, 4.5),
+                ),
             ),
         )
 
         repeat(20) { manager.ensure(spec) }
-        world.entities.count(manager::owns) shouldBe 1
+        val parts = world.entities.filter(manager::owns)
+        parts.size shouldBe 2
+        parts.filterIsInstance<ItemDisplay>().single().itemStack.type shouldBe Material.LEVER
+        parts.filterIsInstance<Interaction>().single().isResponsive shouldBe true
+        parts.forEach {
+            it.isPersistent shouldBe false
+            it.isPersistent = true // Simulate an older instance restored from a chunk.
+        }
+        manager.onChunkLoad(world.getChunkAt(0, 0))
+        val restored = world.entities.filter(manager::owns)
+        restored.map { it.uniqueId }.toSet() shouldBe parts.map { it.uniqueId }.toSet()
+        restored.forEach { it.isPersistent shouldBe false }
         lookup.worldScans shouldBe 0
         lookup.globalScans shouldBe 0
 
