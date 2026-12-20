@@ -1,7 +1,6 @@
 package ru.ruscrafting.farms.paper.mine
 
 import io.kotest.core.spec.style.FunSpec
-import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.verify
@@ -25,6 +24,7 @@ import ru.ruscrafting.farms.domain.MinePhase
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.CuboidRegionGateway
 import ru.ruscrafting.farms.paper.WorksiteRuntimePort
+import ru.ruscrafting.farms.paper.WorksiteTickBudget
 import ru.ruscrafting.farms.paper.mineClientBreakTicks
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityEffects
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityIdentity
@@ -277,17 +277,31 @@ class MineBasicCycleMockBukkitTest : FunSpec({
         )
 
         graph.module.tick(1_000L)
-        graph.module.updateVisuals()
-        (1L..10L).map { 1_000L + it * 5_000L }.forEach { now ->
-            graph.recovery.processDue(now)
-            graph.veins.tick(runtime, now)
+        var now = 1_000L
+        fun stock() = walls.count { it.type == Material.IRON_ORE }
+
+        // Let long surveys yield at the real time limit. Do not equate ticks with finished scans.
+        for (expected in listOf(8, 16, 24, 32, 40, 40)) {
+            val before = stock()
+            var slices = 0
+            do {
+                graph.recovery.processDue(now)
+                var nanos = 0L
+                val budget = WorksiteTickBudget(1_024, nowNanos = { nanos.also { nanos += 1_000_000L } })
+                graph.veins.tick(runtime, now, budget)
+                if (budget.stoppedByTime) stock() shouldBe before
+                now += 50L
+                slices++
+                check(slices <= 10) { "Vein survey did not resume after yielding" }
+            } while (budget.stoppedByTime)
+            (slices > 1) shouldBe true
+            stock() shouldBe expected
+            now += 5_000L
         }
 
-        walls.count { it.type == Material.IRON_ORE } shouldBe 40
-        val occupiedBands = walls.filter { it.type == Material.IRON_ORE }
-            .map { ru.ruscrafting.farms.paper.mine.mining.MineVeinController.verticalBand(it.y, 0, 99, 5) }
-            .toSet()
-        occupiedBands.size shouldBeGreaterThan 1
+        // Count actual occupied floors independently of the production band calculation.
+        walls.filter { it.type == Material.IRON_ORE }
+            .groupingBy { it.y / 20 }.eachCount().values.sorted() shouldBe listOf(8, 16, 16)
     }
 
     test("startup validates the migrated legacy order before building the ordinary resource runtime") {
