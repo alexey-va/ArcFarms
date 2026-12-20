@@ -36,28 +36,11 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Download pinned ARC and ArcCore runtimes
-        shell: bash
-        run: |
-          mkdir -p build/e2e-runtime
-          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 15 --max-time 300 --retry-max-time 420 \
-            --output build/e2e-runtime/ARC-1.4.572.jar \
-            https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/ARC/1.4.572/ARC-1.4.572.jar
-          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 15 --max-time 300 --retry-max-time 420 \
-            --output build/e2e-runtime/ArcCore-0.1.28.jar \
-            https://repo.rus-crafting.ru/grocermc/ru/ruscrafting/ArcCore/0.1.28/ArcCore-0.1.28.jar
-          sha256sum --check --strict <<'SHA256'
-          ce0d1961f3ce96c07cd883c76a7e6fd34f85f60bf50d700e5851227cce5270f8  build/e2e-runtime/ARC-1.4.572.jar
-          fb136467b825648025322f9252cd203874ac7864dc769112932380015a57466a  build/e2e-runtime/ArcCore-0.1.28.jar
-          SHA256
+      - uses: alexey-va/arc-core/.github/actions/paper-e2e@9d700cfdd048af6d7301821454bd730b73ce4f90
       - name: Run ArcFarms on real Paper
         shell: bash
         run: |
-          set -o pipefail
-          mkdir -p build
-          ./gradlew --no-daemon plugwrightTest \
-            -Pe2eArcJar=build/e2e-runtime/ARC-1.4.572.jar \
-            -Pe2eArcCoreJar=build/e2e-runtime/ArcCore-0.1.28.jar 2>&1 | tee build/plugwright-e2e.log
+          bash "$PAPER_E2E_RUN" build/plugwright plugwrightTest
           git diff --exit-code -- src/test/e2e/package-lock.json
       - name: Upload Paper logs
         if: always()

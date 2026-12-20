@@ -1,19 +1,29 @@
 # Real Paper mechanics tests
 
-Run `./gradlew plugwrightTest` with Java 25. The suite downloads Paper 1.21.11,
-Node 22.14.0 and Plugwright 2.0.4, then starts a disposable server under
-`build/plugwright` on 127.0.0.1:25565. Run local Paper suites sequentially.
+From the plugin root, use Java 25 and the sibling arc-core checkout at the
+revision pinned in the E2E workflow. The shared action verifies Paper 26.3
+build 277, ARC, ArcCore and PacketEvents. The Mineflayer clients use
+Minecraft 26.3 protocol 777. These tests exercise server behavior and packets.
+They do not render the Minecraft client.
 
-The inventory presentation is selected explicitly because Mineflayer does not
-drive native Paper dialogs. Tests assert the activity menu and the real admin
-help route.
+```bash
+bash ../arc-core/.github/actions/paper-e2e/prepare.sh
+TEST_TIMEOUT=90000 bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright plugwrightTest
+```
+
+The disposable server binds to 127.0.0.1:25565 under `build/plugwright`.
+Run local Paper suites sequentially. The inventory fixture follows an ordinary
+player from the Farm button to the saved travel point. The command scenario
+checks public help, staff access and console-only diagnostics.
 
 The farm scenario performs preparation with a hoe, planting, mandatory weed
 care, harvesting, carrying a crate on foot, and mounted food delivery. It
 checks persisted phase transitions, consumed crops, one completion, the bakery
-contract's exact persisted experience entitlement, and no repeated reward after rejoining. The fixture
-uses the first common contract, one crop and a short route; growth is accelerated
-with a world command. Reward settings and difficulty scaling are unchanged.
+contract's exact persisted experience entitlement, and no repeated reward after
+rejoining. The rider's client must see a frozen midnight during the route and
+a running daylight clock again on completion. The fixture uses the first common
+contract, one crop and a short route. A world command accelerates growth.
+Reward settings and difficulty scaling are unchanged.
 Its receiving point uses the normal saved-point override, so procedural care
 placement cannot move the delivery destination away from the test map.
 Mineflayer lacks horse physics, so the mounted part sends normal client vehicle

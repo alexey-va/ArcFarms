@@ -1,16 +1,16 @@
 import { test, expect } from '@drownek/plugwright';
 
-test('worksite menu opens through the live command executor', async ({ player }) => {
-  player.chat('/arcfarms');
-  await player.gui({ title: /Choose an activity|Выберите занятие/ });
-});
-
-test('admin help is exposed through the live command executor', async ({ player }) => {
-  await player.makeOp();
+test('ordinary players can read help, only staff can administer and debug stays console-only', async ({ player }) => {
   player.chat('/arcfarms help');
-  await expect(player).toHaveReceivedMessage(/Farm • \/arcfarms/);
+  await expect(player).toHaveReceivedMessage('/arcfarms status');
+  const denied = player.getMessageBufferIndex();
   player.chat('/arcfarms admin');
-  await expect(player).toHaveReceivedMessage(/Work shifts available|Рабочие смены доступны/);
+  await expect(player).toHaveReceivedMessage('You do not have permission.', { since: denied });
+  await player.makeOp();
+  const granted = player.getMessageBufferIndex();
+  player.chat('/arcfarms admin');
+  await expect(player).toHaveReceivedMessage('Work shifts available', { since: granted });
+  const debug = player.getMessageBufferIndex();
   player.chat('/arcfarms debug');
-  await expect(player).toHaveReceivedMessage(/permission|Недостаточно прав/i);
+  await expect(player).toHaveReceivedMessage('You do not have permission.', { since: debug });
 });

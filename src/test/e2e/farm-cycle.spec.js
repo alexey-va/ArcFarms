@@ -32,10 +32,11 @@ async function command(server, player, commands) {
   await expect(player).toHaveReceivedMessage(marker);
 }
 
-test('ordinary farm work reaches mounted delivery, rewards once and survives rejoin', async ({ player, server, signal }) => {
+test('an ordinary player travels from the activity menu, completes delivery and keeps exactly one reward after rejoin', async ({ player, server, signal }) => {
   const playerId = player.bot.player.uuid;
   await command(server, player, [
     'minecraft:gamerule minecraft:random_tick_speed 0',
+    'minecraft:time set noon',
     'minecraft:forceload add 96 -16 144 16',
     'minecraft:setblock 100 -61 0 minecraft:farmland[moisture=7]',
     `minecraft:experience set ${player.username} 0 levels`,
@@ -43,7 +44,13 @@ test('ordinary farm work reaches mounted delivery, rewards once and survives rej
   ]);
   await player.giveItem('iron_hoe', 1);
   await player.giveItem('wheat_seeds', 1);
-  await player.teleport(100.5, -60, 2.5);
+  player.chat('/arcfarms');
+  const menu = await player.gui({ title: 'Choose an activity' });
+  const farm = menu.locator(item => item.getDisplayName() === 'Farm');
+  await expect(farm).toHaveLore('travel to the shift');
+  await farm.click();
+  await expect(player).toBeNear(100.5, -60, 2.5, { tolerance: 0.1, timeout: 10000 });
+  assert.ok(!player.bot.currentWindow, 'The activity menu must close on travel');
   const started = await phase('PREPARATION', signal);
   server.execute('arcfarms debug communal_farm status');
   await waitUntil(async () => {
@@ -80,6 +87,11 @@ test('ordinary farm work reaches mounted delivery, rewards once and survives rej
   await player.bot.dig(player.bot.blockAt(cropPosition));
   const delivery = await phase('DELIVERY', signal);
   assert.equal(delivery.progress.WHEAT, 1);
+  const daylight = () => player.bot.time.isDay && player.bot.time.doDaylightCycle;
+  await waitUntil(daylight, { signal, message: 'Delivery must start with the regular daylight cycle' });
+  const noDrops = `farm-no-drops-${randomUUID()}`;
+  server.execute(`minecraft:execute positioned 100 -60 0 unless entity @e[type=minecraft:item,distance=..3] run tellraw ${player.username} {"text":"${noDrops}"}`);
+  await expect(player).toHaveReceivedMessage(noDrops);
   assert.equal(player.bot.inventory.items().filter(item => item.name === 'wheat').length, 0);
 
   // Approach the actual spawned crate. Its persistent identity selects the fixture entity only.
@@ -102,6 +114,8 @@ test('ordinary farm work reaches mounted delivery, rewards once and survives rej
   const route = await phase('INCIDENT', signal);
   assert.equal(route.incidentType, 'FOOD_DELIVERY');
   assert.deepEqual(route.deliveredCrates, [0]);
+  await waitUntil(() => player.bot.time.timeOfDay === 18000 && player.bot.time.doDaylightCycle === false,
+    { signal, timeout: 10000, message: 'The rider must see a frozen midnight during the food route' });
   await player.teleport(120.5, -60, 2.5);
   await waitUntil(() => Object.values(player.bot.entities).some(entity => entity.name === 'horse'), { signal });
   const horse = Object.values(player.bot.entities).find(entity => entity.name === 'horse');
@@ -117,12 +131,14 @@ test('ordinary farm work reaches mounted delivery, rewards once and survives rej
       if ((await state()).farms?.communal_farm?.phase === 'COOLDOWN') return true;
       x = Math.min(x + 0.2, 136.5);
       player.bot._client.write('vehicle_move', { x, y: -60, z: 0.5, yaw: -90, pitch: 0, onGround: true });
+      player.bot._client.write('tick_end', {}); // No Mineflayer physics tick while horse movement is manual.
       return false;
     }, { signal, interval: 50, timeout: 20000, message: 'Mounted client movement must complete the food route' });
   } finally {
     player.bot.physicsEnabled = physicsEnabled;
     player.bot.clearControlStates();
   }
+  await waitUntil(daylight, { signal, timeout: 10000, message: 'Completing the route must restore daylight and unfreeze the clock' });
   // Difficulty/placement seeds may evolve independently of delivery. Compare the
   // real player balance to this shift's durable entitlement, not an old seed's XP.
   let rewardExperience;

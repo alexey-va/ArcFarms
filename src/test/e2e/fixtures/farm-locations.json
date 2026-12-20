@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "zones": {
     "communal_farm": {
+      "TRAVEL": {"world": "world", "x": 100.5, "y": -60.0, "z": 2.5, "yaw": 0.0, "pitch": 0.0},
       "RECEIVING": {"world": "world", "x": 116.5, "y": -60.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0}
     }
   }

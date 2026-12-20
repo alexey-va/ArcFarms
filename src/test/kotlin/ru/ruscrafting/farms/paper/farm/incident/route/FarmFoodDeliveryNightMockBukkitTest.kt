@@ -23,12 +23,6 @@ class FarmFoodDeliveryNightMockBukkitTest : FunSpec({
     }
     afterEach { paper.close() }
 
-    test("native effective relative player clock remains unverified with MockBukkit4.116.3") {
-        throw org.opentest4j.TestAbortedException(
-            "PlayerMock.getPlayerTime returns its stored offset, not the effective world-relative time; native client required",
-        )
-    }
-
     test("delivery freezes the exact world without players and departure cannot turn it into day") {
         val plugin = paper.createSimplePlugin("DeliveryWorldNight")
         val night = FarmFoodDeliveryNight(plugin)
@@ -40,7 +34,7 @@ class FarmFoodDeliveryNightMockBukkitTest : FunSpec({
         night.hold("farm", world, 18_000L)
         world.time shouldBe 18_000L
         world.getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE) shouldBe false
-        // MockBukkit4.116.3 getPlayerTime returns only its stored offset. Verify world authority and relative policy.
+        // PlayerMock returns only its stored offset. farm-cycle.spec.js checks the effective client clock.
         visitor.isPlayerTimeRelative shouldBe true
 
         visitor.teleport(Location(other, 0.5, 65.0, 0.5))

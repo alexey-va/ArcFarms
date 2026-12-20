@@ -63,11 +63,11 @@ dependencies {
     testImplementation("io.mockk:mockk:1.14.7")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-testing:$arcCoreVersion")
     testImplementation("ru.ruscrafting.arc:arc-core-paper-api:$arcCoreVersion")
-    testImplementation("com.sk89q.worldguard:worldguard-bukkit:7.0.16")
+    testImplementation("com.sk89q.worldguard:worldguard-bukkit:7.0.22")
     testImplementation("ru.ruscrafting.arc:arc-dungeons-api:0.1.6")
     testImplementation("ru.ruscrafting.arc:arc-onboarding-api:0.1.1")
     testRuntimeOnly("me.clip:placeholderapi:2.12.3")
-    testRuntimeOnly("com.github.retrooper:packetevents-spigot:2.12.1") {
+    testRuntimeOnly("com.github.retrooper:packetevents-spigot:2.15.1") {
         exclude(group = "io.netty")
     }
     testImplementation("net.luckperms:api:5.5")
@@ -165,18 +165,18 @@ tasks {
 // CI supplies a matching ARC shadow jar; local unit/integration tasks remain
 // independent of an ARC checkout.
 val e2eArcJar = providers.gradleProperty("e2eArcJar").map { file(it) }
+    .orElse(rootProject.file("build/paper-e2e/ARC.jar"))
 val e2eArcCoreJar = providers.gradleProperty("e2eArcCoreJar").map { file(it) }
+    .orElse(rootProject.file("build/paper-e2e/ArcCore.jar"))
 val verifyE2eProvider = tasks.register("verifyE2eProvider") {
     description = "Verifies the standalone provider used by the isolated Paper fixture."
-    inputs.file(e2eArcCoreJar).optional()
+    inputs.file(e2eArcCoreJar)
     doLast {
-        val provider = requireNotNull(e2eArcCoreJar.orNull) {
-            "Supply -Pe2eArcCoreJar=/absolute/path/ArcCore-0.1.28.jar for the real Paper fixture"
-        }
+        val provider = e2eArcCoreJar.get()
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(provider.readBytes()).joinToString("") { "%02x".format(it) }
-        require(digest == "fb136467b825648025322f9252cd203874ac7864dc769112932380015a57466a") {
-            "ArcCore 0.1.28 fixture checksum mismatch: $digest"
+        require(digest == "d1498779d74425d7569772d890e737e5f1139813effca7ad1693aba7d3984657") {
+            "ArcCore 0.1.33 fixture checksum mismatch: $digest"
         }
     }
 }
@@ -187,20 +187,20 @@ tasks.withType<me.drownek.plugwright.AbstractPlugwrightTask>().configureEach {
 
 // Real Paper coverage, with a one-bed order and a short mounted delivery route.
 plugwright {
-    minecraftVersion.set("1.21.11")
+    minecraftVersion.set("26.3")
     runDir.set(layout.buildDirectory.dir("plugwright"))
     testsDir.set(layout.projectDirectory.dir("src/test/e2e"))
     downloadNode.set(true)
     nodeVersion.set("22.14.0")
     acceptEula.set(true)
     downloadPlugins {
-        url("https://github.com/retrooper/packetevents/releases/download/v2.12.1/packetevents-spigot-2.12.1.jar")
         url("https://github.com/MilkBowl/Vault/releases/download/1.7.3/Vault.jar")
     }
     jvmArgs.set(listOf("-Xms512M", "-Xmx2G", "-XX:ActiveProcessorCount=2"))
     writeFiles {
-        e2eArcJar.orNull?.let { file("plugins/ARC.jar", it) }
-        e2eArcCoreJar.orNull?.let { file("plugins/ArcCore.jar", it) }
+        file("plugins/PacketEvents.jar", rootProject.file("build/paper-e2e/PacketEvents.jar"))
+        file("plugins/ARC.jar", e2eArcJar.get())
+        file("plugins/ArcCore.jar", e2eArcCoreJar.get())
         file("server.properties", projectDir.resolve("src/test/e2e/fixtures/server.properties"))
         file("plugins/ARC/modules/runtime.yml", projectDir.resolve("src/test/e2e/fixtures/arc-runtime.yml"))
         file("plugins/ARC/modules/redis.yml", projectDir.resolve("src/test/e2e/fixtures/arc-redis.yml"))
@@ -245,4 +245,8 @@ plugwright {
                 .replace(Regex("region: [^\\n]+"), "bounds:\n      min: [-8, 20, -8]\n      max: [8, 80, 8]")
         )
     }
+}
+
+tasks.named<me.drownek.plugwright.PlugwrightTestTask>("plugwrightTest") {
+    serverJarPath.set(rootProject.file("build/paper-e2e/paper.jar").absolutePath)
 }

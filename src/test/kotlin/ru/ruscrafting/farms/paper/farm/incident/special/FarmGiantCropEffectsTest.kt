@@ -4,10 +4,12 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Particle
+import org.bukkit.World
 import org.bukkit.block.data.BlockData
 import org.bukkit.inventory.ItemStack
 import org.bukkit.util.Transformation
@@ -91,7 +93,7 @@ class FarmGiantCropEffectsTest : FunSpec({
             special.giantTargets(runtime).size shouldBe 0
             val chips = world.spawnedParticles.filter { it.particle == Particle.ITEM }
             chips.size shouldBe 8
-            chips.all { it.count == 0 && it.extra == 1.0 && (it.data as ItemStack).type == Material.OAK_FENCE } shouldBe true
+            chips.all { it.count == 0 && (it.data as ItemStack).type == Material.OAK_FENCE } shouldBe true
             chips.any { it.offsetX < -0.2 } shouldBe true
             chips.any { it.offsetX > 0.2 } shouldBe true
             world.spawnedParticles.count { it.particle == Particle.POOF } shouldBe 1
@@ -100,6 +102,25 @@ class FarmGiantCropEffectsTest : FunSpec({
             anchor.type shouldBe Material.MELON
             stem.type shouldBe Material.AIR
             world.spawnedParticles.count { it.particle == Particle.POOF } shouldBe 1
+        } }
+    }
+
+    test("the final hit launches eight stem chips with their full upward velocity") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { f ->
+            val world = mockk<World>(relaxUnitFun = true)
+            val center = Location(world, 8.5, 69.5, 8.5)
+            FarmGiantCropEffects.emit(
+                center, center.clone().add(0.0, -2.0, 0.0), Material.OAK_FENCE.createBlockData(),
+                FarmShiftState(incidentProgress = 84, incidentRequired = 85), f.settings,
+                FarmCropBreakEffectsSettings(8, 0, 0, 0),
+            )
+            // Check Bukkit's speed multiplier before the platform maps it to per-axis speeds.
+            verify(exactly = 8) {
+                world.spawnParticle(
+                    Particle.ITEM, center, 0, any<Double>(), more(0.0), any<Double>(), 1.0,
+                    match<ItemStack> { it.type == Material.OAK_FENCE },
+                )
+            }
         } }
     }
 
