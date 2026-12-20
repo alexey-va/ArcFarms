@@ -6,24 +6,38 @@ import io.kotest.matchers.shouldBe
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Location
 import org.bukkit.Material
-import org.bukkit.entity.TextDisplay
-import org.bukkit.entity.ItemDisplay
+import org.bukkit.entity.Entity
 import org.bukkit.entity.Interaction
+import org.bukkit.entity.ItemDisplay
+import org.bukkit.entity.TextDisplay
+import org.bukkit.entity.Villager
 import org.bukkit.inventory.ItemStack
+import org.mockbukkit.mockbukkit.ServerMock
+import org.mockbukkit.mockbukkit.entity.VillagerMock
+import org.mockbukkit.mockbukkit.world.WorldMock
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.ruscrafting.farms.config.FarmItemDisplayTransform
 import ru.ruscrafting.farms.domain.FarmCustomerType
 import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmTextDisplays
+import java.util.UUID
+import java.util.function.Consumer
 
 class FarmContractSceneManagerMockBukkitTest : FunSpec({
-    lateinit var paper: MockBukkitTestRuntime
+    fun sceneTest(name: String, worldName: String, scenario: (MockBukkitTestRuntime, WorldMock) -> Unit) {
+        test(name) {
+            failOnUnsupportedMockBukkitOperation {
+                MockBukkitTestRuntime.open().use { paper ->
+                    val world = ContractSceneWorldMock().apply { this.name = worldName }
+                    paper.server.addWorld(world)
+                    world.getChunkAt(0, 0).load()
+                    scenario(paper, world)
+                }
+            }
+        }
+    }
 
-    beforeEach { paper = MockBukkitTestRuntime.open() }
-    afterEach { paper.close() }
-
-    test("food delivery hides the stationary cart and restores it afterwards") {
-        val world = paper.server.addSimpleWorld("sp11")
-        world.getChunkAt(0, 0).load()
+    sceneTest("food delivery hides the stationary cart and restores it afterwards", "sp11") { paper, world ->
         val manager = FarmContractSceneManager(
             paper.createSimplePlugin("FarmContractSceneTest"),
             ArcFarmsDebug({ false }) {},
@@ -47,6 +61,7 @@ class FarmContractSceneManagerMockBukkitTest : FunSpec({
         )
 
         manager.ensure(base)
+        world.entities.filterIsInstance<Villager>().single().canPickupItems shouldBe false
         val customerLabel = world.entities.single {
             manager.metadata(it)?.role == FarmContractSceneRole.CUSTOMER_LABEL
         } as TextDisplay
@@ -89,9 +104,7 @@ class FarmContractSceneManagerMockBukkitTest : FunSpec({
         world.entities.filter(manager::owns).size shouldBe 7
     }
 
-    test("enterprise badge is one reconstructible display and disappears at stage zero") {
-        val world = paper.server.addSimpleWorld("sp12")
-        world.getChunkAt(0, 0).load()
+    sceneTest("enterprise badge is one reconstructible display and disappears at stage zero", "sp12") { paper, world ->
         val manager = FarmContractSceneManager(paper.createSimplePlugin("FarmContractBadgeTest"), ArcFarmsDebug({ false }) {}, MockBukkitFarmTextDisplays)
         val base = FarmContractSceneSpec(
             zoneId = "communal_farm", sequence = 1, customerType = FarmCustomerType.BAKER,
@@ -114,3 +127,20 @@ class FarmContractSceneManagerMockBukkitTest : FunSpec({
         world.entities.count(manager::owns) shouldBe 0
     }
 })
+
+private class ContractSceneWorldMock : WorldMock() {
+    override fun <T : Entity> spawn(location: Location, clazz: Class<T>, consumer: Consumer<in T>?): T {
+        if (clazz != Villager::class.java) return super.spawn(location, clazz, consumer)
+        val customer = super.spawn(location, ContractVillagerMock::class.java) { consumer?.accept(clazz.cast(it)) }
+        return clazz.cast(customer)
+    }
+}
+
+// MockBukkit instantiates this class via its public (ServerMock, UUID) constructor.
+// LivingEntityMock leaves both item pickup methods unimplemented.
+internal class ContractVillagerMock(server: ServerMock, uuid: UUID) : VillagerMock(server, uuid) {
+    private var pickup = true
+
+    override fun setCanPickupItems(pickup: Boolean) { this.pickup = pickup }
+    override fun getCanPickupItems(): Boolean = pickup
+}

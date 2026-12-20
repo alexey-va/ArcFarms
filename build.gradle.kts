@@ -18,10 +18,14 @@ val integrationTestSourceSet = sourceSets.create("integrationTest") {
 
 repositories {
     mavenCentral()
-    maven("https://repo.rus-crafting.ru/grocermc/") { content { includeGroup("ru.ruscrafting.arc") } }
+    maven("https://repo.rus-crafting.ru/grocermc/") {
+        content {
+            includeGroup("ru.ruscrafting.arc")
+            includeModule("ru.ruscrafting.thirdparty", "placeholderapi")
+        }
+    }
     maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://maven.enginehub.org/repo/")
-    maven("https://repo.extendedclip.com/releases/")
     maven("https://repo.codemc.io/repository/maven-public/")
     maven("https://jitpack.io")
 }
@@ -48,7 +52,7 @@ dependencies {
     compileOnly("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
     compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.0.16")
     compileOnly("com.sk89q.worldedit:worldedit-bukkit:7.3.18")
-    compileOnly("me.clip:placeholderapi:2.12.3")
+    compileOnly("ru.ruscrafting.thirdparty:placeholderapi:2.12.3")
     compileOnly("net.luckperms:api:5.5")
     compileOnly("dev.aurelium:auraskills-api-bukkit:2.3.12")
     compileOnly("com.github.retrooper:packetevents-spigot:2.12.1") {
@@ -66,7 +70,7 @@ dependencies {
     testImplementation("com.sk89q.worldguard:worldguard-bukkit:7.0.22")
     testImplementation("ru.ruscrafting.arc:arc-dungeons-api:0.1.6")
     testImplementation("ru.ruscrafting.arc:arc-onboarding-api:0.1.1")
-    testRuntimeOnly("me.clip:placeholderapi:2.12.3")
+    testRuntimeOnly("ru.ruscrafting.thirdparty:placeholderapi:2.12.3")
     testRuntimeOnly("com.github.retrooper:packetevents-spigot:2.15.1") {
         exclude(group = "io.netty")
     }
@@ -189,7 +193,7 @@ tasks.withType<me.drownek.plugwright.AbstractPlugwrightTask>().configureEach {
 plugwright {
     minecraftVersion.set("26.3")
     runDir.set(layout.buildDirectory.dir("plugwright"))
-    testsDir.set(layout.projectDirectory.dir("src/test/e2e"))
+    testsDir.set(layout.buildDirectory.dir("paper-client/e2e"))
     downloadNode.set(true)
     nodeVersion.set("22.14.0")
     acceptEula.set(true)

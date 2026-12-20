@@ -68,24 +68,25 @@ class MineGuidanceAdminRewardMockBukkitTest : FunSpec({
     }
 
     test("mine admin boundary reports status incidents and bounded reindex without leaking runtimes") {
-        val world = paper.server.addSimpleWorld("world")
-        world.getBlockAt(1, 64, 1).type = Material.STONE
-        val graph = testMineComponentGraph(
-            paper.createSimplePlugin("MineAdminTest"), CuboidRegionGateway(), immediateMinePort(),
-            clock = { 1_000L }, journal = ImmediateMineJournal(), random = java.util.Random(5),
-        )
-        graph.module.rebuild(listOf(mineV2Settings()), emptyMap(), 5_000L)
-        val admin: WorksiteAdminHandler = graph.admin
+        paper.withLoadedMineV2World { world ->
+            world.getBlockAt(1, 64, 1).type = Material.STONE
+            val graph = testMineComponentGraph(
+                paper.createSimplePlugin("MineAdminTest"), CuboidRegionGateway(), immediateMinePort(),
+                clock = { 1_000L }, journal = ImmediateMineJournal(), random = java.util.Random(5),
+            )
+            graph.module.rebuild(listOf(mineV2Settings()), emptyMap(), 5_000L)
+            val admin: WorksiteAdminHandler = graph.admin
 
-        admin.kind shouldBe ActivityKind.MINE
-        admin.zoneIds() shouldBe listOf("old_shafts")
-        admin.incidentIds().shouldContainExactlyInAnyOrder(MineIncidentScheduler.SUPPORTED_TYPES.map(Enum<*>::name))
-        admin.status("old_shafts")!!.phase shouldBe MinePhase.IDLE.name
-        admin.startReindex("old_shafts") shouldBe true
-        admin.startReindex("old_shafts") shouldBe false
-        graph.module.beforeReload("config_reload")
-        admin.tickReindex("old_shafts", 262_144) shouldBe null
-        admin.startReindex("old_shafts") shouldBe true
-        admin.tickReindex("old_shafts", 262_144)!!.scannedBlocks.shouldBeGreaterThan(0L)
+            admin.kind shouldBe ActivityKind.MINE
+            admin.zoneIds() shouldBe listOf("old_shafts")
+            admin.incidentIds().shouldContainExactlyInAnyOrder(MineIncidentScheduler.SUPPORTED_TYPES.map(Enum<*>::name))
+            admin.status("old_shafts")!!.phase shouldBe MinePhase.IDLE.name
+            admin.startReindex("old_shafts") shouldBe true
+            admin.startReindex("old_shafts") shouldBe false
+            graph.module.beforeReload("config_reload")
+            admin.tickReindex("old_shafts", 262_144) shouldBe null
+            admin.startReindex("old_shafts") shouldBe true
+            admin.tickReindex("old_shafts", 262_144)!!.scannedBlocks.shouldBeGreaterThan(0L)
+        }
     }
 })

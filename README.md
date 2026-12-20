@@ -820,9 +820,10 @@ budget and pass the resulting loaded-chunk snapshots to worker-side planning.
 Add another activity by implementing a controller behind `WorksiteModule`; do
 not add its runtime list or state machine branches back to `ArcFarmsService`.
 Paper-only behavior that MockBukkit cannot emulate stays behind an injectable
-adapter. Controller integration tests use `arc-core-paper-testing`, which pins
-MockBukkit 4.110.0 and Paper 1.21.11; the resolved MockBukkit artifact
-manifest targets Paper 1.21.11.
+adapter. CI runs controller tests with the shared Paper 26.3 and MockBukkit
+test kit. The private configuration job supplies farm and mine profiles.
+Plugwright runs a native 26.3 client through the farm menu, a mounted delivery
+and a reconnect to check that the reward is recorded once.
 
 ## Build
 
@@ -836,7 +837,7 @@ relevant unit test explicitly, for example
 verification, Testcontainers, and platform acceptance are opt-in; the leased
 `./scripts/mc lab` workflow is described in `AGENTS.md`.
 
-The deployable artifact is `build/libs/ArcFarms-0.35.2.jar`.
+The deployable artifact is `build/libs/ArcFarms-<version>.jar` from `shadowJar`.
 
 ## Isolated gameplay QA
 

@@ -144,7 +144,7 @@ test('an ordinary player travels from the activity menu, completes delivery and 
   let rewardExperience;
   try {
     await waitUntil(async () => {
-      const log = await readFile(join(process.env.SERVER_DIR, 'logs/latest.log'), 'utf8');
+      const log = await readFile(join(process.env.SERVER_DIR, 'logs/arc-debug.log'), 'utf8');
       const planned = log.split('\n').filter(line => line.includes(
         `event=farm_reward_planned zone=communal_farm sequence=${started.sequence} player=${playerId} `,
       ));

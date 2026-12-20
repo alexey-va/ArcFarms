@@ -8,7 +8,9 @@ import io.mockk.mockk
 import io.mockk.every
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.World
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.arc.paper.testing.failOnUnsupportedMockBukkitOperation
 import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.MineOrderSettings
 import ru.ruscrafting.farms.config.MineZoneSettings
@@ -86,26 +88,25 @@ class MineModuleRecoveryMigrationMockBukkitTest : FunSpec({
         stored.records().map { it.id } shouldBe listOf("another")
     }
 
-    // MockBukkit 4.116.3 WorldMock.getChunkAtAsync is unsupported; keep the scenario for real Paper.
-    xtest("activation reindexes a persisted active mining-only map [unsupported: MockBukkit getChunkAtAsync]") {
-        val world = paper.server.addSimpleWorld("world")
-        world.getChunkAt(0, 0).load()
-        world.getBlockAt(1, 64, 1).type = Material.DEEPSLATE_BRICKS
-        val graph = testMineComponentGraph(
-            paper.createSimplePlugin("MineActiveReindexTest"), CuboidRegionGateway(), immediateMinePort(),
-            clock = { 1_000L }, journal = ImmediateMineJournal(), random = java.util.Random(4),
-        )
-        graph.module.rebuild(listOf(mineV2Settings().copy(miningOnly = true)), emptyMap(), 5_000L)
-        val runtime = graph.registry.byId("old_shafts")!!
-        runtime.state = MineShiftEngine.start(
-            runtime.state, runtime.nextOrder().domain(), runtime.rules(), 1_000L,
-        ).state
-        runtime.state.phase shouldBe MinePhase.MINING
+    test("activation reindexes a persisted active mining-only map") {
+        paper.withLoadedMineV2World { world ->
+            world.getBlockAt(1, 64, 1).type = Material.DEEPSLATE_BRICKS
+            val graph = testMineComponentGraph(
+                paper.createSimplePlugin("MineActiveReindexTest"), CuboidRegionGateway(), immediateMinePort(),
+                clock = { 1_000L }, journal = ImmediateMineJournal(), random = java.util.Random(4),
+            )
+            graph.module.rebuild(listOf(mineV2Settings().copy(miningOnly = true)), emptyMap(), 5_000L)
+            val runtime = graph.registry.byId("old_shafts")!!
+            runtime.state = MineShiftEngine.start(
+                runtime.state, runtime.nextOrder().domain(), runtime.rules(), 1_000L,
+            ).state
+            runtime.state.phase shouldBe MinePhase.MINING
 
-        graph.module.activateLoadedState()
+            graph.module.activateLoadedState()
 
-        graph.admin.startReindex("old_shafts") shouldBe false
-        graph.admin.tickReindex("old_shafts", 262_144) shouldNotBe null
+            graph.admin.startReindex("old_shafts") shouldBe false
+            graph.admin.tickReindex("old_shafts", 262_144) shouldNotBe null
+        }
     }
 
     test("v2 module reconciles every legacy pending block before the affected zone starts") {
@@ -606,6 +607,19 @@ internal class ImmediateMineJournal(vararg initial: PendingMineBlock) : MineReco
     override fun remove(recordId: String): CompletableFuture<Unit> {
         records.remove(recordId)
         return CompletableFuture.completedFuture(Unit)
+    }
+}
+
+// The indexer retains neighbouring chunks as well. MockBukkit cannot load them asynchronously.
+internal fun MockBukkitTestRuntime.withLoadedMineV2World(scenario: (World) -> Unit) {
+    failOnUnsupportedMockBukkitOperation {
+        val reference = mineV2Settings().reference
+        val bounds = requireNotNull(reference.bounds)
+        val world = addSimpleWorld(reference.world)
+        for (x in (bounds.minX shr 4)..(bounds.maxX shr 4)) {
+            for (z in (bounds.minZ shr 4)..(bounds.maxZ shr 4)) world.getChunkAt(x, z).load()
+        }
+        scenario(world)
     }
 }
 

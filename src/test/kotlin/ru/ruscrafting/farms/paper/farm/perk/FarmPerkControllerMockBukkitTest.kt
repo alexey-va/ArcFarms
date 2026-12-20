@@ -7,6 +7,9 @@ import io.mockk.mockk
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
+import org.bukkit.entity.Player
+import org.bukkit.potion.PotionEffect
+import org.bukkit.potion.PotionEffectType
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
@@ -40,19 +43,21 @@ class FarmPerkControllerMockBukkitTest : FunSpec({
     lateinit var paper: MockBukkitTestRuntime
     lateinit var server: ServerMock
 
+    lateinit var player: Player
+    lateinit var runtime: FarmRuntime
+    lateinit var menus: ArcFarmsMenuPlatform
+    lateinit var port: WorksiteRuntimePort
+    lateinit var controller: FarmPerkController
+    var now = 0L
+    val farmPermission = "arcfarms.farm"
+
     beforeEach {
         paper = MockBukkitTestRuntime.open()
         server = paper.server
-    }
-
-    afterEach { paper.close() }
-
-    test("active perk offer is non-italic and inert until it expires") {
         val world = server.addSimpleWorld("farm")
         world.getChunkAt(0, 0).load()
-        val player = server.addPlayer("PerkFarmer")
-        var now = 10_000L
-        val activeUntil = now + 7_200_000
+        player = server.addPlayer("PerkFarmer")
+        now = 10_000L
         val config = mockk<ArcFarmsConfig> {
             every { defaultLocale } returns "ru"
             every { useClientLocale } returns false
@@ -69,10 +74,10 @@ class FarmPerkControllerMockBukkitTest : FunSpec({
         )
         val zone = mockk<FarmZoneSettings>(relaxed = true) {
             every { id } returns "communal_farm"
-            every { permission } returns "arcfarms.farm"
+            every { permission } returns farmPermission
             every { perks } returns offers
         }
-        val runtime = FarmRuntime(
+        runtime = FarmRuntime(
             settings = zone,
             region = CuboidActivityRegion(world, "farm", CuboidBounds(0, 0, 0, 31, 128, 31)),
             orders = emptyMap(),
@@ -81,14 +86,14 @@ class FarmPerkControllerMockBukkitTest : FunSpec({
             state = FarmShiftState(),
         )
         val plugin = paper.createSimplePlugin("FarmPerkMenuTest")
-        val menus = menuPlatform(plugin)
-        val port = mockk<WorksiteRuntimePort>(relaxed = true) {
+        menus = menuPlatform(plugin)
+        port = mockk<WorksiteRuntimePort>(relaxed = true) {
             every { runLater(any(), any()) } answers {
                 server.scheduler.runTaskLater(plugin, secondArg<() -> Unit>(), firstArg())
                 true
             }
         }
-        val controller = FarmPerkController(
+        controller = FarmPerkController(
             plugin = plugin,
             settings = { config },
             locale = locale,
@@ -105,6 +110,12 @@ class FarmPerkControllerMockBukkitTest : FunSpec({
             persistAsync = { CompletableFuture.completedFuture(Unit) },
             menus = menus,
         )
+    }
+
+    afterEach { paper.close() }
+
+    test("active perk offer is non-italic and inert until it expires") {
+        val activeUntil = now + 7_200_000
         controller.replace(mapOf(
             player.uniqueId to FarmPlayerPerks(
                 weekStartEpochDay = 107,
@@ -172,128 +183,80 @@ class FarmPerkControllerMockBukkitTest : FunSpec({
             PlainTextComponentSerializer.plainText().serialize(it)
         }
         speedLore.contains("+60%") shouldBe true
-        val allPerks = FarmPerkType.entries.associateWith { now + 1_000 }
-        val standardPerks = allPerks - FarmPerkType.IRON_FARMER - FarmPerkType.SKY_COURIER
-        controller.replace(mapOf(player.uniqueId to FarmPlayerPerks(107, activeUntil = standardPerks)))
+    }
+
+    fun grantPerks(vararg types: FarmPerkType) {
+        controller.replace(mapOf(player.uniqueId to FarmPlayerPerks(
+            weekStartEpochDay = 107,
+            activeUntil = types.associateWith { now + 1_000 },
+        )))
         every { port.players(runtime.region) } returns listOf(player)
-        val permission = zone.permission
-        var allowed = true
-        every { port.hasAccess(player, permission) } answers { allowed }
+        every { port.hasAccess(player, farmPermission) } returns true
         every { port.allowInteraction(any(), any()) } returns true
+    }
+
+    test("base perks restore health and food and preserve stronger or longer effects") {
+        grantPerks(
+            FarmPerkType.SPEED, FarmPerkType.STRENGTH, FarmPerkType.RESISTANCE,
+            FarmPerkType.FIRE_RESISTANCE, FarmPerkType.JUMP_BOOST,
+            FarmPerkType.SUSTENANCE, FarmPerkType.REWARD_BOOST,
+        )
         player.foodLevel = 2
         player.saturation = 0f
         player.health = 10.0
         controller.tick(runtime)
         val effects = mapOf(
-            org.bukkit.potion.PotionEffectType.SPEED to 2,
-            org.bukkit.potion.PotionEffectType.STRENGTH to 1,
-            org.bukkit.potion.PotionEffectType.RESISTANCE to 1,
-            org.bukkit.potion.PotionEffectType.FIRE_RESISTANCE to 0,
-            org.bukkit.potion.PotionEffectType.JUMP_BOOST to 1,
+            PotionEffectType.SPEED to 2,
+            PotionEffectType.STRENGTH to 1,
+            PotionEffectType.RESISTANCE to 1,
+            PotionEffectType.FIRE_RESISTANCE to 0,
+            PotionEffectType.JUMP_BOOST to 1,
         )
         effects.forEach { (type, amplifier) -> player.getPotionEffect(type)?.amplifier shouldBe amplifier }
         player.foodLevel shouldBe 20
         player.health shouldBe 14.0
         controller.rewardMultiplier(player.uniqueId, 75) shouldBe 175
 
-        val stronger = org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.STRENGTH, 600, 2)
+        val stronger = PotionEffect(PotionEffectType.STRENGTH, 600, 2)
         player.addPotionEffect(stronger)
-        val longer = org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SPEED, 600, 2)
+        val longer = PotionEffect(PotionEffectType.SPEED, 600, 2)
         player.addPotionEffect(longer)
         controller.tick(runtime)
         player.getPotionEffect(stronger.type) shouldBe stronger
         player.getPotionEffect(longer.type) shouldBe longer
-        effects.keys.forEach(player::removePotionEffect)
+    }
 
-        val iron = mapOf(
-            org.bukkit.potion.PotionEffectType.STRENGTH to 2,
-            org.bukkit.potion.PotionEffectType.RESISTANCE to 2,
-        )
-        val courier = mapOf(
-            org.bukkit.potion.PotionEffectType.SPEED to 4,
-            org.bukkit.potion.PotionEffectType.SLOW_FALLING to 0,
-        )
-        for ((type, expected) in mapOf(FarmPerkType.IRON_FARMER to iron, FarmPerkType.SKY_COURIER to courier)) {
-            val active = mapOf(type to allPerks.getValue(type))
-            controller.replace(mapOf(player.uniqueId to FarmPlayerPerks(107, activeUntil = active)))
+    val iron = mapOf(PotionEffectType.STRENGTH to 2, PotionEffectType.RESISTANCE to 2)
+    val courier = mapOf(PotionEffectType.SPEED to 4, PotionEffectType.SLOW_FALLING to 0)
+    for ((perk, expected) in mapOf(FarmPerkType.IRON_FARMER to iron, FarmPerkType.SKY_COURIER to courier)) {
+        test("$perk alone grants only its own effects") {
+            grantPerks(perk)
             controller.tick(runtime)
             player.activePotionEffects.associate { it.type to it.amplifier } shouldBe expected
-            expected.keys.forEach(player::removePotionEffect)
         }
-        controller.replace(mapOf(player.uniqueId to FarmPlayerPerks(107, activeUntil = allPerks)))
+    }
+
+    test("combined perks upgrade base effects and respect access and expiry") {
+        grantPerks(*FarmPerkType.entries.toTypedArray())
         controller.tick(runtime)
-        val combined = effects + iron + courier
-        combined.forEach { (type, amplifier) -> player.getPotionEffect(type)?.amplifier shouldBe amplifier }
+        val combined = iron + courier + mapOf(
+            PotionEffectType.FIRE_RESISTANCE to 0,
+            PotionEffectType.JUMP_BOOST to 1,
+        )
+        player.activePotionEffects.associate { it.type to it.amplifier } shouldBe combined
         combined.keys.forEach(player::removePotionEffect)
-        allowed = false
+        every { port.hasAccess(player, farmPermission) } returns false
         controller.tick(runtime)
-        combined.keys.forEach { player.getPotionEffect(it) shouldBe null }
-        allowed = true
+        player.activePotionEffects.isEmpty() shouldBe true
+        every { port.hasAccess(player, farmPermission) } returns true
         now += 1_001
         controller.tick(runtime)
-        combined.keys.forEach { player.getPotionEffect(it) shouldBe null }
+        player.activePotionEffects.isEmpty() shouldBe true
         controller.rewardMultiplier(player.uniqueId, 75) shouldBe 100
-
     }
 
     test("an open perk menu removes the active mark and glint when the perk expires") {
-        val world = server.addSimpleWorld("farm")
-        world.getChunkAt(0, 0).load()
-        val player = server.addPlayer("ExpiringPerkFarmer")
-        var now = 10_000L
         val activeUntil = now + 50L
-        val config = mockk<ArcFarmsConfig> {
-            every { defaultLocale } returns "ru"
-            every { useClientLocale } returns false
-            every { menuBackground } returns MenuBackgroundSettings(false, "AIR", 0)
-        }
-        val locale = ArcFarmsLocale(localeRoot()) { config }
-        val offers = FarmPerkSettings(
-            harvestArea = FarmPerkOfferSettings(250, 72),
-            speed = FarmPerkOfferSettings(180, 72),
-            sustenance = FarmPerkOfferSettings(150, 72),
-            rewardBoost = FarmPerkOfferSettings(400, 72),
-            rewardBonusPercent = 25,
-            sustainIntervalSeconds = 5,
-        )
-        val zone = mockk<FarmZoneSettings>(relaxed = true) {
-            every { id } returns "communal_farm"
-            every { permission } returns "arcfarms.farm"
-            every { perks } returns offers
-        }
-        val runtime = FarmRuntime(
-            settings = zone,
-            region = CuboidActivityRegion(world, "farm", CuboidBounds(0, 0, 0, 31, 128, 31)),
-            orders = emptyMap(),
-            orderList = emptyList(),
-            rules = FarmRules(listOf(50), 1, 1_000),
-            state = FarmShiftState(),
-        )
-        val plugin = paper.createSimplePlugin("FarmPerkExpiryTest")
-        val menus = menuPlatform(plugin)
-        val port = mockk<WorksiteRuntimePort>(relaxed = true) {
-            every { runLater(any(), any()) } answers {
-                server.scheduler.runTaskLater(plugin, secondArg<() -> Unit>(), firstArg())
-                true
-            }
-        }
-        val controller = FarmPerkController(
-            plugin = plugin,
-            settings = { config },
-            locale = locale,
-            debug = ArcFarmsDebug({ false }) {},
-            access = port,
-            audience = port,
-            state = port,
-            tasks = port,
-            points = FarmPointProvider { _, _ -> FarmPointPosition(world.name, 1.5, 65.0, 1.5) },
-            runtimes = { listOf(runtime) },
-            weeklyContribution = { 2_000 },
-            currentWeekStart = { 107 },
-            clock = { now },
-            persistAsync = { CompletableFuture.completedFuture(Unit) },
-            menus = menus,
-        )
         controller.replace(mapOf(
             player.uniqueId to FarmPlayerPerks(
                 weekStartEpochDay = 107,
