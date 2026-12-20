@@ -47,7 +47,7 @@ jobs:
         with:
           name: ArcFarms-test-reports-${{ github.run_id }}
           retention-days: 7
-          if-no-files-found: warn
+          if-no-files-found: error
           path: |
             build/reports/tests/test/
             build/test-results/test/
@@ -76,3 +76,11 @@ jobs:
       - name: Verify Docker daemon
         run: docker info
       - run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon integrationTest
+      - name: Require the Redis workday and travel ticket report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArcFarms-storage-reports-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: error
+          path: build/test-results/integrationTest/TEST-*.xml
