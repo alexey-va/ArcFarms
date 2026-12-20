@@ -6,6 +6,7 @@ import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.block.BlockFace
+import org.bukkit.entity.Entity
 import org.bukkit.entity.Interaction
 import org.bukkit.entity.Mob
 import org.bukkit.entity.Player
@@ -71,10 +72,20 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 
+internal class FarmIncidentWorld : WorldMock() {
+    var entityScans = 0
+        private set
+
+    override fun getEntities(): List<Entity> {
+        entityScans++
+        return super.getEntities()
+    }
+}
+
 /** Shared full-world fixture for multi-stage farm incident scenarios. */
 internal class FarmIncidentScenarioFixture private constructor(
     val paper: MockBukkitTestRuntime,
-    val world: WorldMock,
+    val world: FarmIncidentWorld,
     val plugin: Plugin,
     val settings: ArcFarmsConfig,
     val locale: ArcFarmsLocale,
@@ -487,7 +498,8 @@ internal class FarmIncidentScenarioFixture private constructor(
     companion object {
         fun open(): FarmIncidentScenarioFixture {
             val paper = MockBukkitTestRuntime.open()
-            val world = paper.server.addSimpleWorld("sp11")
+            val world = FarmIncidentWorld().apply { name = "sp11" }
+            paper.server.addWorld(world)
             for (chunkX in 0..3) for (chunkZ in 0..3) world.getChunkAt(chunkX, chunkZ).load()
             for (x in 0..63) for (z in 0..63) world.getBlockAt(x, 64, z).type = Material.STONE
 

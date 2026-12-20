@@ -1,5 +1,6 @@
 package ru.ruscrafting.farms.paper.mine
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -302,6 +303,17 @@ class MineBasicCycleMockBukkitTest : FunSpec({
         // Count actual occupied floors independently of the production band calculation.
         walls.filter { it.type == Material.IRON_ORE }
             .groupingBy { it.y / 20 }.eachCount().values.sorted() shouldBe listOf(8, 16, 16)
+    }
+
+    test("the V2 runtime rejects a legacy zone even when its region and materials are valid") {
+        paper.server.addSimpleWorld("world")
+        val settings = miningOnlySettings()
+        val legacy = settings.copy(engineVersion = 1)
+        val regions = CuboidRegionGateway()
+        shouldThrow<IllegalArgumentException> {
+            MineRuntimeFactory.build(listOf(legacy), emptyMap(), 5_000L, regions)
+        }
+        MineRuntimeFactory.build(listOf(settings), emptyMap(), 5_000L, regions).single().settings shouldBe settings
     }
 
     test("startup validates the migrated legacy order before building the ordinary resource runtime") {

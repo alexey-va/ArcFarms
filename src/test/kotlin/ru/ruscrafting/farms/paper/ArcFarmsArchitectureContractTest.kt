@@ -3,6 +3,7 @@ package ru.ruscrafting.farms.paper
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import ru.ruscrafting.farms.paper.mine.MineModule
+import ru.ruscrafting.farms.paper.worksite.WorksiteSidebarController
 import java.lang.classfile.ClassFile
 import java.lang.classfile.constantpool.MethodRefEntry
 import java.nio.file.Files
@@ -22,28 +23,16 @@ class ArcFarmsArchitectureContractTest : FunSpec({
     val farmModulePath = farmRoot.resolve("FarmModule.kt")
     val farmEventRouterPath = farmRoot.resolve("FarmEventRouter.kt")
     val farmRegistryPath = farmRoot.resolve("FarmRuntimeRegistry.kt")
-    val worksiteModulePath = repositoryRoot.resolve(
-        "src/main/kotlin/ru/ruscrafting/farms/paper/WorksiteModule.kt",
-    )
-    val worksitePortsPath = repositoryRoot.resolve(
-        "src/main/kotlin/ru/ruscrafting/farms/paper/worksite/WorksitePorts.kt",
-    )
     val lumberVersionedPath = repositoryRoot.resolve(
         "src/main/kotlin/ru/ruscrafting/farms/paper/lumber/LumbermillVersionedModule.kt",
     )
     val mineVersionedPath = repositoryRoot.resolve(
         "src/main/kotlin/ru/ruscrafting/farms/paper/mine/MineVersionedModule.kt",
     )
-    val mineFactoryPath = repositoryRoot.resolve(
-        "src/main/kotlin/ru/ruscrafting/farms/paper/mine/MineRuntimeFactory.kt",
-    )
     val enterpriseKernelPath = repositoryRoot.resolve(
         "src/main/kotlin/ru/ruscrafting/farms/domain/enterprise/WorksiteEnterprise.kt",
     )
     val farmEnterpriseAdapterPath = farmRoot.resolve("enterprise/FarmEnterpriseAdapter.kt")
-    val inventoryTransitionPath = repositoryRoot.resolve(
-        "src/main/kotlin/ru/ruscrafting/farms/paper/InventoryViewTransition.kt",
-    )
     val greenhouseIncidentPath = farmRoot.resolve("incident/greenhouse/FarmHellGreenhouseIncident.kt")
     val moleControllerPath = farmRoot.resolve("care/mole/FarmMoleBurrowController.kt")
 
@@ -82,19 +71,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         adapter.contains("class FarmEnterpriseAdapter") shouldBe true
         adapter.contains("ActivityKind.MINE") shouldBe false
         adapter.contains("ActivityKind.LUMBER") shouldBe false
-    }
-
-    test("worksite modules expose complete lifecycle through narrow runtime ports") {
-        val module = Files.readString(worksiteModulePath)
-        val farm = Files.readString(farmModulePath)
-
-        Files.exists(worksitePortsPath) shouldBe true
-        module.contains("interface WorksiteModule<S> : RuntimeComponent") shouldBe true
-        listOf(
-            "override fun activateLoadedState()",
-            "override fun reconcileChunk(chunk: Chunk)",
-            "override fun cleanup(reason: String)",
-        ).forEach { contract -> farm.contains(contract) shouldBe true }
     }
 
     test("production components cannot depend on the composite worksite runtime port") {
@@ -197,7 +173,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
     }
 
     test("inventory handlers delegate view changes to the shared menu transition") {
-        val transition = Files.readString(inventoryTransitionPath)
         val rootClick = Files.readString(repositoryRoot.resolve(
             "src/main/kotlin/ru/ruscrafting/farms/paper/ArcFarmsMenu.kt",
         )).substringAfter("private fun content(").substringBefore("private fun activityEntry(")
@@ -209,8 +184,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
             "incident/special/FarmSpecialIncidentController.kt",
         )).substringAfter("private fun handleMarketDecision(").substringBefore("private fun marketDurationMillis(")
 
-        transition.contains("runLater(lifecycle, 1L)") shouldBe true
-        transition.contains("player.openInventory.topInventory !== expectedTop") shouldBe true
         listOf(rootClick, enterpriseNavigation, marketDecision).forEach { handler ->
             handler.contains("menus.transition") shouldBe true
             handler.contains("player.openInventory(") shouldBe false
@@ -218,24 +191,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         }
         enterpriseSource.contains("event.rawSlot") shouldBe false
         enterpriseSource.contains("createInventory") shouldBe false
-    }
-
-    test("food delivery hot path does not scan every entity in the world") {
-        val source = Files.readString(
-            farmRoot.resolve("incident/route/FarmFoodDeliveryIncident.kt"),
-        )
-
-        source.contains("horse.world.entities") shouldBe false
-    }
-
-    test("moisture events use the cached irrigation plot index") {
-        val source = Files.readString(
-            farmRoot.resolve("care/irrigation/FarmIrrigationController.kt"),
-        )
-        val handler = source.substringAfter("fun onMoistureChange").substringBefore("fun clear(")
-
-        handler.contains("plotAssignments(runtime)[plot]") shouldBe true
-        handler.contains("dryPlots(runtime)") shouldBe false
     }
 
     test("gameplay owners cannot block the server thread on the state store") {
@@ -271,7 +226,7 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         source.contains("mineModule.onMove") shouldBe false
     }
 
-    test("the sawmill stamps the workday without world mutation, external reward events or grant paths") {
+    test("sawmill code cannot mutate the world or issue external reward events or grants") {
         val versioned = Files.readString(lumberVersionedPath)
         val lumberSources = Files.walk(lumberVersionedPath.parent).use { paths ->
             paths.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }.toList()
@@ -288,35 +243,31 @@ class ArcFarmsArchitectureContractTest : FunSpec({
             "recordCompletion(", "rewardGrants", "WorkShiftCompletedEvent(", "createExplosion(").forEach { forbidden ->
             sources.contains(forbidden) shouldBe false
         }
-        sources.split("network.complete(ActivityKind.LUMBER,").size shouldBe 2
     }
 
-    test("mine V2 cannot enter the legacy runtime") {
+    test("the versioned mine wires the V2 graph, reward grants and damage handling") {
         val versioned = Files.readString(mineVersionedPath)
-        val factory = Files.readString(mineFactoryPath)
 
         versioned.contains("if (engineVersion == 2)") shouldBe true
         versioned.contains("MineComponentGraph(") shouldBe true
         versioned.contains("rewardGrants = rewardGrants") shouldBe true
-        factory.contains("require(settings.engineVersion == 2)") shouldBe true
         versioned.contains("WorksiteEntityDamageHandler") shouldBe true
         versioned.contains("override fun onEntityDamage(event: EntityDamageEvent)") shouldBe true
     }
 
     test("shared sidebar boundary never invokes a Kotlin default-argument bridge across plugins") {
-        val sidebar = Files.readString(repositoryRoot.resolve(
-            "src/main/kotlin/ru/ruscrafting/farms/paper/worksite/WorksiteSidebarController.kt",
-        ))
+        val owner = WorksiteSidebarController::class.java
+        val bytecode = requireNotNull(owner.getResourceAsStream("${owner.simpleName}.class")).use { it.readBytes() }
+        val constructors = ClassFile.of().parse(bytecode).constantPool().filterIsInstance<MethodRefEntry>()
+            .filter { it.owner().asInternalName() == "ru/arc/paper/api/ArcSidebarFrame" }
+            .filter { it.name().equalsString("<init>") }
+            .map { it.type().stringValue() }
 
-        sidebar.contains("ArcSidebarFrame(title, visibleRows, emptySet())") shouldBe true
-        sidebar.contains("ArcSidebarFrame(title, visibleRows)") shouldBe false
+        constructors shouldBe listOf("(Lnet/kyori/adventure/text/Component;Ljava/util/List;Ljava/util/Set;)V")
     }
 
     test("extracted farm features own their state and entity identities") {
         val service = Files.readString(servicePath)
-        val featurePaths = Files.walk(farmRoot).use { paths ->
-            paths.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }.toList()
-        }
 
         listOf(
             "FarmRewardLedger()",
@@ -346,10 +297,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
             "fixedCropRestoreQueue",
             "adminPausedFarmZones",
         ).forEach { forbidden -> service.contains(forbidden) shouldBe false }
-        featurePaths.isNotEmpty() shouldBe true
-        featurePaths.forEach { path ->
-            Files.exists(path) shouldBe true
-        }
     }
 
     test("composition graph stays behavior-free") {

@@ -54,6 +54,19 @@ class WorksiteEnterpriseParticipationMenuTest : FunSpec({
             menus.session(player)?.menuId shouldBe ArcFarmsMenuPlatform.ENTERPRISE_CONFIRM
             choose(13, ClickType.RIGHT)
             verify(exactly = 0) { service.voteEnterprise(any(), any(), any(), any()) }
+            if (presentation == "INVENTORY") {
+                click(paper, player, 13, ClickType.LEFT)
+                verify(exactly = 0) { service.voteEnterprise(any(), any(), any(), any()) }
+                val chest = paper.server.createInventory(null, 9)
+                player.openInventory(chest)
+                paper.performTicks(1)
+
+                verify(exactly = 0) { service.voteEnterprise(any(), any(), any(), any()) }
+                player.openInventory.topInventory shouldBe chest
+                menu.open(player)
+                choose(10, ClickType.LEFT)
+                menus.session(player)?.menuId shouldBe ArcFarmsMenuPlatform.ENTERPRISE_CONFIRM
+            }
             choose(13, ClickType.LEFT)
             verify(exactly = 1) {
                 service.voteEnterprise(player.uniqueId, WorksiteEnterprisePlan.STEADY, 107L, any())

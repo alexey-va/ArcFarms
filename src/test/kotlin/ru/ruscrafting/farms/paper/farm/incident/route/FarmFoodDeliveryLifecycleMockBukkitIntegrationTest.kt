@@ -71,6 +71,36 @@ class FarmFoodDeliveryLifecycleMockBukkitIntegrationTest : FunSpec({
         } }
     }
 
+    test("the cart follows the horse without enumerating world entities on each frame") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val route = (0..8).map { FarmPointPosition(fixture.world.name, 8.5 + it * 4.0, 65.0, 32.5, -90f, 0f) }
+            val runtime = fixture.runtime(FarmShiftState(
+                phase = FarmPhase.INCIDENT,
+                sequence = 71,
+                orderId = "bakery_supply",
+                incidentType = FarmIncidentType.FOOD_DELIVERY,
+            ))
+            val delivery = fixture.foodDelivery(runtime, route)
+            delivery.ensure(runtime, 1_000L)
+            val role = NamespacedKey(fixture.plugin, "farm_food_route_role")
+            val horse = fixture.world.entities.filterIsInstance<Horse>().single(delivery::owns)
+            val cart = fixture.world.entities.filterIsInstance<ItemDisplay>().single {
+                it.persistentDataContainer.get(role, PersistentDataType.STRING) == "cart"
+            }
+
+            fun renderFrame() {
+                val scans = fixture.world.entityScans
+                delivery.updateVisuals(listOf(runtime))
+                fixture.world.entityScans shouldBe scans
+            }
+            renderFrame()
+            val previousX = cart.location.x
+            horse.teleport(horse.location.add(2.0, 0.0, 0.0)) shouldBe true
+            renderFrame()
+            cart.location.x shouldBe (previousX + 2.0 plusOrMinus 0.0001)
+        } }
+    }
+
     test("two-player delivery survives restart, resolves one wave at a time, and returns everyone to the farm") {
         requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
             val route = (0..50).map { index ->

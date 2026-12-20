@@ -1,6 +1,7 @@
 package ru.ruscrafting.farms.paper.farm.care.irrigation
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
@@ -162,6 +163,12 @@ class FarmIrrigationControllerMockBukkitTest : FunSpec({
             every { id } returns "farm"
             every { irrigation } returns FarmIrrigationSettings(24, 24, 0, 1, 1.0, 1.0, 2.0, 0.4, 3)
         }
+        var valveReads = 0
+        val valves = object : AbstractList<FarmCareTarget>() {
+            private val entries = listOf(target, target.copy(id = 5, position = FarmPointPosition(world.name, 12.5, 65.0, 12.5)))
+            override val size get() = entries.size
+            override fun get(index: Int) = entries[index].also { valveReads++ }
+        }
         val runtime = FarmRuntime(
             zone,
             CuboidActivityRegion(world, "farm", CuboidBounds(0, 0, 0, 15, 128, 15)),
@@ -171,7 +178,7 @@ class FarmIrrigationControllerMockBukkitTest : FunSpec({
                 phase = FarmPhase.CARE,
                 careType = FarmCareType.IRRIGATION,
                 preparationPatch = listOf(plot),
-                careTargets = listOf(target),
+                careTargets = valves,
                 careGoal = 1,
             ),
         )
@@ -190,6 +197,20 @@ class FarmIrrigationControllerMockBukkitTest : FunSpec({
 
         controller.onMoistureChange(drying, runtime) shouldBe true
         drying.isCancelled shouldBe true
+
+        // Once the index is warm, drying a neighbour outside the patch needs no valve scan.
+        val neighbour = world.getBlockAt(plot.x + 1, plot.y, plot.z).apply { type = Material.FARMLAND }
+        val unmanaged = MoistureChangeEvent(neighbour, neighbour.state)
+        val reads = valveReads
+        controller.onMoistureChange(unmanaged, runtime) shouldBe false
+        unmanaged.isCancelled shouldBe false
+        valveReads shouldBe reads
+
+        // A hit on the first valve must not walk the remaining valves or rebuild the patch.
+        val repeatDrying = MoistureChangeEvent(block, block.state)
+        controller.onMoistureChange(repeatDrying, runtime) shouldBe true
+        repeatDrying.isCancelled shouldBe true
+        (valveReads - reads) shouldBeLessThanOrEqual 1
 
         controller.start(runtime, target, paper.server.addPlayer()) shouldBe true
         repeat(4) { controller.process(listOf(runtime)) }
