@@ -12,6 +12,7 @@ import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.Material
 import org.bukkit.entity.Player
+import org.bukkit.event.HandlerList
 import org.bukkit.event.block.BlockPlaceEvent
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
@@ -20,6 +21,9 @@ import org.bukkit.event.inventory.InventoryType
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.ItemStack
+import org.bukkit.plugin.ServicePriority
+import ru.arc.paper.api.ArcSidebarHandle
+import ru.arc.paper.api.ArcSidebarService
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReady
 import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReload
@@ -28,8 +32,64 @@ import ru.ruscrafting.farms.paper.fixtures.drainFarmsPlugin
 import java.io.InputStreamReader
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.logging.Handler
+import java.util.logging.LogRecord
 
 class ArcFarmsPluginMockBukkitIntegrationTest : FunSpec({
+    listOf(
+        "a missing destination rejects startup before opening gameplay" to false,
+        "a failed sidebar registration closes the pending menu before disable" to true,
+    ).forEach { (scenario, worldAvailable) ->
+        test(scenario) { withFarmsRuntime { paper ->
+            paper.installArcSidebarHost()
+            paper.server.addSimpleWorld("world")
+            if (worldAvailable) {
+                paper.server.addSimpleWorld("sp11")
+                paper.server.addSimpleWorld("rc_atelier_cedar_sawmill")
+            }
+            val plugin = paper.server.pluginManager.loadPlugin(ArcFarmsPlugin::class.java) as ArcFarmsPlugin
+            preparePluginData(plugin.dataFolder.toPath())
+            val services = paper.server.servicesManager
+            val registration = requireNotNull(services.getRegistration(ArcSidebarService::class.java))
+            val delegate = registration.provider
+            fun menuPresent() = HandlerList.getRegisteredListeners(plugin).any { it.listener is ArcFarmsMenuPlatform }
+            val sidebarAttempts = mutableListOf<Boolean>()
+            val observer = object : ArcSidebarService by delegate {
+                override fun register(owner: org.bukkit.plugin.Plugin, id: String, priority: Int): ArcSidebarHandle {
+                    sidebarAttempts += menuPresent()
+                    error("fixture refused sidebar")
+                }
+            }
+            services.register(ArcSidebarService::class.java, observer, registration.plugin, ServicePriority.Highest)
+            val failures = mutableListOf<Pair<String?, Boolean>>()
+            val handler = object : Handler() {
+                override fun publish(record: LogRecord) {
+                    record.thrown?.let { failures += it.message to menuPresent() }
+                }
+                override fun flush() = Unit
+                override fun close() = Unit
+            }
+            plugin.logger.addHandler(handler)
+            try {
+                paper.server.pluginManager.enablePlugin(plugin)
+                plugin.isEnabled shouldBe false
+                val reason = if (worldAvailable) "fixture refused sidebar" else "Destination world sp11 is not loaded on spawn"
+                failures shouldBe listOf(reason to false)
+                sidebarAttempts shouldBe if (worldAvailable) listOf(true) else emptyList()
+                for (field in listOf("shutdownDrain", "nativeDisplayDrain")) {
+                    val drain = ArcFarmsPlugin::class.java.getDeclaredField(field)
+                        .also { it.isAccessible = true }.get(plugin) as CompletableFuture<*>
+                    drain.isDone shouldBe true
+                    drain.join()
+                }
+            } finally {
+                plugin.logger.removeHandler(handler)
+                services.unregister(observer)
+            }
+        } }
+    }
+
     test("menu name composition reloads through the ARC Core text template") {
         withFarmsRuntime { paper ->
             paper.installArcSidebarHost()

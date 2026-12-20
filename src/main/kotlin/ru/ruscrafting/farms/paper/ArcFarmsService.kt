@@ -86,13 +86,14 @@ import java.util.logging.Level
 import ru.arc.paper.api.ArcSidebarHandle
 import ru.arc.core.LifecycleTaskScope
 
-class ArcFarmsService(
+class ArcFarmsService internal constructor(
     private val plugin: Plugin,
     initialSettings: ArcFarmsConfig,
     private val locale: ArcFarmsLocale,
     private val stateRepository: ArcFarmsStateRepository,
     private val mineJournal: MineBlockJournal,
     private val fixedCropJournal: FixedFarmCropJournal,
+    private val runtimeValidator: ArcFarmsRuntimeValidator,
     private val farmLocationRepository: FarmLocationRepository,
     private val farmRouteRepository: FarmRouteRepository,
     private val mineLocationRepository: MineLocationRepository,
@@ -153,7 +154,6 @@ class ArcFarmsService(
     )
     private val worksitePorts = worksiteAdapter.ports()
     private val worksiteServiceItems = ru.ruscrafting.farms.paper.worksite.LateBoundWorksiteServiceItems()
-    private val runtimeValidator = ArcFarmsRuntimeValidator(regionGateway, { economy.available }, fixedCropJournal, mineJournal)
     private val enterprise = WorksiteEnterpriseService(
         { settings }, debug, clock, economy, ::persistAsync, SupervisedEnterpriseMoneyTasks(lifecycleTaskSupervisor),
     )
@@ -241,7 +241,6 @@ class ArcFarmsService(
         }
     }
     private fun startActivatedRuntime() {
-        runtimeValidator.validateRuntime(settings)
         runtimeValidator.validateLocations(settings, farm.pointService.load())
         minePointService.load()
         minePointAdmin.validate(settings.mines)

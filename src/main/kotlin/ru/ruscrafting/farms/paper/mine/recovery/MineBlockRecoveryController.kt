@@ -39,7 +39,8 @@ internal class MineBlockRecoveryController(
         keyOf = PendingMineBlock::positionKey,
         restoreAtOf = PendingMineBlock::restoreAt,
     )
-    private var queueInitialized = false
+    @Volatile private var closing = false
+    @Volatile private var queueToken: RuntimeTaskSupervisor.Token? = null
     private var queueCapture: CompletableFuture<Unit>? = null
     private var knownJournalCount: Int? = null
 
@@ -88,7 +89,7 @@ internal class MineBlockRecoveryController(
 
     /** Runs recovery-owned world/state work on the Paper thread while active. */
     fun runOnMain(task: () -> Unit): Boolean =
-        tasks.runSync(tasks.lifecycleToken(), task)
+        !closing && tasks.runSync(tasks.lifecycleToken(), task)
 
     fun prepare(
         record: PendingMineBlock,
@@ -325,7 +326,7 @@ internal class MineBlockRecoveryController(
         if (record.temporaryMaterial != Material.AIR.name && world != null && world.isChunkLoaded(record.x shr 4, record.z shr 4) &&
             record.positionKey !in inFlightPositions) {
             restoreNow(world.getBlockAt(record.x, record.y, record.z))
-        } else {
+        } else if (!closing) {
             queue.schedule(record.copy(restoreAt = clock().coerceAtLeast(1L)))
         }
     }
@@ -381,11 +382,16 @@ internal class MineBlockRecoveryController(
         queue.clear()
         queueCapture?.cancel(false)
         queueCapture = null
-        queueInitialized = false
+        queueToken = null
         knownJournalCount = null
     }
 
     override fun cleanup(reason: String) {
+        if (reason == "plugin_close") {
+            // The supervisor is already stopped. Only drain work captured before shutdown.
+            closing = true
+            queueToken = null
+        }
         state.log(Level.INFO, "Mine recovery cleanup started reason=$reason pending=${journal.pendingCount()} inFlight=${pendingResults.size}")
         cancelPending()
         // Keep the durable journal authoritative across shutdown. A bounded
@@ -397,7 +403,7 @@ internal class MineBlockRecoveryController(
         queue.clear()
         queueCapture?.cancel(false)
         queueCapture = null
-        queueInitialized = false
+        queueToken = null
         knownJournalCount = null
         state.log(Level.INFO, "Mine recovery cleanup completed reason=$reason processed=$processed " +
             "remaining=${journal.pendingCount()}")
@@ -411,11 +417,12 @@ internal class MineBlockRecoveryController(
     }
 
     private fun ensureQueue() {
+        if (closing) return
         val count = journal.pendingCount()
-        if (queueCapture?.isDone == false || queueInitialized && knownJournalCount == count) return
+        if (queueCapture?.isDone == false || queueToken != null && knownJournalCount == count) return
         val snapshot = journal.recordsView().iterator()
         val token = tasks.lifecycleToken()
-        queueInitialized = true
+        queueToken = token
         knownJournalCount = count
         queueCapture = tasks.capture(token, { true }) {
             if (snapshot.hasNext()) {
@@ -472,13 +479,16 @@ internal class MineBlockRecoveryController(
         if (record.id in admittedMiningBreaks) return
         if (!retiringRecords.add(record.id)) return
         miningRestoreNotBefore.remove(record.id)
+        val retryToken = queueToken
         journal.remove(record.id).whenComplete { _, failure ->
             retiringRecords.remove(record.id)
             if (failure != null) {
-                val retry = record.copy(restoreAt = retryAt(clock()))
-                runCatching {
-                    val token = tasks.lifecycleToken()
-                    tasks.runSync(token) { queue.schedule(retry) }
+                // A failed remove leaves the durable record intact. Never acquire a new scope on the writer thread.
+                if (!closing && retryToken != null) {
+                    val retry = record.copy(restoreAt = retryAt(clock()))
+                    runCatching {
+                        tasks.runSync(retryToken) { if (!closing) queue.schedule(retry) }
+                    }.exceptionOrNull()?.let(failure::addSuppressed)
                 }
                 state.log(Level.SEVERE, "Could not retire $reason mine journal record ${record.id}", failure)
             } else {

@@ -172,12 +172,13 @@ class FarmPerkControllerMockBukkitTest : FunSpec({
             PlainTextComponentSerializer.plainText().serialize(it)
         }
         speedLore.contains("+60%") shouldBe true
-        controller.replace(mapOf(player.uniqueId to FarmPlayerPerks(
-            weekStartEpochDay = 107,
-            activeUntil = FarmPerkType.entries.associateWith { now + 1_000 },
-        )))
+        val allPerks = FarmPerkType.entries.associateWith { now + 1_000 }
+        val standardPerks = allPerks - FarmPerkType.IRON_FARMER - FarmPerkType.SKY_COURIER
+        controller.replace(mapOf(player.uniqueId to FarmPlayerPerks(107, activeUntil = standardPerks)))
         every { port.players(runtime.region) } returns listOf(player)
-        every { port.hasAccess(player, zone.permission) } returns true
+        val permission = zone.permission
+        var allowed = true
+        every { port.hasAccess(player, permission) } answers { allowed }
         every { port.allowInteraction(any(), any()) } returns true
         player.foodLevel = 2
         player.saturation = 0f
@@ -203,13 +204,34 @@ class FarmPerkControllerMockBukkitTest : FunSpec({
         player.getPotionEffect(stronger.type) shouldBe stronger
         player.getPotionEffect(longer.type) shouldBe longer
         effects.keys.forEach(player::removePotionEffect)
-        every { port.hasAccess(player, zone.permission) } returns false
+
+        val iron = mapOf(
+            org.bukkit.potion.PotionEffectType.STRENGTH to 2,
+            org.bukkit.potion.PotionEffectType.RESISTANCE to 2,
+        )
+        val courier = mapOf(
+            org.bukkit.potion.PotionEffectType.SPEED to 4,
+            org.bukkit.potion.PotionEffectType.SLOW_FALLING to 0,
+        )
+        for ((type, expected) in mapOf(FarmPerkType.IRON_FARMER to iron, FarmPerkType.SKY_COURIER to courier)) {
+            val active = mapOf(type to allPerks.getValue(type))
+            controller.replace(mapOf(player.uniqueId to FarmPlayerPerks(107, activeUntil = active)))
+            controller.tick(runtime)
+            player.activePotionEffects.associate { it.type to it.amplifier } shouldBe expected
+            expected.keys.forEach(player::removePotionEffect)
+        }
+        controller.replace(mapOf(player.uniqueId to FarmPlayerPerks(107, activeUntil = allPerks)))
         controller.tick(runtime)
-        effects.keys.forEach { player.getPotionEffect(it) shouldBe null }
-        every { port.hasAccess(player, zone.permission) } returns true
+        val combined = effects + iron + courier
+        combined.forEach { (type, amplifier) -> player.getPotionEffect(type)?.amplifier shouldBe amplifier }
+        combined.keys.forEach(player::removePotionEffect)
+        allowed = false
+        controller.tick(runtime)
+        combined.keys.forEach { player.getPotionEffect(it) shouldBe null }
+        allowed = true
         now += 1_001
         controller.tick(runtime)
-        effects.keys.forEach { player.getPotionEffect(it) shouldBe null }
+        combined.keys.forEach { player.getPotionEffect(it) shouldBe null }
         controller.rewardMultiplier(player.uniqueId, 75) shouldBe 100
 
     }

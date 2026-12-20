@@ -304,7 +304,7 @@ class ArcFarmsArchitectureContractTest : FunSpec({
             "restoreMineBlocks",
         ).forEach { forbidden -> source.contains(forbidden) shouldBe false }
         source.contains("private val worksites = WorksiteModuleRegistry(listOf(farm.module, lumbermillModule, mineModule))") shouldBe true
-        source.contains("private val runtimeValidator = ArcFarmsRuntimeValidator") shouldBe true
+        source.contains("private val runtimeValidator: ArcFarmsRuntimeValidator") shouldBe true
         source.contains("private val worksiteAdapter = PaperWorksiteAdapter") shouldBe true
         source.contains("lumbermillController.onBreak") shouldBe false
         source.contains("lumbermillController.onInteract") shouldBe false

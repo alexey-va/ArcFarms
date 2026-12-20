@@ -172,6 +172,7 @@ open class ArcFarmsPlugin : JavaPlugin() {
     }
 
     private fun activate(lifecycle: PaperPluginRuntime, prepared: Prepared) {
+        var pendingMenus: ArcFarmsMenuPlatform? = null
         try {
             settings = prepared.settings
             locale = prepared.locale
@@ -214,10 +215,14 @@ open class ArcFarmsPlugin : JavaPlugin() {
                 !settings.farmScoreboard.enabled || settings.farmScoreboard.provider != FarmScoreboardProvider.TAB ||
                     server.pluginManager.isPluginEnabled("PlaceholderAPI"),
             ) { "PlaceholderAPI is required when ui.farm-scoreboard.provider is TAB" }
+            // Reject invalid worlds and configuration before opening gameplay listeners or displays.
+            val economy = resolveEconomy(settings)
+            val runtimeValidator = ArcFarmsRuntimeValidator(regionGateway, { economy.available }, fixedCropStore, mineStore)
+            runtimeValidator.validateRuntime(settings)
             val backendTransfer = lifecycle.own(BungeeBackendTransfer(this) { failure ->
                 logger.log(Level.WARNING, "ArcFarms backend transfer send failed", failure)
             }).also { transfer = it }
-            val menuPlatform = ArcFarmsMenuPlatform(this, prepared = prepared.menus)
+            val menuPlatform = ArcFarmsMenuPlatform(this, prepared = prepared.menus).also { pendingMenus = it }
             val sidebar = requireNotNull(server.servicesManager.load(ArcSidebarService::class.java)) {
                 "ARC shared sidebar service is unavailable"
             }.register(
@@ -258,7 +263,8 @@ open class ArcFarmsPlugin : JavaPlugin() {
                 transfer = backendTransfer,
                 debug = debug,
                 regionGateway = regionGateway,
-                economy = resolveEconomy(settings),
+                economy = economy,
+                runtimeValidator = runtimeValidator,
                 menus = menuPlatform,
                 mineLift = mineLift,
                 sidebar = sidebar,
@@ -278,6 +284,7 @@ open class ArcFarmsPlugin : JavaPlugin() {
             val activeMenu = ArcFarmsMenu(menuPlatform, activeService, locale) { settings }
             menu = activeMenu
             lifecycle.own(activeMenu)
+            pendingMenus = null
             val command = ArcFarmsCommand(activeService, locale, activeMenu, ::reloadPlugin)
             requireNotNull(getCommand("arcfarms")).apply {
                 setExecutor(command)
@@ -320,6 +327,8 @@ open class ArcFarmsPlugin : JavaPlugin() {
                     "redisConnected=${redis?.isConnected() ?: false}",
             )
         } catch (failure: Throwable) {
+            // The menu owns the platform only after service startup succeeds.
+            pendingMenus?.let { runCatching(it::close).exceptionOrNull()?.let(failure::addSuppressed) }
             failStartup(lifecycle, failure)
         }
     }
