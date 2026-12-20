@@ -51,9 +51,9 @@ internal class MineExpeditionController(
     private val clock: () -> Long,
     private val tasks: WorksiteTaskPort? = null,
     private val lift: ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess? = null,
+    private val markers: MineExpeditionMarkers = MineExpeditionMarkers(plugin),
 ) : MineExpeditionGates {
     private val announced = mutableMapOf<String, String>()
-    private val markers = MineExpeditionMarkers(plugin)
     private val factoryPresentation=MineFactoryPresentation(plugin,markers)
     private val editor = tasks?.let { MineFurnishingEditor(plugin,it,locale,world::allScenes,markers) }
     private val actions = MineExpeditionActions(plugin, locale)

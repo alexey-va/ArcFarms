@@ -21,6 +21,8 @@ import ru.ruscrafting.farms.paper.worksite.quaternionDot
 internal class MineExpeditionMarkers(
     private val plugin: Plugin,
     keyName: String = "mine_expedition_control",
+    private var renderer: PaperPacketDisplays? = null,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     data class Target(val id: String, val location: Location, val material: Material, val label: Component,
         val block: Boolean = false, val model: String? = null, val modelScale: Float = 1f, val glowing: Boolean = true,
@@ -34,7 +36,6 @@ internal class MineExpeditionMarkers(
         val hiddenMotionUntil: MutableMap<String, Long> = mutableMapOf())
     private val key = NamespacedKey(plugin, keyName)
     private val markers = linkedMapOf<String, Marker>()
-    private var renderer: PaperPacketDisplays? = null
     private fun renderer() = renderer ?: PaperPacketDisplays(plugin, "mine-expedition-markers").also { renderer = it }
 
     fun identity(entity: Entity): String? = entity.persistentDataContainer.get(key, PersistentDataType.STRING)
@@ -51,15 +52,17 @@ internal class MineExpeditionMarkers(
     fun reconcile(scope: String, targets: List<Target>) {
         val expected = targets.mapTo(hashSetOf()) { "$scope/${it.id}" }
         markers.keys.filter { it.startsWith("$scope/") && it !in expected }.forEach(::remove)
-        val deadline=System.nanoTime()+2_000_000L
-        var spawned=0
+        val deadline = nanoTime() + 2_000_000L
+        var spawned = 0
         for (target in targets) {
             val id = "$scope/${target.id}"
             val old = markers[id]
             if (old == null || !old.hitbox.isValid || old.target.material != target.material ||
                 old.target.interactive != target.interactive || old.target.block != target.block || old.target.model != target.model || old.target.modelScale != target.modelScale || old.target.yaw != target.yaw || old.target.location != target.location) {
-                if(spawned>=2 || System.nanoTime()>deadline) continue
-                remove(id); markers[id] = spawn(id, target);spawned++
+                if (spawned >= 2 || nanoTime() > deadline) continue
+                remove(id)
+                markers[id] = spawn(id, target)
+                spawned++
             } else {
                 if (old.target.label != target.label) old.label.text(target.label)
                 if (old.target.glowing != target.glowing) {
