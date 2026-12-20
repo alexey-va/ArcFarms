@@ -14,7 +14,11 @@ TEST_TIMEOUT=90000 bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugw
 The disposable server binds to 127.0.0.1:25565 under `build/plugwright`.
 Run local Paper suites sequentially. The inventory fixture follows an ordinary
 player from the Farm button to the saved travel point. The command scenario
-checks public help, staff access and console-only diagnostics.
+checks public help, staff access and console-only diagnostics. A second player
+reloads ArcFarms while the worker holds obsolete worksite equipment in storage
+and the offhand. Denied reloads must be harmless. A successful reload must
+clear only ArcFarms items, preserve personal stacks across reconnect and
+finish without a failed sawmill save.
 
 The farm scenario performs preparation with a hoe, planting, mandatory weed
 care, harvesting, carrying a crate on foot, and mounted food delivery. It

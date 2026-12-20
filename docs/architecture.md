@@ -323,7 +323,7 @@ room pipeline.
 - File, Redis, database and expensive scans do not block the Paper thread.
 - State snapshots are submitted through `CoalescingAsyncWriter`; gameplay,
   clicks and admin event routes never wait for the file writer. Reload and
-  shutdown are the only blocking full-state flush boundaries.
+  shutdown await full-state writes asynchronously.
 - Reward-ledger mutations are serialized. Enqueue and claim effects wait for a
   successful durability future; a lifecycle boundary restores an in-flight
   claim to pending before its final flush.
@@ -345,10 +345,12 @@ room pipeline.
   worksite objects and tasks alive; open owned menus are redrawn after commit.
   Structural zone and timer changes validate the candidate, invalidate the old
   epoch, clean up features, replace runtime, reconcile loaded state, then
-  activate tasks. Validation failures leave the complete old generation usable;
-  failures after mutation trigger snapshot rollback, and a failed rollback disables
-  the plugin instead of exposing a mixed generation. Any unconfirmed live-state
-  write failure likewise fail-stops the plugin without publishing candidate settings.
+  activate tasks. Replacement modules that request persistence during activation
+  share one final snapshot. The reload reply and pending reward replay both
+  wait for its acknowledgement. Cleanup and rollback cannot claim that receipt.
+  Validation failures leave the old generation usable. Activation failures
+  before the write restore the previous snapshot. A failed rollback or an
+  unconfirmed final write disables the plugin without reporting success.
 - Zero players pauses progress but never resets a goal.
 - Cleanup and reconciliation are safe to repeat after partial failure.
 - Collections, coordinates, entity counts, commands and recovery work are

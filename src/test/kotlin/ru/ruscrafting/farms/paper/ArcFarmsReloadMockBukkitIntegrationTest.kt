@@ -1,9 +1,9 @@
 package ru.ruscrafting.farms.paper
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import io.kotest.assertions.withClue
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
@@ -11,41 +11,137 @@ import io.mockk.mockk
 import io.mockk.mockkConstructor
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
+import io.mockk.verify
+import io.mockk.verifyOrder
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Horse
+import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerInteractEntityEvent
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import ru.arc.config.Config
-import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PaperPacketDisplays
-import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReady
-import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReload
-import ru.ruscrafting.farms.paper.fixtures.drainFarmsPlugin
-import ru.ruscrafting.farms.paper.fixtures.mockFarmPacketTextDisplay
+import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.MessageKey
 import ru.ruscrafting.farms.domain.ArcFarmsState
 import ru.ruscrafting.farms.domain.FarmDeliveryRoute
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
+import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.domain.FarmRouteState
 import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.FarmSpecialIncidentState
-import ru.ruscrafting.farms.domain.FarmPointPosition
-import ru.ruscrafting.farms.persistence.ArcFarmsStateRepository
-import ru.ruscrafting.farms.persistence.FarmRouteRepository
-import ru.ruscrafting.farms.paper.platform.PaperFarmTextDisplayRenderer
+import ru.ruscrafting.farms.paper.farm.FarmComponentGraph
+import ru.ruscrafting.farms.paper.fixtures.awaitFarmsCondition
+import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReady
+import ru.ruscrafting.farms.paper.fixtures.awaitFarmsReload
+import ru.ruscrafting.farms.paper.fixtures.awaitFarmsStorageIdle
+import ru.ruscrafting.farms.paper.fixtures.drainFarmsPlugin
+import ru.ruscrafting.farms.paper.fixtures.mockFarmPacketTextDisplay
+import ru.ruscrafting.farms.paper.lumber.LumbermillVersionedModule
 import ru.ruscrafting.farms.paper.platform.PaperFarmMobDespawnPolicy
 import ru.ruscrafting.farms.paper.platform.PaperFarmRouteChunkLoader
+import ru.ruscrafting.farms.paper.platform.PaperFarmTextDisplayRenderer
+import ru.ruscrafting.farms.paper.worksite.WorksitePlayerReleaseReason
+import ru.ruscrafting.farms.persistence.ArcFarmsStateRepository
+import ru.ruscrafting.farms.persistence.FarmRouteRepository
 import java.io.InputStreamReader
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 
 /** Exercises the real plugin command -> config -> ArcFarmsService.reload lifecycle. */
 class ArcFarmsReloadMockBukkitIntegrationTest : FunSpec({
+    listOf(
+        "reload waits for the replacement sawmill to commit before reporting success" to false,
+        "an unconfirmed replacement sawmill write stops the service instead of completing reload" to true,
+    ).forEach { (scenario, failWrite) ->
+        test(scenario) {
+            withSawmill { paper, plugin, service ->
+                val receipt = CompletableFuture<Unit>()
+                val rewards = (privateProperty(service, "farm") as FarmComponentGraph).rewards
+                mockkObject(rewards)
+                var swapping = false
+                val writes = mutableListOf<ArcFarmsState>()
+                val repository = privateProperty(service, "stateRepository") as ArcFarmsStateRepository
+                mockkObject(repository)
+                every { repository.saveAsync(any()) } answers {
+                    // Keep the original snapshot durable. Hold only the new generation.
+                    if (!swapping) callOriginal() else {
+                        writes += firstArg<ArcFarmsState>()
+                        receipt
+                    }
+                }
+                val candidate = ArcFarmsConfig.load(plugin.dataFolder.toPath())
+                val reload = service.reload(candidate) { swapping = true }
+                try {
+                    paper.awaitFarmsCondition("replacement sawmill save") { writes.isNotEmpty() || reload.isDone }
+                    paper.performTicks(2)
+                    if (reload.isCompletedExceptionally) reload.join()
+                    writes.size shouldBe 1
+                    val sawmill = privateProperty(service, "lumbermillModule") as LumbermillVersionedModule
+                    sawmill.states().size shouldBe 1
+                    writes.single().lumbermills shouldBe sawmill.states()
+                    service.sawmillSnapshot()["pending"] shouldBe true
+                    verify(exactly = 0) { rewards.deliverPending(any<Collection<Player>>()) }
+                    reload.isDone shouldBe false
+                } finally {
+                    swapping = false
+                    // Complete from a worker, like the file writer, even if an assertion fails.
+                    CompletableFuture.runAsync {
+                        if (failWrite) receipt.completeExceptionally(IllegalStateException("fixture write failed"))
+                        else receipt.complete(Unit)
+                    }
+                }
+                paper.awaitFarmsCondition("reload result") { reload.isDone }
+                if (failWrite) {
+                    val failure = reload.handle { _, error -> error }.join()
+                    generateSequence(failure) { it.cause }.any { it is ArcFarmsAmbiguousLiveReloadException } shouldBe true
+                    service.isOperational() shouldBe false
+                } else {
+                    reload.join()
+                    service.sawmillSnapshot()["pending"] shouldBe false
+                    service.isOperational() shouldBe true
+                }
+                paper.performTicks(2)
+                verify(exactly = if (failWrite) 0 else 1) { rewards.deliverPending(any<Collection<Player>>()) }
+            }
+        }
+    }
+
+    test("a failed activation restores the previous generation without writing the rejected one") {
+        withSawmill { paper, plugin, service ->
+            val previous = privateProperty(service, "settings") as ArcFarmsConfig
+            val candidate = ArcFarmsConfig.load(plugin.dataFolder.toPath())
+            val registry = privateProperty(service, "worksites") as WorksiteModuleRegistry
+            val repository = privateProperty(service, "stateRepository") as ArcFarmsStateRepository
+            val published = mutableListOf<ArcFarmsConfig>()
+            val rejected = IllegalStateException("activation refused after sawmill startup")
+            var candidateWrites = 0
+            mockkObject(registry, repository)
+            every { registry.activateLoadedState() } answers {
+                callOriginal()
+                if (published.last() === candidate) throw rejected
+            }
+            every { repository.saveAsync(any()) } answers {
+                if (published.lastOrNull() === candidate) candidateWrites++
+                callOriginal()
+            }
+            val reload = service.reload(candidate) { published += it }
+            paper.awaitFarmsCondition("rollback") { reload.isDone }
+            val failure = reload.handle { _, error -> error }.join()
+            generateSequence(failure) { it.cause }.any { it === rejected } shouldBe true
+            published shouldBe listOf(candidate, previous)
+            candidateWrites shouldBe 0
+            service.isOperational() shouldBe true
+            paper.awaitFarmsCondition("restored sawmill") { service.sawmillSnapshot()["pending"] == false }
+        }
+    }
+
     test("food delivery runtime, participant gear and HUD survive hot reload") {
         val paper = MockBukkitTestRuntime.open()
         try {
@@ -87,6 +183,8 @@ class ArcFarmsReloadMockBukkitIntegrationTest : FunSpec({
             paper.performTicks(25)
 
             val service = privateProperty(plugin, "service") as ArcFarmsService
+            val registry = privateProperty(service, "worksites") as WorksiteModuleRegistry
+            mockkObject(registry)
             val runtimeBefore = runtime(service)
             val stateBefore = privateProperty(runtimeBefore, "state") as FarmShiftState
             stateBefore.phase shouldBe FarmPhase.INCIDENT
@@ -133,6 +231,10 @@ class ArcFarmsReloadMockBukkitIntegrationTest : FunSpec({
                 .serialize((privateProperty(plugin, "locale") as ArcFarmsLocale).render(MessageKey.RELOAD_OK))
             withClue(reloadMessages) { reloadMessages.contains(expectedReloadMessage) shouldBe true }
 
+            verifyOrder {
+                registry.releasePlayer(participant, WorksitePlayerReleaseReason.RELOAD)
+                registry.beforeReload("reload")
+            }
             val runtimeAfter = runtime(service)
             runtimeAfter shouldBe runtimeBefore
             val stateAfter = privateProperty(runtimeAfter, "state") as FarmShiftState
@@ -190,6 +292,32 @@ class ArcFarmsReloadMockBukkitIntegrationTest : FunSpec({
         }
     }
 })
+
+private fun withSawmill(test: (MockBukkitTestRuntime, ArcFarmsPlugin, ArcFarmsService) -> Unit) {
+    val paper = MockBukkitTestRuntime.open()
+    try {
+        paper.installArcSidebarHost()
+        paper.server.addSimpleWorld("sp11")
+        paper.server.addSimpleWorld("world")
+        paper.server.addSimpleWorld("rc_atelier_cedar_sawmill")
+        val plugin = paper.server.pluginManager.loadPlugin(ArcFarmsPlugin::class.java) as ArcFarmsPlugin
+        prepareReloadData(plugin.dataFolder.toPath())
+        mockkConstructor(FarmContractSceneManager::class)
+        every { anyConstructed<FarmContractSceneManager>().ensure(any()) } just Runs
+        paper.server.pluginManager.enablePlugin(plugin)
+        paper.awaitFarmsReady(plugin)
+        val service = privateProperty(plugin, "service") as ArcFarmsService
+        paper.awaitFarmsCondition("initial sawmill commit") { service.sawmillSnapshot()["pending"] == false }
+        // Startup also schedules a reward replay for the next tick.
+        paper.performTicks(2)
+        paper.awaitFarmsStorageIdle(plugin)
+        test(paper, plugin, service)
+    } finally {
+        paper.use {
+            try { it.drainFarmsPlugin() } finally { unmockkAll() }
+        }
+    }
+}
 
 private fun setLocaleValue(dataRoot: Path, path: String, value: String) {
     listOf("lang/ru.yml", "lang/en.yml").forEach { file ->

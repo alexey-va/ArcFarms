@@ -222,8 +222,7 @@ class ArcFarmsService internal constructor(
     @Volatile private var started = false
     @Volatile private var closed = false
     private var stateSafeToPersist = false
-    private var persistenceSuspended = false
-    private var persistenceRequestedWhileSuspended = false
+    private var reloadWrites: ArcFarmsReloadWrites? = null
     private var seederVisualTick = 0L
     private val reloadTasks = LifecycleTaskScope()
     private var reloadPending = false
@@ -262,9 +261,7 @@ class ArcFarmsService internal constructor(
         stateSafeToPersist = true
         started = true
         if (persisted != loaded || enterpriseChanged) persistAsync()
-        lifecycleTaskSupervisor.runLater(1L) {
-            if (isOperational()) farm.rewards.deliverPending(Bukkit.getOnlinePlayers())
-        }
+        schedulePendingRewards()
         plugin.logger.info(
             "ArcFarms ready: ${farm.runtimes.size} farm, ${lumbermillModule.zoneCount} lumbermill, ${mineModule.zoneCount} mine zones; " +
                 "${mineModule.pendingBlockCount} pending mine blocks",
@@ -294,35 +291,33 @@ class ArcFarmsService internal constructor(
                     // Gameplay continues while disk is busy. Never publish a runtime from an older state.
                     if (snapshotState() != snapshot) return@callSync commitCurrent()
                     val previous = settings
-                    persistenceSuspended = true
-                    persistenceRequestedWhileSuspended = false
-                    publishSettings(candidate)
+                    val writes = ArcFarmsReloadWrites()
+                    reloadWrites = writes
                     try {
+                        publishSettings(candidate)
                         stopTasks()
                         lifecycleTaskSupervisor.restart()
-                        val enterpriseChanged = reconfigureRuntime(candidate, reconciledSnapshot, "reload")
-                        val acknowledged = if (enterpriseChanged || reconciledSnapshot != snapshot)
-                            stateRepository.saveAsync(snapshotState()) else CompletableFuture.completedFuture(Unit)
-                        persistenceSuspended = false
-                        if (persistenceRequestedWhileSuspended) {
-                            persistenceRequestedWhileSuspended = false
-                            persistAsync()
-                        }
+                        val enterpriseChanged = reconfigureRuntime(candidate, reconciledSnapshot, "reload", writes)
+                        reloadWrites = null
+                        val acknowledged = writes.commit(enterpriseChanged || reconciledSnapshot != snapshot, ::persistAsync)
                         acknowledged.handle { _, failure -> failure }.thenCompose { failure -> reloadTasks.callSync(token) {
                             if (failure != null) {
                                 stateSafeToPersist = false
                                 started = false
                                 throw ArcFarmsAmbiguousLiveReloadException(failure)
                             }
+                            schedulePendingRewards()
                             plugin.logger.info("ArcFarms reloaded with ${farm.runtimes.size + lumbermillModule.zoneCount + mineModule.zoneCount} zones")
                         } }
                     } catch (failure: Exception) {
                         plugin.logger.log(Level.SEVERE, "ArcFarms reload failed after runtime mutation; restoring the previous runtime", failure)
-                        publishSettings(previous)
+                        reloadWrites = writes
                         val rollback = runCatching {
                             stopTasks()
                             lifecycleTaskSupervisor.restart()
+                            publishSettings(previous)
                             reconfigureRuntime(previous, snapshot, "reload_rollback")
+                            schedulePendingRewards()
                         }
                         if (rollback.isFailure) {
                             stateSafeToPersist = false
@@ -330,8 +325,8 @@ class ArcFarmsService internal constructor(
                             failure.addSuppressed(requireNotNull(rollback.exceptionOrNull()))
                             plugin.logger.log(Level.SEVERE, "ArcFarms reload rollback failed; the plugin must be disabled", rollback.exceptionOrNull())
                         }
-                        persistenceRequestedWhileSuspended = false
-                        persistenceSuspended = false
+                        reloadWrites = null
+                        writes.abort(failure)
                         CompletableFuture.failedFuture(failure)
                     }
                 }.thenCompose { it }
@@ -349,21 +344,25 @@ class ArcFarmsService internal constructor(
         farm.module.updatePlayerTimes()
     }
 
-    private fun reconfigureRuntime(candidate: ArcFarmsConfig, snapshot: ArcFarmsState, reason: String): Boolean {
+    private fun reconfigureRuntime(
+        candidate: ArcFarmsConfig, snapshot: ArcFarmsState, reason: String, writes: ArcFarmsReloadWrites? = null,
+    ): Boolean {
         worksiteEvents.release(Bukkit.getOnlinePlayers(), WorksitePlayerReleaseReason.RELOAD)
         worksites.beforeReload(reason)
         settings = candidate
         var enterpriseChanged = enterprise.replace(snapshot.worksiteEnterprise)
         reconfigure(snapshot)
         enterpriseChanged = enterprise.reconcileFarms(farm.runtimes.snapshot()) || enterpriseChanged
-        if (enterpriseChanged) persistenceRequestedWhileSuspended = true
-        worksites.activateLoadedState()
+        if (writes == null) worksites.activateLoadedState() else writes.activate(worksites::activateLoadedState)
         startTasks()
         refreshPresentation()
+        return enterpriseChanged
+    }
+
+    private fun schedulePendingRewards() {
         lifecycleTaskSupervisor.runLater(1L) {
             if (isOperational()) farm.rewards.deliverPending(Bukkit.getOnlinePlayers())
         }
-        return enterpriseChanged
     }
 
     fun onBreakLowest(event: BlockBreakEvent) {
@@ -442,7 +441,7 @@ class ArcFarmsService internal constructor(
         farm.worldAdmin.unmanageSelection(player, zoneId)
 
     internal fun adminStatus() = ArcFarmsAdminStatus(
-        ready = isOperational() && !reloadPending && !persistenceSuspended,
+        ready = isOperational() && !reloadPending && reloadWrites == null,
         farms = farm.runtimes.size,
         mines = mineModule.zoneCount,
         storage = stateRepository.health(),
@@ -454,7 +453,7 @@ class ArcFarmsService internal constructor(
         add("ArcFarms build=${plugin.pluginMeta.version} ready=${status.ready} server=${settings.serverId} " +
             "reloading=$reloadPending network_enabled=${settings.network.enabled} workday_enabled=${settings.network.workdayEnabled} " +
             "workday=${workday()?.cycle ?: "unavailable"} editing=${farm.worldAdmin.hasEditingSessions}")
-        add(status.storageDiagnostics(persistenceSuspended))
+        add(status.storageDiagnostics(reloadWrites != null))
         add("farms=${status.farms} mines=${status.mines} mine_pending_blocks=${mineModule.pendingBlockCount} " +
             "lumber_phase=${lumbermillModule.states().values.firstOrNull()?.phase ?: "unavailable"}")
         addAll(farm.debugZones(zone))
@@ -721,10 +720,7 @@ class ArcFarmsService internal constructor(
     }
 
     private fun persistAsync(): CompletableFuture<Unit> {
-        if (persistenceSuspended) {
-            persistenceRequestedWhileSuspended = true
-            return CompletableFuture.failedFuture(IllegalStateException("ArcFarms persistence is suspended during reload"))
-        }
+        reloadWrites?.let { return it.request() }
         val startedAt = System.nanoTime()
         return runCatching {
             val snapshot = snapshotState()

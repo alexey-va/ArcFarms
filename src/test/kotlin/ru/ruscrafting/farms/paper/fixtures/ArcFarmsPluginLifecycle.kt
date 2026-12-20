@@ -31,7 +31,7 @@ internal fun MockBukkitTestRuntime.drainFarmsPlugin() {
     drain.join() // Already complete; preserve exceptional terminal outcomes.
 }
 
-private fun MockBukkitTestRuntime.awaitFarmsCondition(label: String, ready: () -> Boolean) {
+internal fun MockBukkitTestRuntime.awaitFarmsCondition(label: String, ready: () -> Boolean) {
     val deadline = System.nanoTime() + 10_000_000_000L
     while (!ready()) {
         check(System.nanoTime() < deadline) { "Timed out waiting for ArcFarms $label" }

@@ -110,15 +110,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
         source.contains("private val worksiteAdapter = PaperWorksiteAdapter") shouldBe true
     }
 
-    test("reload releases players from temporary worksite scenes before replacing runtimes") {
-        val service = Files.readString(servicePath)
-        val reconfigure = service.substringAfter("private fun reconfigureRuntime(").substringBefore("fun onBreakLowest(")
-
-        val release = reconfigure.indexOf("worksiteEvents.release(Bukkit.getOnlinePlayers(), WorksitePlayerReleaseReason.RELOAD)")
-        val beforeReload = reconfigure.indexOf("worksites.beforeReload(reason)")
-        (release >= 0 && release < beforeReload) shouldBe true
-    }
-
     test("gameplay code cannot schedule directly through Bukkit") {
         val productionRoot = repositoryRoot.resolve("src/main/kotlin")
         val offenders = Files.walk(productionRoot).use { paths ->
@@ -339,21 +330,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
                     .noneMatch { Files.readString(it).contains(forbiddenType) } shouldBe true
             }
         }
-        listOf(
-            "FarmBlockPassability.kt",
-            "FarmBlockDataDecoder.kt",
-            "FarmTextDisplayRenderer.kt",
-            "FarmMobDespawnPolicy.kt",
-            "FarmVehiclePassengerControl.kt",
-        ).forEach { filename ->
-            Files.exists(repositoryRoot.resolve("src/main/kotlin/ru/ruscrafting/farms/paper/platform/$filename")) shouldBe true
-        }
-        Files.exists(repositoryRoot.resolve(
-            "src/main/kotlin/ru/ruscrafting/farms/paper/farm/care/mole/MoleBurrowChunkRetention.kt",
-        )) shouldBe true
-        Files.exists(repositoryRoot.resolve(
-            "src/test/kotlin/ru/ruscrafting/farms/paper/fixtures/MockBukkitFarmPaperPorts.kt",
-        )) shouldBe true
     }
 
     test("farm follows the shared worksite contract and has one runtime collection owner") {
