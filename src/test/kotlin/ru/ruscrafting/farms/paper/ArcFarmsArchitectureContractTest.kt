@@ -26,9 +26,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
     val lumberVersionedPath = repositoryRoot.resolve(
         "src/main/kotlin/ru/ruscrafting/farms/paper/lumber/LumbermillVersionedModule.kt",
     )
-    val mineVersionedPath = repositoryRoot.resolve(
-        "src/main/kotlin/ru/ruscrafting/farms/paper/mine/MineVersionedModule.kt",
-    )
     val enterpriseKernelPath = repositoryRoot.resolve(
         "src/main/kotlin/ru/ruscrafting/farms/domain/enterprise/WorksiteEnterprise.kt",
     )
@@ -234,16 +231,6 @@ class ArcFarmsArchitectureContractTest : FunSpec({
             "recordCompletion(", "rewardGrants", "WorkShiftCompletedEvent(", "createExplosion(").forEach { forbidden ->
             sources.contains(forbidden) shouldBe false
         }
-    }
-
-    test("the versioned mine wires the V2 graph, reward grants and damage handling") {
-        val versioned = Files.readString(mineVersionedPath)
-
-        versioned.contains("if (engineVersion == 2)") shouldBe true
-        versioned.contains("MineComponentGraph(") shouldBe true
-        versioned.contains("rewardGrants = rewardGrants") shouldBe true
-        versioned.contains("WorksiteEntityDamageHandler") shouldBe true
-        versioned.contains("override fun onEntityDamage(event: EntityDamageEvent)") shouldBe true
     }
 
     test("shared sidebar boundary never invokes a Kotlin default-argument bridge across plugins") {

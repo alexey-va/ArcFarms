@@ -4,17 +4,26 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.verify
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.NamespacedKey
 import org.bukkit.block.BlockFace
+import org.bukkit.damage.DamageSource
+import org.bukkit.damage.DamageType
+import org.bukkit.entity.Chicken
 import org.bukkit.entity.Player
 import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
+import org.bukkit.event.entity.EntityDamageEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
+import org.bukkit.persistence.PersistentDataType
+import org.bukkit.plugin.Plugin
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.ruscrafting.farms.config.MineZoneSettings
 import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.domain.FarmRewardLedgerSnapshot
 import ru.ruscrafting.farms.domain.MineIncidentType
@@ -22,8 +31,11 @@ import ru.ruscrafting.farms.domain.MinePhase
 import ru.ruscrafting.farms.domain.MineShiftState
 import ru.ruscrafting.farms.domain.PendingFarmReward
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
+import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.CuboidRegionGateway
 import ru.ruscrafting.farms.paper.MineBlockEffects
+import ru.ruscrafting.farms.paper.WorksiteModuleRegistry
+import ru.ruscrafting.farms.paper.WorksiteRuntimePort
 import ru.ruscrafting.farms.paper.mine.extraction.MineCartEffects
 import ru.ruscrafting.farms.paper.mine.extraction.MineExtractionRoute
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
@@ -105,6 +117,35 @@ class MineV2FullFlowMockBukkitIntegrationTest : FunSpec({
         verify(exactly = 1) { port.recordCompletion(ActivityKind.MINE, any()) }
     }
 
+    test("the versioned mine protects its crank anchor from damage without protecting unrelated chickens") {
+        val world = paper.server.addSimpleWorld("world")
+        val plugin = paper.createSimplePlugin("ExpeditionProtection")
+        val settings = mineV2Settings()
+        val module = versionedMine(plugin, settings, immediateMinePort(), FullFlowRewardLedger())
+        module.rebuild(listOf(settings), emptyMap(), 5_000L)
+        val worksites = WorksiteModuleRegistry(listOf(module))
+        val anchor = world.spawn(Location(world, 5.5, 64.0, 5.5), Chicken::class.java)
+        val key = NamespacedKey(plugin, "mine_expedition_crank_tether")
+        fun damage() = EntityDamageEvent(
+            anchor, EntityDamageEvent.DamageCause.SUFFOCATION, DamageSource.builder(DamageType.IN_WALL).build(), 1.0,
+        )
+
+        anchor.persistentDataContainer.set(NamespacedKey.minecraft(key.key), PersistentDataType.STRING, settings.id)
+        val unrelated = damage()
+        worksites.onEntityDamage(unrelated) shouldBe false
+        unrelated.isCancelled shouldBe false
+
+        anchor.persistentDataContainer.set(key, PersistentDataType.STRING, settings.id)
+        val protected = damage()
+        worksites.onEntityDamage(protected) shouldBe true
+        protected.isCancelled shouldBe true
+
+        anchor.persistentDataContainer.remove(key)
+        val released = damage()
+        worksites.onEntityDamage(released) shouldBe false
+        released.isCancelled shouldBe false
+    }
+
     test("a restored mining-only order pays its offline contributors once all incidents are settled") {
         paper.server.addSimpleWorld("world")
         val miners = listOf(paper.server.addPlayer("FirstMiner"), paper.server.addPlayer("LastMiner"))
@@ -113,16 +154,13 @@ class MineV2FullFlowMockBukkitIntegrationTest : FunSpec({
         val port = immediateMinePort()
         every { port.guarded(any(), any()) } answers { secondArg<() -> Unit>().invoke() }
         val ledger = FullFlowRewardLedger { port.persistAsync() }
-        val graph = testMineComponentGraph(
-            paper.createSimplePlugin("OfflineMineCompletion"), CuboidRegionGateway(), port,
-            clock = { 1_000L }, journal = ImmediateMineJournal(), rewardGrants = WorksiteRewardGrantService(ledger),
-        )
         val settings = mineV2Settings().copy(miningOnly = true)
+        val module = versionedMine(paper.createSimplePlugin("OfflineMineCompletion"), settings, port, ledger)
         val completedSnapshots = mutableListOf<Pair<Map<UUID, Int>, Int>>()
         var recordedCompletions = 0
         every { port.recordCompletion(ActivityKind.MINE, any()) } answers { recordedCompletions++ }
         every { port.persistAsync() } answers {
-            if (graph.module.states()[settings.id]?.phase == MinePhase.COOLDOWN) {
+            if (module.states()[settings.id]?.phase == MinePhase.COOLDOWN) {
                 completedSnapshots += ledger.pending.associate { it.playerId to it.contribution } to recordedCompletions
             }
             CompletableFuture.completedFuture(Unit)
@@ -131,21 +169,21 @@ class MineV2FullFlowMockBukkitIntegrationTest : FunSpec({
             engineVersion = 2, phase = MinePhase.EXTRACTION, sequence = 3, orderId = settings.orders.single().id,
             mined = 2, cart = 2, contributors = contributors, incidentSchedule = listOf(MineIncidentType.GAS_LEAK),
         )
-        graph.module.rebuild(listOf(settings), mapOf(settings.id to saved), 5_000L)
-        graph.module.tick(1_000L)
-        graph.module.states().getValue(settings.id).phase shouldBe MinePhase.EXTRACTION
+        module.rebuild(listOf(settings), mapOf(settings.id to saved), 5_000L)
+        module.tick(1_000L)
+        module.states().getValue(settings.id).phase shouldBe MinePhase.EXTRACTION
         ledger.pending shouldHaveSize 0
 
-        graph.module.rebuild(listOf(settings), mapOf(settings.id to saved.copy(incidentCursor = 1)), 5_000L)
-        graph.module.tick(1_000L)
-        val completed = graph.module.states()
+        module.rebuild(listOf(settings), mapOf(settings.id to saved.copy(incidentCursor = 1)), 5_000L)
+        module.tick(1_000L)
+        val completed = module.states()
         completed.getValue(settings.id).phase shouldBe MinePhase.COOLDOWN
         completed.getValue(settings.id).contributors shouldBe contributors
         ledger.pending.associate { it.playerId to it.contribution } shouldBe contributors
         completedSnapshots.first() shouldBe (contributors to 1)
 
-        graph.module.rebuild(listOf(settings), completed, 5_000L)
-        graph.module.tick(1_001L)
+        module.rebuild(listOf(settings), completed, 5_000L)
+        module.tick(1_001L)
         ledger.pending shouldHaveSize contributors.size
         verify(exactly = 1) { port.recordCompletion(ActivityKind.MINE, contributors) }
         verify(exactly = 1) { port.complete(ActivityKind.MINE, null, emptySet()) }
@@ -188,6 +226,17 @@ class MineV2FullFlowMockBukkitIntegrationTest : FunSpec({
         verify(exactly = 1) { port.recordCompletion(ActivityKind.MINE, mapOf(player.uniqueId to 8)) }
     }
 })
+
+private fun versionedMine(
+    plugin: Plugin,
+    settings: MineZoneSettings,
+    port: WorksiteRuntimePort,
+    ledger: WorksiteRewardLedger,
+) = MineVersionedModule(
+    plugin, "spawn", listOf(settings), CuboidRegionGateway(), mockk(relaxed = true),
+    ImmediateMineJournal(), port.asMineTestPorts(), ArcFarmsDebug({ false }) {}, { 1_000L }, java.util.Random(7),
+    rewardGrants = WorksiteRewardGrantService(ledger),
+)
 
 private class FullFlowRewardLedger(private val persist: () -> Unit = {}) : WorksiteRewardLedger {
     val pending = mutableListOf<PendingFarmReward>()

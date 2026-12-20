@@ -40,7 +40,7 @@ internal fun testMineComponentGraph(
     plugin,
     "spawn",
     regions,
-    port.asWorksitePorts().copy(tasks = mineTestTasks(port)),
+    port.asMineTestPorts(),
     clock,
     journal,
     debug,
@@ -65,7 +65,9 @@ internal fun testMineComponentGraph(
     blockDataDecoder = ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmBlockDataDecoder,
 )
 
-/** Standalone graphs have no ArcFarmsPlugin to drain their writers. Reload tests can own several graphs. */
+/** Standalone mine modules have no ArcFarmsPlugin to drain their writers. */
+internal fun WorksiteRuntimePort.asMineTestPorts() = asWorksitePorts().copy(tasks = mineTestTasks(this))
+
 private fun mineTestTasks(port: WorksiteRuntimePort): WorksiteTaskPort {
     val storage = mutableListOf<() -> CompletableFuture<Unit>>()
     PluginMock.builder()
