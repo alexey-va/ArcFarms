@@ -187,7 +187,7 @@ internal class FarmModule(
         scene.clearAmbient()
         tornado.cleanup()
         greenhouse.cleanup()
-        blockRegistry.cancelReindexes()
+        blockRegistry.beforeReload()
         shiftStart.clearPending()
         orderCycle.clearPending()
         field.beforeReload()

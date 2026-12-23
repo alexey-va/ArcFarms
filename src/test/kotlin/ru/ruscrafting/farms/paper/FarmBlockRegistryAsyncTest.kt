@@ -146,6 +146,45 @@ class FarmBlockRegistryAsyncTest : FunSpec({
         }
     }
 
+    test("reloading during chunk reconciliation frees the farm and reconciles the same chunk again") {
+        FarmAsyncHarness("FarmChunkReload").use { h ->
+            val world = h.paper.server.addSimpleWorld("farm_chunk_reload")
+            val soil = world.getBlockAt(2, 64, 2).also { it.type = Material.FARMLAND }
+            soil.getRelative(org.bukkit.block.BlockFace.UP).type = Material.WHEAT
+            val chunk = soil.chunk.also { it.load() }
+            FarmBlockLedger(h.plugin).replaceZoneIndex(chunk, "farm", listOf(soil), emptyList(), emptyList())
+            val definition = definition(world, 31)
+            val retained = FarmPlotPosition(world.name, 17, 64, 1)
+            val reconciled = FarmPlotPosition(world.name, 2, 64, 2)
+            FarmBlockRegistry(h.plugin, FarmBlockLedger(h.plugin), tasks = h.tasks).use { registry ->
+                registry.addBeds("farm", listOf(retained))
+                val gate = CompletableFuture<Unit>()
+                h.gate = gate
+                val retired = registry.reconcileChunkAsync(definition, chunk)
+                h.until { h.totalNativeSteps >= 3 }
+                retired.isDone shouldBe false
+                registry.isReindexing("farm") shouldBe true
+
+                h.restartScope()
+                registry.beforeReload()
+
+                retired.isCompletedExceptionally shouldBe true
+                registry.isReindexing("farm") shouldBe false
+                registry.beds("farm") shouldBe setOf(retained)
+
+                val replacement = registry.reconcileChunkAsync(definition, chunk)
+                (replacement === retired) shouldBe false
+                registry.isReindexing("farm") shouldBe true
+                gate.complete(Unit)
+                h.until { replacement.isDone }
+                replacement.join()
+
+                registry.beds("farm") shouldBe setOf(retained, reconciled)
+                registry.isReindexing("farm") shouldBe false
+            }
+        }
+    }
+
     test("fresh chunk wrappers preserve the exact legacy topology and chunk journal during async reindex") {
         FarmAsyncHarness("FarmIndexAsync").use { h ->
             val world = h.paper.server.addSimpleWorld("farm_index")

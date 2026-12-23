@@ -316,13 +316,19 @@ internal class FarmBlockRegistry(
         jobs.clear()
     }
 
-    fun clear() {
+    fun beforeReload() {
         epoch++
-        pendingReconcile.values.forEach { it.completeExceptionally(CancellationException("Farm registry cleared")) }
+        // Retired lifecycle callbacks cannot remove their own pending entries.
+        val retired = pendingReconcile.values.toList()
         pendingReconcile.clear()
         reconcileTails.clear()
         reconcileCounts.clear()
         cancelReindexes()
+        retired.forEach { it.cancel(false) }
+    }
+
+    fun clear() {
+        beforeReload()
         bedsByZone.clear()
         fixedCropsByZone.clear()
         orchardLeavesByZone.clear()

@@ -52,6 +52,8 @@ internal class FarmAsyncHarness(name: String) : AutoCloseable {
         override fun runLater(token: RuntimeTaskSupervisor.Token, delayTicks: Long, task: () -> Unit) = supervisor.runLater(token, delayTicks, task) != null
     }
 
+    fun restartScope() { supervisor.restart() }
+
     fun tick(before: () -> Unit = {}) {
         tickSteps = 0
         before()
