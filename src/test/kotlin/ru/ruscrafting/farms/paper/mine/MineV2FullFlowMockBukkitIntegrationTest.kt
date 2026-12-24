@@ -241,7 +241,8 @@ private fun versionedMine(
 private class FullFlowRewardLedger(private val persist: () -> Unit = {}) : WorksiteRewardLedger {
     val pending = mutableListOf<PendingFarmReward>()
     override fun snapshot(): FarmRewardLedgerSnapshot = FarmRewardLedgerSnapshot(pending.toList(), emptyMap())
-    override fun enqueueRewards(rewards: List<PendingFarmReward>) {
+    override fun enqueueRewards(activity: ActivityKind, rewards: List<PendingFarmReward>) {
+        activity shouldBe ActivityKind.MINE
         pending += rewards.filter { next -> pending.none { it.id == next.id } }
         persist()
     }

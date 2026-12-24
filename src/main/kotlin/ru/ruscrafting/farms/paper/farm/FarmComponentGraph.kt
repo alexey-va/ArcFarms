@@ -48,6 +48,7 @@ import ru.ruscrafting.farms.paper.farm.presentation.FarmHudController
 import ru.ruscrafting.farms.paper.farm.recovery.FarmFixedCropRecoveryController
 import ru.ruscrafting.farms.paper.farm.recovery.FarmIncidentRecoveryController
 import ru.ruscrafting.farms.paper.farm.reward.FarmRewardService
+import ru.ruscrafting.farms.paper.integration.ArcEcoJobsBoosts
 import ru.ruscrafting.farms.paper.farm.scene.FarmContractSceneController
 import ru.ruscrafting.farms.paper.farm.scene.FarmHarvestProgress
 import ru.ruscrafting.farms.paper.farm.shift.FarmOrderCycleController
@@ -80,6 +81,7 @@ internal class FarmComponentGraph(
     farmRouteRepository: FarmRouteRepository,
     debug: ArcFarmsDebug,
     economy: FarmEconomyGateway,
+    jobBoosts: ArcEcoJobsBoosts,
     runtimeValidator: ArcFarmsRuntimeValidator,
     regionGateway: RegionGateway,
     ports: WorksitePorts,
@@ -296,6 +298,7 @@ internal class FarmComponentGraph(
     )
     val rewards = FarmRewardService(
         plugin = plugin,
+        jobBoosts = jobBoosts,
         locale = locale,
         economy = economy,
         debug = debug,

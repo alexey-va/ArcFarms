@@ -7,8 +7,10 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.text.Component
+import org.bukkit.GameMode
 import org.bukkit.Material
 import org.bukkit.plugin.Plugin
+import org.bukkit.plugin.PluginManager
 import org.mockbukkit.mockbukkit.entity.PlayerMock
 import ru.arc.core.TestTaskScheduler
 import ru.arc.paper.testing.MockBukkitTestRuntime
@@ -17,6 +19,10 @@ import ru.ruscrafting.farms.config.MessageKey
 import ru.ruscrafting.farms.config.FarmZoneSettings
 import ru.ruscrafting.farms.config.FarmMoneyRewardSettings
 import ru.ruscrafting.farms.config.defaultWorksiteRewards
+import ru.ruscrafting.farms.domain.ActivityKind
+import ru.ruscrafting.farms.domain.ActivityStatsIndex
+import ru.ruscrafting.farms.domain.ArcFarmsState
+import ru.ruscrafting.farms.domain.WorksiteJobBoost
 import ru.ruscrafting.farms.domain.FarmRewardItem
 import ru.ruscrafting.farms.domain.PendingFarmReward
 import ru.ruscrafting.farms.domain.FarmRewardMoneyDelivery
@@ -27,6 +33,11 @@ import ru.ruscrafting.farms.paper.FarmEconomyGateway
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.RuntimeTaskSupervisor
 import ru.ruscrafting.farms.paper.WorksiteRuntimePort
+import ru.ruscrafting.farms.paper.integration.ArcEcoJobsBoosts
+import ru.ruscrafting.farms.paper.worksite.WorksiteRewardGrantService
+import ru.ruscrafting.farms.persistence.ArcFarmsStateRepository
+import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class FarmRewardServiceMockBukkitTest : FunSpec({
@@ -238,7 +249,7 @@ class FarmRewardServiceMockBukkitTest : FunSpec({
         fixture.service.deliverPending(player)
         val queued = PendingFarmReward("communal_farm:8:${player.uniqueId}", "communal_farm", 8, player.uniqueId, 10,
             moneyCents = 290_000, workerBonusCents = 240_000)
-        fixture.service.enqueueRewards(listOf(queued))
+        fixture.service.enqueueRewards(ActivityKind.FARM, listOf(queued))
 
         fixture.service.snapshot().pending shouldBe listOf(queued)
         fixture.service.prepareForLifecycleBoundary()
@@ -266,7 +277,114 @@ class FarmRewardServiceMockBukkitTest : FunSpec({
             workerBonusCents shouldBe 1_001L
         }
     }
+
+    test("farm boosts only ordinary pay after perk and market, then freezes XP and one deposit before reconnect") {
+        player.gameMode = GameMode.CREATIVE
+        val provider = mockk<JobBoostPlugin> {
+            every { isEnabled } returns true
+            every { jobBoosts(player.uniqueId, "farmer") } returns longArrayOf(125, 150, 2_000, 2_000)
+        }
+        val boosts = provider.bridge()
+        val gate = CompletableFuture<Unit>()
+        val fixture = rewardFixture(player, plugin, multiplier = 175, jobBoosts = boosts) { gate }
+        fixture.service.replace(emptyList(), emptyMap())
+        val configured = defaultWorksiteRewards(100).copy(money = FarmMoneyRewardSettings(50_000, 100))
+        val runtime = FarmRuntime(
+            settings = mockk<FarmZoneSettings> {
+                every { id } returns "communal_farm"
+                every { rewards } returns configured
+            },
+            region = mockk(), orders = emptyMap(), orderList = emptyList(), rules = mockk(),
+            state = FarmShiftState(sequence = 8, rewardMoneyBonusPercent = 25),
+        )
+        repeat(2) { fixture.service.queueCompletion(runtime, mapOf(player.uniqueId to 1), mapOf(player.uniqueId to 1_001L)) }
+        val grant = fixture.service.snapshot().pending.single()
+        grant.experience shouldBe 187 // floor(125 * 1.50)
+        grant.moneyCents shouldBe 157_251L // 50,000 * 1.25 difficulty * 2.00 perk + market * 1.25 boost + 1,001
+        grant.workerBonusCents shouldBe 1_001L
+        player.disconnect()
+        gate.complete(Unit)
+        fixture.flushCallbacks()
+        val saved = fixture.service.snapshot()
+        fixture.service.replace(saved.pending, saved.claimed, saved.moneyDeliveries)
+        player.reconnect()
+        repeat(2) {
+            fixture.service.deliverPending(player)
+            fixture.flushCallbacks()
+        }
+        player.totalExperience shouldBe 187
+        verify(exactly = 1) { provider.jobBoosts(player.uniqueId, "farmer") }
+        verify(exactly = 1) { fixture.economy.deposit(player, 1_572.51) }
+    }
+
+    test("mine remembers an offline contributor across restart and checks each deadline at completion") {
+        player.gameMode = GameMode.SURVIVAL
+        val id = player.uniqueId
+        val stats = ActivityStatsIndex()
+        stats.contribute(id, ActivityKind.MINE, 1)
+        val provider = mockk<JobBoostPlugin> {
+            every { isEnabled } returns true
+            every { jobBoosts(id, "miner") } returns longArrayOf(150, 200, 3_000, 2_000)
+        }
+        val recorded = provider.bridge(stats)
+        recorded.remember(id) shouldBe true
+        recorded.remember(id) shouldBe false
+        val root = Files.createTempDirectory("arcfarms-boost")
+        val restored = ArcFarmsStateRepository(root).use { repository ->
+            repository.saveBlocking(ArcFarmsState(stats = stats.snapshot()))
+            ActivityStatsIndex(repository.load().stats)
+        }
+        player.disconnect()
+        every { provider.jobBoosts(id, "miner") } returns null
+        val boosts = provider.bridge(restored, now = 2_000L)
+        val fixture = rewardFixture(player, plugin, jobBoosts = boosts) { CompletableFuture.completedFuture(Unit) }
+        fixture.service.replace(emptyList(), emptyMap())
+        val mine = WorksiteRewardGrantService(fixture.service)
+        val rewards = defaultWorksiteRewards(300).copy(money = FarmMoneyRewardSettings(20_000, 100))
+        repeat(2) {
+            mine.queueCompletion(ActivityKind.MINE, rewards, "old_shafts", 4, mapOf(id to 1), 56, 1)
+            fixture.flushCallbacks()
+        }
+        fixture.service.snapshot().pending.single().apply {
+            moneyCents shouldBe 41_400L
+            experience shouldBe 414 // XP expired at exactly 2,000 ms
+        }
+        every { provider.jobBoosts(id, "miner") } returns longArrayOf(100, 100, 0, 0)
+        player.reconnect()
+        boosts.remember(id) shouldBe true
+        restored.player(id).jobBoosts shouldBe null
+        repeat(2) {
+            fixture.service.deliverPending(player)
+            fixture.flushCallbacks()
+        }
+        player.totalExperience shouldBe 414
+        verify(exactly = 1) { fixture.economy.deposit(player, 414.0) }
+    }
+
+    test("legacy XP boosts leave money, worker credits, bundles, commands and item counts unchanged") {
+        val grant = PendingFarmReward("lumber_test:2:${player.uniqueId}", "lumber_test", 2, player.uniqueId, 10,
+            experience = 101, moneyCents = 12_345, workerBonusCents = 2_345,
+            items = listOf(FarmRewardItem("BREAD", 7)), bundleIds = listOf("lunch"), commands = listOf("test"))
+        val provider = mockk<JobBoostPlugin> {
+            every { isEnabled } returns true
+            every { jobBoosts(player.uniqueId, "lumberjack") } returns longArrayOf(100, 125, 0, 2_000)
+        }
+        val boosts = provider.bridge()
+        boosts.apply(ActivityKind.LUMBER, grant) shouldBe grant.copy(experience = 126)
+        WorksiteJobBoost(150, 125, 2_000, 2_000).applyTo(grant, 2_000) shouldBe grant
+        val ceiling = grant.copy(moneyCents = 100_002_345, experience = 10_000)
+        WorksiteJobBoost(1_000, 1_000, 2_000, 2_000).applyTo(ceiling, 1_000) shouldBe ceiling
+    }
 })
+
+internal interface JobBoostPlugin : Plugin {
+    fun jobBoosts(playerId: UUID, jobId: String): LongArray?
+}
+
+private fun JobBoostPlugin.bridge(stats: ActivityStatsIndex = ActivityStatsIndex(), now: Long = 1_000L) =
+    ArcEcoJobsBoosts(stats, { now }, mockk<PluginManager> {
+        every { getPlugin("ArcEcoJobs") } returns this@bridge
+    })
 
 private data class RewardFixture(
     val service: FarmRewardService,
@@ -282,6 +400,7 @@ private fun rewardFixture(
     moneyCents: Long = 0,
     workerBonusCents: Long = 0,
     multiplier: Int = 100,
+    jobBoosts: ArcEcoJobsBoosts = ArcEcoJobsBoosts(ActivityStatsIndex(), System::currentTimeMillis),
     persist: () -> CompletableFuture<Unit>,
 ): RewardFixture {
     val scheduler = TestTaskScheduler()
@@ -298,6 +417,7 @@ private fun rewardFixture(
     val port = mockk<WorksiteRuntimePort>(relaxed = true)
     val service = FarmRewardService(
         plugin = plugin,
+        jobBoosts = jobBoosts,
         locale = locale,
         economy = economy,
         debug = ArcFarmsDebug({ false }) {},

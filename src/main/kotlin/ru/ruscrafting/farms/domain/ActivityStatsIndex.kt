@@ -54,6 +54,14 @@ class ActivityStatsIndex(
         synchronized(lock) { values = values.put(playerId, (values[playerId] ?: PlayerActivityStats()).complete(kind)) }
     }
 
+    internal fun rememberJobBoosts(playerId: UUID, boosts: Map<ActivityKind, WorksiteJobBoost>): Boolean =
+        synchronized(lock) {
+            val current = values[playerId] ?: return false
+            if (current.jobBoosts.orEmpty() == boosts) return false
+            values = values.put(playerId, current.copy(jobBoosts = boosts.toMap().ifEmpty { null }))
+            true
+        }
+
     fun recordFarmIntroduction(playerIds: Set<UUID>, eventId: String) {
         require(eventId.matches(Regex("[a-zA-Z0-9_.:-]{1,160}")))
         synchronized(lock) {

@@ -23,6 +23,21 @@ It does not publish this reward event. The immutable API exposes
 shift sequence, including after a plugin restart. Admin-forced completion
 without player contribution does not emit this event.
 
+## Job boosts
+
+When ArcEcoJobs is available, each contributor's active `farmer` or `miner`
+boost applies once when the shift reward is planned. Money scales after
+difficulty, farm perks and the market bonus. The enterprise worker premium
+stays fixed. XP scales after difficulty and remains vanilla player XP.
+Items, commands, workday stamps and regular EcoJobs action rewards are separate.
+The sawmill still has no monetary or XP payout.
+
+For contributors who leave before completion, ArcFarms saves the last known
+boost and checks each expiry at completion. Later purchases on another server
+are visible only when the updated profile is loaded. A pending reward already
+contains the final amounts, including after reconnects and restarts.
+See the [balance assessment](docs/job-boosts-20261224.md).
+
 
 ## Enterprise participation
 

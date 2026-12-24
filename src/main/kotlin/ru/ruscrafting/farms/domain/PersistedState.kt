@@ -11,6 +11,8 @@ data class PlayerActivityStats(
     val weeklyContributions: Map<ActivityKind, WeeklyActivityContribution>? = emptyMap(),
     // Only a real commercial farm completion writes this receipt; old aggregate counters are not proof.
     val farmIntroductionEventId: String? = null,
+    // Last known timed rights for contributors who leave before the shared shift ends.
+    val jobBoosts: Map<ActivityKind, WorksiteJobBoost>? = null,
 ) {
     fun contribute(kind: ActivityKind, amount: Int): PlayerActivityStats =
         copy(

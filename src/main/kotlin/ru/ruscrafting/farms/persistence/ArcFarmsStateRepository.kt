@@ -20,6 +20,7 @@ import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.FarmTornadoState
 import ru.ruscrafting.farms.domain.PendingFarmReward
 import ru.ruscrafting.farms.domain.FarmRewardLedger
+import ru.ruscrafting.farms.domain.WorksiteJobBoost
 import ru.ruscrafting.farms.domain.FarmRewardMoneyState
 import ru.ruscrafting.farms.domain.MinePhase
 import ru.ruscrafting.farms.domain.MineResource
@@ -646,6 +647,9 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
                 "Player activity statistics contain unknown entries"
             }
             require(stats.contributions.values.all { it >= 0 }) { "Negative contribution" }
+            require(stats.jobBoosts.orEmpty().all { (kind, boost) ->
+                kind in activities && (stats.contributions[kind] ?: 0L) > 0 && boost.valid()
+            }) { "Invalid worksite job boost" }
             require(stats.completedShifts.values.all { it >= 0 }) { "Negative completion count" }
             require(stats.farmIntroductionEventId?.matches(INTRODUCTION_EVENT_ID) != false) { "Invalid farm introduction receipt" }
             require(weekly.values.all { it.weekStartEpochDay in 0..4_000_000 && it.contribution >= 0 }) {
@@ -661,13 +665,13 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
             require(reward.sequence in 0 until Long.MAX_VALUE && reward.contribution > 0) {
                 "Pending farm reward sequence or contribution is invalid"
             }
-            require(reward.experience in 0..10_000 && reward.moneyCents >= 0L) {
+            require(reward.experience in 0..WorksiteJobBoost.MAX_EXPERIENCE && reward.moneyCents >= 0L) {
                 "Pending farm reward amount is outside supported bounds"
             }
             require(reward.workerBonusCents in 0..MAX_ENTERPRISE_MONEY_CENTS && reward.workerBonusCents <= reward.moneyCents) {
                 "Farm worker bonus is outside supported bounds or exceeds its frozen payment"
             }
-            require(reward.moneyCents - reward.workerBonusCents in 0..100_000_000L) {
+            require(reward.moneyCents - reward.workerBonusCents in 0..WorksiteJobBoost.MAX_ORDINARY_CENTS) {
                 "Ordinary farm money reward is outside supported bounds"
             }
             require(reward.items.size <= 128 && reward.items.all { item ->

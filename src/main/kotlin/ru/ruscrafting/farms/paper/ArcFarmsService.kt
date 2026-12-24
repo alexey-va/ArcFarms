@@ -60,6 +60,7 @@ import ru.ruscrafting.farms.network.ActivityNetworkGateway
 import ru.ruscrafting.farms.network.NoOpActivityNetworkGateway
 import ru.ruscrafting.farms.network.WorkdayState
 import ru.ruscrafting.farms.paper.farm.FarmComponentGraph
+import ru.ruscrafting.farms.paper.integration.ArcEcoJobsBoosts
 import ru.ruscrafting.farms.paper.enterprise.WorksiteEnterpriseService
 import ru.ruscrafting.farms.paper.enterprise.SupervisedEnterpriseMoneyTasks
 import ru.ruscrafting.farms.paper.navigation.MineExpeditionNavigation
@@ -117,6 +118,7 @@ class ArcFarmsService internal constructor(
     @Volatile
     private var settings: ArcFarmsConfig = initialSettings
     private val stats = ActivityStatsIndex(currentWeekStartEpochDay = { farmWeekStartEpochDay(clock()) }, calculate = calculate)
+    private val jobBoosts = ArcEcoJobsBoosts(stats, clock)
     internal fun captureNative(isCurrent: () -> Boolean, step: () -> Boolean): CompletableFuture<Unit> =
         lifecycleTaskSupervisor.capture(lifecycleTaskSupervisor.token(), { !closed && isCurrent() }, step)
 
@@ -159,6 +161,7 @@ class ArcFarmsService internal constructor(
     )
     private val farm = FarmComponentGraph(
         plugin = plugin,
+        jobBoosts = jobBoosts,
         settings = { settings },
         locale = locale,
         fixedCropJournal = fixedCropJournal,
@@ -389,6 +392,7 @@ class ArcFarmsService internal constructor(
         worksiteEvents.release(event.player, WorksitePlayerReleaseReason.PORTAL_OUT)
     }
     fun onQuit(player: Player) {
+        if (jobBoosts.remember(player.uniqueId)) persistAsync()
         worksiteEvents.release(player, WorksitePlayerReleaseReason.QUIT)
     }
     fun onInteractEntityLowest(event: PlayerInteractEntityEvent) = farm.events.onInteractEntityLowest(event)
@@ -768,6 +772,7 @@ class ArcFarmsService internal constructor(
         reloadTasks.close()
         val failures = mutableListOf<Throwable>()
         runCatching(farm.rewards::prepareForLifecycleBoundary).exceptionOrNull()?.let(failures::add)
+        runCatching { Bukkit.getOnlinePlayers().forEach { jobBoosts.remember(it.uniqueId) } }.exceptionOrNull()?.let(failures::add)
         runCatching(::stopTasks).exceptionOrNull()?.let(failures::add)
         runCatching(lifecycleTaskSupervisor::cancelAll).exceptionOrNull()?.let(failures::add)
         runCatching(gameplayTaskSupervisor::cancelAll).exceptionOrNull()?.let(failures::add)

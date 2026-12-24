@@ -64,7 +64,7 @@ private class RecordingWorksiteRewardLedger(
 ) : WorksiteRewardLedger {
     override fun snapshot(): FarmRewardLedgerSnapshot = FarmRewardLedgerSnapshot(pending.toList(), claimed.toMap())
 
-    override fun enqueueRewards(rewards: List<PendingFarmReward>) {
+    override fun enqueueRewards(activity: ActivityKind, rewards: List<PendingFarmReward>) {
         val ids = pending.mapTo(hashSetOf(), PendingFarmReward::id)
         pending += rewards.filter { ids.add(it.id) }
     }

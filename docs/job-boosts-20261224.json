@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "title": "ArcFarms · работа с действующим бустом ArcEcoJobs · 2026-12-24",
+  "assumptions": [
+    "Оценка до изменения исходников ArcFarms 4336929. Профиль Spawn classic/plugins/ArcFarms/config.yml в ruscrafting-ops 9d51b7f15. Не измерение live.",
+    "Сценарии low/base/high для 1/5/15 участников с положительным вкладом и действующим ALL бустом. Отдельно по 0.5/1/2 ч в день на каждую из двух работ, последовательно. В группе 1/2/4 человека. Учтена минута отдыха между сменами.",
+    "Сценарная доля буста 100% смен. На каждой работе после ×1.25/×1.5/×1.5. Цены и списание при покупке — область отдельного расчёта ArcEcoJobs. Здесь только выпуск при действующем праве, без обратного обмена XP или tokens.",
+    "Ферма 1/2/3 завершения группы в час, шахта 2/6/14. Без привязки к уровню EcoJobs и без недельной квоты обычных выплат. Число действий, события и складывание с перком — см. сопроводительный расчёт. Предметы и премии предприятия не меняются и в абсолютный поток обычной оплаты не включены.",
+    "Classic/network, 1797495601552–1798100401554, 168 ч, limit=100. SQL pending 0, операций в финансовом ledger 0, currencies=[], shop attempts 407. Недостаточно для оценки фактического дохода и концентрации."
+  ],
+  "participants": [1, 5, 15],
+  "currencies": {
+    "vault": {
+      "minor_per_unit": 100,
+      "flows": [
+        {
+          "id": "farm_low",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "500 Vault + 100 XP, сложность 165%, без перка. ALL ×1.25.",
+          "before": {"enabled": true, "amount_per_event": {"value": "825", "unit": "major"}, "events_per_player_day": ["0.5", 0, 0]},
+          "after": {"enabled": true, "amount_per_event": {"value": "1031.25", "unit": "major"}, "events_per_player_day": ["0.5", 0, 0]}
+        },
+        {
+          "id": "farm_base",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "Тот же заказ. ALL ×1.5.",
+          "before": {"enabled": true, "amount_per_event": {"value": "825", "unit": "major"}, "events_per_player_day": [0, 2, 0]},
+          "after": {"enabled": true, "amount_per_event": {"value": "1237.50", "unit": "major"}, "events_per_player_day": [0, 2, 0]}
+        },
+        {
+          "id": "farm_high",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "Тот же заказ с перком +75% только на деньги. ALL ×1.5. Округление вниз до копеек и целых XP.",
+          "before": {"enabled": true, "amount_per_event": {"value": "1443.75", "unit": "major"}, "events_per_player_day": [0, 0, 6]},
+          "after": {"enabled": true, "amount_per_event": {"value": "2165.62", "unit": "major"}, "events_per_player_day": [0, 0, 6]}
+        },
+        {
+          "id": "mine_low",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "coal_order 56 руд, 1 инцидент. 200 Vault + 300 XP, сложность 138%. ALL ×1.25.",
+          "before": {"enabled": true, "amount_per_event": {"value": "276", "unit": "major"}, "events_per_player_day": [1, 0, 0]},
+          "after": {"enabled": true, "amount_per_event": {"value": "345", "unit": "major"}, "events_per_player_day": [1, 0, 0]}
+        },
+        {
+          "id": "mine_base_high",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "Тот же заказ. ALL ×1.5.",
+          "before": {"enabled": true, "amount_per_event": {"value": "276", "unit": "major"}, "events_per_player_day": [0, 6, 28]},
+          "after": {"enabled": true, "amount_per_event": {"value": "414", "unit": "major"}, "events_per_player_day": [0, 6, 28]}
+        }
+      ],
+      "disposable_per_player_day": {"before": ["550.800", "2644.800", "13112.400"], "after": ["688.5000", "3967.200", "19668.576"]}
+    },
+    "player_xp": {
+      "minor_per_unit": 1,
+      "flows": [
+        {
+          "id": "farm_low",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "500 Vault + 100 XP, сложность 165%, без перка. ALL ×1.25.",
+          "before": {"enabled": true, "amount_per_event": {"value": "165", "unit": "major"}, "events_per_player_day": ["0.5", 0, 0]},
+          "after": {"enabled": true, "amount_per_event": {"value": "206", "unit": "major"}, "events_per_player_day": ["0.5", 0, 0]}
+        },
+        {
+          "id": "farm_base",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "Тот же заказ. ALL ×1.5.",
+          "before": {"enabled": true, "amount_per_event": {"value": "165", "unit": "major"}, "events_per_player_day": [0, 2, 0]},
+          "after": {"enabled": true, "amount_per_event": {"value": "247", "unit": "major"}, "events_per_player_day": [0, 2, 0]}
+        },
+        {
+          "id": "farm_high",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "Тот же заказ с перком +75% только на деньги. ALL ×1.5. Округление вниз до копеек и целых XP.",
+          "before": {"enabled": true, "amount_per_event": {"value": "165", "unit": "major"}, "events_per_player_day": [0, 0, 6]},
+          "after": {"enabled": true, "amount_per_event": {"value": "247", "unit": "major"}, "events_per_player_day": [0, 0, 6]}
+        },
+        {
+          "id": "mine_low",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "coal_order 56 руд, 1 инцидент. 200 Vault + 300 XP, сложность 138%. ALL ×1.25.",
+          "before": {"enabled": true, "amount_per_event": {"value": "414", "unit": "major"}, "events_per_player_day": [1, 0, 0]},
+          "after": {"enabled": true, "amount_per_event": {"value": "517", "unit": "major"}, "events_per_player_day": [1, 0, 0]}
+        },
+        {
+          "id": "mine_base_high",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml + FarmRewardPlanner + WorksiteRewardGrantService",
+          "basis": "Тот же заказ. ALL ×1.5.",
+          "before": {"enabled": true, "amount_per_event": {"value": "414", "unit": "major"}, "events_per_player_day": [0, 6, 28]},
+          "after": {"enabled": true, "amount_per_event": {"value": "621", "unit": "major"}, "events_per_player_day": [0, 6, 28]}
+        }
+      ]
+    },
+    "tokens": {"minor_per_unit": 1, "flows": []}
+  },
+  "prices": [
+    {
+      "id": "pig_full_illustrative",
+      "currency": "vault",
+      "before": {"value": "205000", "unit": "major"},
+      "after": {"value": "205000", "unit": "major"}
+    }
+  ]
+}

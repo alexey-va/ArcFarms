@@ -11,7 +11,7 @@ import java.util.UUID
 
 internal interface WorksiteRewardLedger {
     fun snapshot(): FarmRewardLedgerSnapshot
-    fun enqueueRewards(rewards: List<PendingFarmReward>)
+    fun enqueueRewards(activity: ActivityKind, rewards: List<PendingFarmReward>)
 }
 
 /** Activity-neutral exact-once planning over the existing byte-compatible reward ledger. */
@@ -44,7 +44,7 @@ internal class WorksiteRewardGrantService(private val ledger: WorksiteRewardLedg
                     rewardMultiplierPercent = multiplier,
                 ).takeUnless { reward -> snapshot.pending.any { it.id == reward.id } }
             }
-        if (planned.isNotEmpty()) ledger.enqueueRewards(planned)
+        if (planned.isNotEmpty()) ledger.enqueueRewards(activity, planned)
     }
 
     internal fun difficultyMultiplier(quotaTotal: Int, incidentCount: Int): Int {

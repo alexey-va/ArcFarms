@@ -8,6 +8,7 @@ import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.MessageKey
+import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.domain.FarmRewardItem
 import ru.ruscrafting.farms.domain.FarmRewardDifficulty
 import ru.ruscrafting.farms.domain.FarmRewardLedger
@@ -24,19 +25,21 @@ import ru.ruscrafting.farms.paper.FarmEconomyGateway
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.RuntimeTaskSupervisor
+import ru.ruscrafting.farms.paper.integration.ArcEcoJobsBoosts
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
+import ru.ruscrafting.farms.paper.worksite.WorksiteRewardLedger
 import java.math.BigDecimal
 import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.logging.Level
-import ru.ruscrafting.farms.paper.worksite.WorksiteRewardLedger
 
 /** Owns durable reward planning, claim-before-delivery and every reward side effect. */
 internal class FarmRewardService(
     private val plugin: Plugin,
     private val locale: ArcFarmsLocale,
     private val economy: FarmEconomyGateway,
+    private val jobBoosts: ArcEcoJobsBoosts,
     private val debug: ArcFarmsDebug,
     private val port: WorksiteAudiencePort,
     private val supervisor: RuntimeTaskSupervisor,
@@ -92,7 +95,10 @@ internal class FarmRewardService(
         )
     }
 
-    override fun enqueueRewards(rewards: List<PendingFarmReward>) = enqueue(LedgerOperation.Enqueue(rewards))
+    override fun enqueueRewards(activity: ActivityKind, rewards: List<PendingFarmReward>) {
+        // Only newly planned grants pass this boundary. Recovery and claim reuse the frozen amounts.
+        if (rewards.isNotEmpty()) enqueue(LedgerOperation.Enqueue(rewards.map { jobBoosts.apply(activity, it) }))
+    }
 
     fun queueCompletion(runtime: FarmRuntime, contributors: Map<UUID, Int>, workerCreditsCents: Map<UUID, Long> = emptyMap()) {
         require(workerCreditsCents.keys.all { (contributors[it] ?: 0) > 0 })
@@ -125,7 +131,7 @@ internal class FarmRewardService(
                 grant.copy(moneyCents = Math.addExact(grant.moneyCents, workerBonus), workerBonusCents = workerBonus)
             }.takeUnless { grant -> snapshot().pending.any { it.id == grant.id } }
         }
-        enqueue(LedgerOperation.Enqueue(planned))
+        enqueueRewards(ActivityKind.FARM, planned)
     }
 
     fun deliverPending(player: Player) = deliverPending(listOf(player))
