@@ -41,39 +41,24 @@ import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
 
 class FarmBarnFireIncidentMockBukkitTest : FunSpec({
-    test("the water jet starts below the crosshair, reaches the struck fire and stays inside its particle budget") {
+    test("the pressurised jet begins at the correct hand and lands at the struck fire") {
         FarmIncidentScenarioFixture.open().use { fixture ->
             val start = Location(fixture.world, 16.0, 66.6, 8.0)
             val direction = Vector(0.0, 0.0, 1.0)
-            val hit = Location(fixture.world, 17.0, 65.0, 12.0)
-            val viewer = mockk<Player>(relaxed = true)
-            every { viewer.world } returns fixture.world
-            val samples = mutableListOf<Location>()
-            var splashes = 0
-            every { viewer.spawnParticle(Particle.SPLASH, any<Location>(), any(), any(), any(), any(), any<Double>()) } answers {
-                splashes += thirdArg<Int>()
-            }
-            every {
-                viewer.spawnParticle(Particle.DUST_COLOR_TRANSITION, any<Location>(), 1, 0.0, 0.0, 0.0, 0.0, any<Particle.DustTransition>())
-            } answers { samples += secondArg<Location>().clone() }
-            val config = fixture.zone.barnFire.copy(sprayRange = 32.0, particleStep = 0.2, waterSideStreams = 8)
-            val impact = hit.clone().add(0.0, 0.55, 0.0)
+            val config = fixture.zone.barnFire.copy(sprayRange = 32.0)
+            val impact = Location(fixture.world, 17.0, 65.55, 12.0)
             val spray = FarmWaterSpray.cast(start, direction, MainHand.RIGHT, listOf(7 to impact), config, MockBukkitFarmBlockPassability)
             spray.hits shouldBe listOf(7)
-            FarmFireHoseVisual.render(spray, config, listOf(viewer))
-            (samples.first().x < start.x && samples.first().y < start.y) shouldBe true
-            samples.zipWithNext().all { (a, b) -> b.z > a.z } shouldBe true
-            samples.last().distance(hit.clone().add(0.0, 0.55, 0.0)) shouldBe (0.0 plusOrMinus 1e-8)
-            (splashes in 1..144) shouldBe true
-            samples.clear()
-            splashes = 0
+            spray.impact shouldBe true
+            val nozzle = spray.at(0.0)
+            (nozzle.x < start.x && nozzle.y < start.y) shouldBe true
+            spray.path.zipWithNext().all { (a, b) -> b.z > a.z } shouldBe true
+            spray.at(1.0).distance(impact) shouldBe (0.0 plusOrMinus 1e-8)
             val miss = FarmWaterSpray.cast(start, direction, MainHand.LEFT, emptyList(), config, MockBukkitFarmBlockPassability)
-            FarmFireHoseVisual.render(miss, config, listOf(viewer))
-            (samples.first().x > start.x) shouldBe true
-            samples.last().z shouldBe (40.0 plusOrMinus 1e-8)
-            samples.size shouldBe 36
-            (samples[17].y > start.y + 3.0) shouldBe true
-            (splashes in 1..144) shouldBe true
+            (miss.at(0.0).x > start.x) shouldBe true
+            miss.at(1.0).z shouldBe (40.0 plusOrMinus 1e-8)
+            miss.impact shouldBe false
+            (miss.at(.5).y - start.y in 1.0..1.5) shouldBe true
             start shouldBe Location(fixture.world, 16.0, 66.6, 8.0)
             direction shouldBe Vector(0.0, 0.0, 1.0)
         }
@@ -92,11 +77,12 @@ class FarmBarnFireIncidentMockBukkitTest : FunSpec({
             val clear = shoot(listOf(0 to far, 1 to underArc))
             clear.hits shouldBe listOf(0)
             val crest = clear.at(0.5)
-            (crest.y - start.y > 2.8) shouldBe true
+            (crest.y - start.y in 0.50..0.80) shouldBe true
             shoot(listOf(0 to far, 1 to underArc, 2 to crest)).hits shouldBe listOf(2, 0)
             for (x in 15..17) for (y in 65..72) fixture.world.getBlockAt(x, y, 17).type = Material.STONE
             val stopped = shoot(listOf(0 to far, 1 to underArc, 2 to crest))
             stopped.hits shouldBe emptyList()
+            stopped.impact shouldBe true
             (stopped.at(1.0).z in 16.7..17.0) shouldBe true
         }
     }

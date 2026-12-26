@@ -415,6 +415,10 @@ internal class FarmEventRouter(
             return
         }
         if (worldAdmin.isEditing(event.player) || event.hand != EquipmentSlot.HAND) return
+        if (!event.isCancelled && clickFirefly(event.player, event.rightClicked)) {
+            event.isCancelled = true
+            return
+        }
         if (pests.ownsNest(event.rightClicked)) {
             event.isCancelled = true
             pests.hitNest(event.rightClicked, event.player, runtimes())
@@ -473,9 +477,22 @@ internal class FarmEventRouter(
         }
     }
 
+    private fun clickFirefly(player: Player, target: org.bukkit.entity.Entity): Boolean {
+        if (target !is org.bukkit.entity.Interaction) return false
+        val runtime = farmAt(target.location) ?: return false
+        return runtime.state.incidentType == FarmIncidentType.NIGHT_SHIFT &&
+            !shiftStartPending(runtime.settings.id) && special.clickFirefly(runtime, player, target)
+    }
+
     fun onSeederAttack(event: io.papermc.paper.event.player.PrePlayerAttackEntityEvent): Boolean {
         if (event.isCancelled && event.willAttack()) return false
         val target = event.attacked
+        if (!event.isCancelled && target is org.bukkit.entity.Interaction && !worldAdmin.isInspecting(event.player) &&
+            !worldAdmin.isEditing(event.player) && clickFirefly(event.player, target)
+        ) {
+            event.isCancelled = true
+            return true
+        }
         if (pests.ownsNest(target)) {
             event.isCancelled = true
             if (!worldAdmin.isInspecting(event.player) && !worldAdmin.isEditing(event.player)) {

@@ -54,6 +54,7 @@ internal class PaperWorksiteAdapter(
     private val interactionReset: (String) -> Unit,
     private val interactionResetMatching: (String) -> Unit,
     private val adminEditing: (Player) -> Boolean,
+    private val adminInspecting: (Player) -> Boolean,
     private val persist: () -> CompletableFuture<Unit>,
     private val guard: (String, () -> Unit) -> Unit,
     sidebar: ArcSidebarHandle?,
@@ -81,6 +82,7 @@ internal class PaperWorksiteAdapter(
     override fun resetInteractionsContaining(fragment: String) = interactionResetMatching(fragment)
     override fun players(region: ActivityRegion): List<Player> = region.world.players.filter { region.contains(it.location) }
     override fun isAdminEditing(player: Player): Boolean = adminEditing(player)
+    override fun isAdminInspecting(player: Player): Boolean = adminInspecting(player)
 
     override fun sendChat(player: Player, key: MessageKey, values: Map<String, Component>) {
         val message = locale.render(key, player, values)

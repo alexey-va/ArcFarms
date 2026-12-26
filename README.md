@@ -296,9 +296,10 @@ completion delay. Automatic selection is disabled. Admins can start
 `/arcfarms admin event <zone> channels`.
 
 **Night shift.** The field turns dark for participants over two seconds,
-leaving the world clock unchanged. Sneak close to glowing fireflies to catch
-them automatically. Catching one leaves the crop intact. The default plan
-places up to 90 fireflies and asks for 24, limited by available sites. Lantern
+leaving the world clock unchanged. Left-click, right-click or walk through
+a firefly to collect it once without disturbing the crop. The default plan
+places up to 90 fireflies. A solo player needs 12 and a group needs 24,
+limited by available sites. The quota stays fixed once the night begins. Lantern
 patrols walk between waypoints and avoid the receiving area. Their number
 scales with the indexed beds, within the configured limits. Each patrol carries
 a temporary `LIGHT` block with chunk-PDC recovery.
@@ -342,9 +343,10 @@ dropping crops or seeds. ArcFarms removes temporary water after each pour.
 When the drought ends, it restores the captured plants in batches using
 the same block budget as completed-order recovery.
 
-**Barn fire.** Aim the issued water cannon and right-click. Water follows
-a curved path from the nozzle. Obstacles stop the stream, and the same path
-determines which fires it can reach even when particles are off.
+**Barn fire.** Aim the issued water cannon and hold right-click to keep
+the stream flowing. The water stays visible with particles off and stops
+at the first obstacle. Only accepted shots can put out fires. The moving
+foam and the tail of the stream grant no extra hits.
 
 The Spawn profile limits fires to the inside of the barn with
 `barn-fire.interior`. The plugin checks the actual vertical faces of the

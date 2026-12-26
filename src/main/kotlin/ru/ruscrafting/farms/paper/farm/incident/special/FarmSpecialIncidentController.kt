@@ -10,6 +10,7 @@ import org.bukkit.Sound
 import org.bukkit.block.Block
 import org.bukkit.block.data.Ageable
 import org.bukkit.entity.Entity
+import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
 import org.bukkit.entity.Projectile
 import org.bukkit.event.entity.EntityDamageByEntityEvent
@@ -189,7 +190,9 @@ internal class FarmSpecialIncidentController(
                 fallbackPlot = areaCenter(runtime.state.preparationPatch),
                 channelBlockages = specialSettings.channelSegmentCount,
                 nightCropPlacements = specialSettings.nightCropPlacementCount,
-                nightCropTarget = specialSettings.nightCropTargetCount,
+                nightCropTarget = if (candidateType == FarmIncidentType.NIGHT_SHIFT) {
+                    fireflies.quota(runtime, audience.players(runtime.region))
+                } else specialSettings.nightCropTargetCount,
                 nightCropMinSpacing = specialSettings.nightCropMinSpacing,
                 nightPatrols = requestedPatrols,
                 nightPatrolMinSpacing = specialSettings.nightPatrolMinSpacing,
@@ -282,9 +285,7 @@ internal class FarmSpecialIncidentController(
         val type = runtime.state.incidentType ?: return false
         if (runtime.state.phase != FarmPhase.INCIDENT) return false
         if (type == FarmIncidentType.NIGHT_SHIFT) {
-            audience.sendActionBar(player, MessageKey.FARM_NIGHT_SHIFT_STARTED_SUBTITLE, mapOf(
-                "total" to locale.text(runtime.state.incidentRequired),
-            ))
+            audience.sendActionBar(player, MessageKey.FARM_NIGHT_SHIFT_STARTED_SUBTITLE)
             return true
         }
         if (type != FarmIncidentType.MARKET) return false
@@ -515,6 +516,9 @@ internal class FarmSpecialIncidentController(
         nightShift.updateLights(runtime.settings.id, runtime.region, runtime.settings.specialIncidents.nightPatrolLightLevel)
         fireflies.update(runtime, audience.players(runtime.region), settings())
     }
+
+    fun clickFirefly(runtime: FarmRuntime, player: Player, target: Interaction): Boolean =
+        fireflies.click(runtime, player, target, settings())
 
     fun clearFireflies() = fireflies.cleanup()
 

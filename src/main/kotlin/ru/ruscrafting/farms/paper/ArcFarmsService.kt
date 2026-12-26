@@ -150,6 +150,7 @@ class ArcFarmsService internal constructor(
         interactionReset = interactionCooldowns::remove,
         interactionResetMatching = { fragment -> interactionCooldowns.keys.removeIf { fragment in it } },
         adminEditing = ::isAdminEditing,
+        adminInspecting = ::isAdminInspecting,
         persist = ::persistAsync,
         guard = ::runGuarded,
         sidebar = sidebar,
@@ -688,6 +689,7 @@ class ArcFarmsService internal constructor(
         player.hasPermission(permission) || player.hasPermission("arcfarms.admin")
 
     private fun isAdminEditing(player: Player): Boolean = farm.worldAdmin.isEditing(player)
+    private fun isAdminInspecting(player: Player): Boolean = farm.worldAdmin.isInspecting(player)
 
     private fun allowInteraction(key: String, cooldownMillis: Long): Boolean {
         val now = clock()

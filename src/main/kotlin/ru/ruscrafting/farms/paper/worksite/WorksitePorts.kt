@@ -35,6 +35,7 @@ internal interface WorksiteAccessPort {
     fun resetInteraction(key: String)
     fun resetInteractionsContaining(fragment: String)
     fun isAdminEditing(player: Player): Boolean
+    fun isAdminInspecting(player: Player): Boolean
 }
 
 internal interface WorksiteAudiencePort {

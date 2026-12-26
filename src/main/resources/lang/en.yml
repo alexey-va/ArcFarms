@@ -464,7 +464,7 @@ admin:
     food-delivery: '<gray>drive the cart along the recorded route without leaving its safe corridor</gray>'
     giant-crop: '<gray>spawns one huge fruit; hit its blocks to break it apart</gray>'
     channels: '<gray>dig the marked canal route; water will fill each connected section in sequence</gray>'
-    night-shift: '<gray>sneak up to fireflies while avoiding patrols</gray>'
+    night-shift: '<gray>collect fireflies</gray>'
     market: '<gray>choose whether to take the timed rush delivery for a money bonus</gray>'
     processing: '<gray>starts processing at the configured input, machine, and output stations</gray>'
     barn-fire: '<gray>lights the walls and supplies inside the barn. Use the water cannon</gray>'
@@ -709,7 +709,7 @@ farm:
   entry-route: '<color:#f2fff7>Stand in the portal to catch up with the cart</color>'
   entry-giant-crop: '<color:#f2fff7>Left- or right-click each block of the giant crop</color>'
   entry-channels: '<color:#f2fff7>Take the shovel and dig the trench along the glowing markers</color>'
-  entry-night-shift: "<white><lang_or:arc.ui.control.shift:Shift:'<white></white>'></white> <color:#f2fff7>Sneak up to fireflies</color>"
+  entry-night-shift: "<color:#f2fff7>Collect fireflies</color>"
   entry-market: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>the buyer by the cart</color>"
   entry-market-pending: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>the buyer by the cart</color>"
   entry-market-active: '<color:#f2fff7>Harvest <crop> <done>/<total> in <time></color>'
@@ -979,7 +979,7 @@ farm:
     scorched: "<color:#ff7a45>Bed <point> overheated. Heat shut off; the bed was replanted.</color>"
     guide: "<color:#ffc857><bold>Infernal plantation</bold></color><newline><white>1. Turn on heat with a lever</white><newline><white>2. Mature — turn the heat off</white><newline><color:#55d98b>3. Cooled — right-click the wart</color>"
   night-shift-started: '<color:#8bd3ff><bold>Night shift</bold></color>'
-  night-shift-started-subtitle: "<white><lang_or:arc.ui.control.shift:Shift:'<white></white>'></white> <color:#f2fff7>Sneak up to <total> fireflies</color>"
+  night-shift-started-subtitle: "<color:#f2fff7>Collect fireflies</color>"
   night-patrol-avoid: '<color:#ffad42>The night patrol cannot be defeated — avoid it.</color>'
   market-started: '<color:#ffc857><bold>A buyer has arrived</bold></color>'
   market-started-subtitle: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>the buyer by the cart</color>"
@@ -1189,7 +1189,7 @@ scoreboard:
     food-delivery: '<color:#b8c8c0>Mount the horse and stay on the route</color>'
     giant-crop: '<color:#b8c8c0>Left- or right-click each block</color>'
     channels: '<color:#b8c8c0>Start at irrigation</color>'
-    night-shift: '<color:#b8c8c0>Sneak up close</color>'
+    night-shift: '<color:#b8c8c0>Collect fireflies</color>'
     market: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#b8c8c0>the buyer by the cart</color>"
     market-pending: '<color:#b8c8c0>Find the buyer</color>'
     market-active: '<color:#b8c8c0>Harvest mature crops:</color> <crop>'

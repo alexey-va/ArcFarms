@@ -7,6 +7,7 @@ import org.bukkit.Material
 import org.bukkit.Particle
 import org.bukkit.Sound
 import org.bukkit.entity.Display
+import org.bukkit.entity.Interaction
 import org.bukkit.entity.Player
 import org.bukkit.util.Transformation
 import org.joml.Quaternionf
@@ -25,7 +26,7 @@ import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
 import ru.ruscrafting.farms.paper.toFarmPlotPosition
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 
-/** Sneak up to a glow over the crop. No crop, drops, inventory or patrol light is changed. */
+/** A click or a pass through the same glow consumes the same persisted plot. */
 internal class FarmNightFireflies(
     private val displays: PaperPacketDisplays,
     private val access: WorksiteAccessPort,
@@ -36,13 +37,22 @@ internal class FarmNightFireflies(
         var raised = false
     }
 
-    private class Firefly(val at: Location, val parts: List<PacketBlockDisplay>) {
-        fun remove() = parts.forEach { it.remove() }
+    private class Firefly(val at: Location, val parts: List<PacketBlockDisplay>, val hitbox: Interaction) {
+        fun remove() {
+            hitbox.remove()
+            parts.forEach { it.remove() }
+        }
     }
 
     private val swarms = mutableMapOf<String, Swarm>()
 
-    /** Reconcile nearby, loaded targets once per second. Never create an entity or a chunk ticket. */
+    /** Fix the quota at the start of the night. Spectators and editors do not increase it. */
+    fun quota(runtime: FarmRuntime, players: Collection<Player>): Int {
+        val group = runtime.settings.specialIncidents.nightCropTargetCount
+        return if (players.count { eligible(runtime, it) } <= 1) minOf(group, 12) else group
+    }
+
+    /** Reconcile only nearby loaded targets, with one non-persistent native hitbox per glow. */
     fun sync(runtime: FarmRuntime, event: FarmSpecialIncidentState, players: Collection<Player>) {
         val zone = runtime.settings.id
         val viewers = players.filter { eligible(runtime, it) }.map { it.location }
@@ -61,7 +71,7 @@ internal class FarmNightFireflies(
             plot to (distance to crop.add(0.0, FarmNightShiftEffects.GLOW_HEIGHT, 0.0))
         }.toMap()
         swarm.flies.entries.removeIf { (plot, fly) ->
-            (plot !in desired || fly.parts.any { !it.isValid }).also { if (it) fly.remove() }
+            (plot !in desired || !fly.hitbox.isValid || fly.parts.any { !it.isValid }).also { if (it) fly.remove() }
         }
         desired.entries.asSequence().filter { it.key !in swarm.flies }.sortedBy { it.value.first }
             .take(8).forEach { (plot, target) -> swarm.flies[plot] = spawn(target.second, swarm.audience) }
@@ -78,9 +88,8 @@ internal class FarmNightFireflies(
         if (viewers.isEmpty()) return clear(zone)
         val nearby = mutableSetOf<Firefly>()
         for (player in viewers) {
-            val feet = player.location
-            val chest = feet.add(0.0, 1.15, 0.0)
-            var distance = 1.65 * 1.65
+            val chest = player.location.add(0.0, 1.15, 0.0)
+            var distance = 1.15 * 1.15
             var nearest: FarmPlotPosition? = null
             for ((plot, fly) in swarm.flies) {
                 val d = chest.distanceSquared(fly.at)
@@ -91,19 +100,9 @@ internal class FarmNightFireflies(
                 }
             }
             val plot = nearest ?: continue
-            if (!player.isSneaking) continue
-            val special = runtime.state.specialIncident ?: return clear(zone)
-            if (FarmNightShiftEffects.target(runtime, special, plot) == null) continue
-            val result = FarmSpecialIncidentEngine.catchFirefly(runtime.state, plot, player.uniqueId)
-            if (!result.accepted) continue
-            val fly = swarm.flies.remove(plot) ?: continue
-            nearby.remove(fly)
-            fly.remove()
-            transitions.apply(runtime, result, player)
-            if (settings.particles) player.spawnParticle(Particle.TRAIL, fly.at, 1, Particle.Trail(chest, GLOW, 6))
-            if (settings.sounds) player.playSound(fly.at, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.75f, 1.36f)
+            val caught = collect(runtime, swarm, plot, player, settings) ?: continue
+            nearby.remove(caught)
             if (swarms[zone] !== swarm) return
-            if (runtime.state.incidentType != FarmIncidentType.NIGHT_SHIFT) return clear(zone)
         }
         swarm.raised = !swarm.raised
         for (fly in nearby) {
@@ -113,6 +112,38 @@ internal class FarmNightFireflies(
                 display.interpolationDelay = 0
             }
         }
+    }
+
+    fun click(runtime: FarmRuntime, player: Player, target: Interaction, settings: ArcFarmsConfig): Boolean {
+        val swarm = swarms[runtime.settings.id] ?: return false
+        val (plot, fly) = swarm.flies.entries.firstOrNull { it.value.hitbox.uniqueId == target.uniqueId } ?: return false
+        if (eligible(runtime, player) && target.isValid && player.eyeLocation.distanceSquared(fly.at) <= 5.5 * 5.5 &&
+            player.hasLineOfSight(target)
+        ) collect(runtime, swarm, plot, player, settings)
+        return true
+    }
+
+    private fun collect(
+        runtime: FarmRuntime, swarm: Swarm, plot: FarmPlotPosition, player: Player, settings: ArcFarmsConfig,
+    ): Firefly? {
+        val state = runtime.state
+        val special = state.specialIncident ?: return null
+        if (state.sequence != swarm.sequence || state.placementSequence != swarm.placement ||
+            FarmNightShiftEffects.target(runtime, special, plot) == null
+        ) return null
+        val result = FarmSpecialIncidentEngine.catchFirefly(state, plot, player.uniqueId)
+        if (!result.accepted) return null
+        val fly = swarm.flies.remove(plot) ?: return null
+        fly.remove()
+        transitions.apply(runtime, result, player)
+        val zone = runtime.settings.id
+        if (swarms[zone] === swarm && runtime.state.incidentType != FarmIncidentType.NIGHT_SHIFT) clear(zone)
+        if (settings.particles) {
+            val chest = player.location.add(0.0, 1.15, 0.0)
+            player.spawnParticle(Particle.TRAIL, fly.at, 1, Particle.Trail(chest, GLOW, 6))
+        }
+        if (settings.sounds) player.playSound(fly.at, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.75f, 1.36f)
+        return fly
     }
 
     fun clear(zone: String) {
@@ -126,7 +157,8 @@ internal class FarmNightFireflies(
     private fun eligible(runtime: FarmRuntime, player: Player): Boolean =
         player.isOnline && !player.isDead && player.gameMode != GameMode.SPECTATOR &&
             player.world === runtime.region.world && runtime.region.contains(player.location) &&
-            !access.isAdminEditing(player) && access.hasAccess(player, runtime.settings.permission)
+            !access.isAdminEditing(player) && !access.isAdminInspecting(player) &&
+            access.hasAccess(player, runtime.settings.permission)
 
     private fun spawn(at: Location, audience: PacketDisplayAudienceGroup): Firefly {
         val parts = mutableListOf<PacketBlockDisplay>()
@@ -149,7 +181,13 @@ internal class FarmNightFireflies(
                     display.interpolationDuration = 5
                 }
             }
-            return Firefly(at, parts)
+            val hitbox = at.world.spawn(at.clone().subtract(0.0, 0.35, 0.0), Interaction::class.java) {
+                it.isPersistent = false
+                it.interactionWidth = 0.85f
+                it.interactionHeight = 0.7f
+                it.isResponsive = true
+            }
+            return Firefly(at, parts, hitbox)
         } catch (failure: RuntimeException) {
             parts.forEach { it.remove() }
             throw failure

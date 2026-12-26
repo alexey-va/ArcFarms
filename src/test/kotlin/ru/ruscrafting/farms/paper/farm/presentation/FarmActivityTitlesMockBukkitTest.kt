@@ -241,7 +241,7 @@ private fun giantCrop() = FarmShiftState(
 internal fun FarmIncidentScenarioFixture.hudAudience() = PaperWorksiteAdapter(
     plugin, locale, { settings }, ArcFarmsDebug({ false }) {}, mockk(), mockk(), mockk(), mockk(),
     operational = { true }, access = { _, _ -> true }, interaction = { _, _ -> true },
-    interactionReset = {}, interactionResetMatching = {}, adminEditing = { false },
+    interactionReset = {}, interactionResetMatching = {}, adminEditing = { false }, adminInspecting = { false },
     persist = { CompletableFuture.completedFuture(Unit) }, guard = { _, task -> task() }, sidebar = null,
 )
 

@@ -45,6 +45,7 @@ internal class FarmBarnFireIncident(
     displays: PaperPacketDisplays,
 ) {
     private val flames = FarmBarnFlames(displays, access)
+    private val hose = FarmFireHoseVisual(displays, access, blockPassability)
     private val blocks = mutableMapOf<FireKey, FarmPointPosition>()
     private val nextSpreadAt = mutableMapOf<String, Long>()
     private val retiring = mutableMapOf<String, List<FarmPointPosition>>()
@@ -159,6 +160,7 @@ internal class FarmBarnFireIncident(
     }
 
     fun update(runtimes: Collection<FarmRuntime>, tick: Long) {
+        hose.update(runtimes, tick.toInt())
         runtimes.forEach { runtime ->
             if (!active(runtime)) {
                 if (runtime.settings.id in nextSpreadAt) clear(runtime.settings.id, "inactive")
@@ -231,7 +233,7 @@ internal class FarmBarnFireIncident(
         ) return true
         val eye = player.eyeLocation
         val direction = eye.direction.normalize()
-        val start = eye.clone().add(direction.clone().multiply(0.45))
+        val start = FarmWaterSpray.start(eye)
         val targets = runtime.state.specialIncident?.active.orEmpty().mapNotNull { index ->
             val at = blocks[FireKey(runtime.settings.id, index)]?.location() ?: return@mapNotNull null
             if (at.world !== start.world || !at.isChunkLoaded || at.block.type != Material.FIRE) return@mapNotNull null
@@ -242,8 +244,9 @@ internal class FarmBarnFireIncident(
         val viewers = if (settings().particles) audience.players(runtime.region).filter {
             it.world === start.world && it.location.distanceSquared(start) <= 48.0 * 48.0
         } else emptyList()
-        if (viewers.isNotEmpty()) FarmFireHoseVisual.render(spray, config, viewers)
+        val tick = Bukkit.getCurrentTick()
         if (hits.isEmpty()) {
+            hose.fire(runtime, player, spray, viewers, tick, terminal = false)
             audience.sendActionBar(player, MessageKey.FARM_BARN_FIRE_AIM_HINT)
             if (settings().sounds) player.playSound(player.location, Sound.ITEM_BUCKET_EMPTY, 0.35f, 1.35f)
             return true
@@ -261,6 +264,8 @@ internal class FarmBarnFireIncident(
             if (settings().sounds) location.world.playSound(location, Sound.BLOCK_FIRE_EXTINGUISH, 1.1f, 0.9f)
             transitions.apply(runtime, FarmShiftEngine.extinguishBarnFire(runtime.state, hit, player.uniqueId), player)
         }
+        // Applying the final hit clears the incident synchronously. Keep its brief water tail visible.
+        hose.fire(runtime, player, spray, viewers, tick, terminal = !active(runtime))
         if (settings().sounds) player.playSound(player.location, Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.55f, 1.35f)
         debug.event(
             "farm_barn_fire_extinguished",
@@ -277,6 +282,7 @@ internal class FarmBarnFireIncident(
 
     /** The shift retains the indices. A cancelled unload and a later reload both use normal ensure. */
     fun beforeChunkUnload(chunk: Chunk) {
+        hose.beforeChunkUnload(chunk)
         blocks.filterValues { point ->
             point.world == chunk.world.name && (point.x.toIntFloor() shr 4) == chunk.x &&
                 (point.z.toIntFloor() shr 4) == chunk.z
@@ -286,6 +292,7 @@ internal class FarmBarnFireIncident(
     fun clear(zoneId: String, reason: String) {
         blocks.keys.filter { it.zoneId == zoneId }.toList().forEach { remove(it, reason) }
         flames.clear(zoneId)
+        hose.clear(zoneId, keepFinishingShot = reason == "inactive")
         retiring.remove(zoneId)
         nextSpreadAt.remove(zoneId)
     }
@@ -293,6 +300,7 @@ internal class FarmBarnFireIncident(
     fun cleanup(reason: String) {
         val removed = blocks.keys.toList().count { key -> remove(key, reason) }
         flames.cleanup()
+        hose.cleanup()
         retiring.clear()
         nextSpreadAt.clear()
         unavailableSequences.clear()

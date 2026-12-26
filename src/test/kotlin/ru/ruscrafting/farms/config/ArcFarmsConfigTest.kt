@@ -1927,6 +1927,20 @@ class ArcFarmsConfigTest : FunSpec({
         (rows.size <= FarmScoreboardRenderer.MAX_ROWS) shouldBe true
     }
 
+    test("night shift gives the same short collection objective in both locales") {
+        for ((language, objective) in listOf("ru" to "Соберите светлячков", "en" to "Collect fireflies")) {
+            val root = resourceTree()
+            Config(root, "config.yml").also { it.setString("locale.default", language); it.saveStrict() }
+            val settings = ArcFarmsConfig.inspect(root)
+            val locale = ArcFarmsLocale(root) { settings }
+            val plain = PlainTextComponentSerializer.plainText()
+            for (path in listOf("farm.entry-night-shift", "farm.night-shift-started-subtitle", "scoreboard.hint.night-shift")) {
+                plain.serialize(locale.renderPath(path)) shouldBe objective
+            }
+            plain.serialize(locale.renderPath("admin.event-description.night-shift")) shouldBe objective.lowercase()
+        }
+    }
+
     test("night shift scoreboard keeps patrol guidance on its own row") {
         val root = resourceTree()
         val settings = ArcFarmsConfig.inspect(root)
@@ -1935,7 +1949,7 @@ class ArcFarmsConfigTest : FunSpec({
                 orderId = "miners_rations",
                 phase = FarmPhase.INCIDENT,
                 done = 4,
-                total = 24,
+                total = 12,
                 required = linkedMapOf(
                     "WHEAT" to 640,
                     "CARROTS" to 320,
@@ -1950,7 +1964,8 @@ class ArcFarmsConfigTest : FunSpec({
         ).map(PlainTextComponentSerializer.plainText()::serialize)
 
         rows.size shouldBe 14
-        rows[4] shouldBe "| Подкрадитесь ближе"
+        rows[3] shouldBe "| 4 / 12"
+        rows[4] shouldBe "| Соберите светлячков"
         rows.subList(5, 7).joinToString(" ") { it.removePrefix("| ").trim() } shouldBe "Обходите дозор с фонарями"
         rows[8] shouldBe "Урожай"
     }

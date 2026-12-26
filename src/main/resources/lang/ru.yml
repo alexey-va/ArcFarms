@@ -464,7 +464,7 @@ admin:
     food-delivery: '<gray>довезите телегу по заданному маршруту, не уходя из безопасного коридора</gray>'
     giant-crop: '<gray>появится один огромный плод; разбивайте его блоки ударами</gray>'
     channels: '<gray>выкопайте отмеченный канал — вода заполнит русло</gray>'
-    night-shift: '<gray>подкрадитесь к светлячкам, обходя дозор</gray>'
+    night-shift: '<gray>соберите светлячков</gray>'
     market: '<gray>решите, взяться ли за срочную поставку на время ради денежной надбавки</gray>'
     processing: '<gray>запустит переработку на настроенных местах сырья, механизма и готовой продукции</gray>'
     barn-fire: '<gray>в амбаре загорятся стены и запасы. Погасите их водомётом</gray>'
@@ -709,7 +709,7 @@ farm:
   entry-route: '<color:#f2fff7>Встаньте в портал, чтобы догнать телегу</color>'
   entry-giant-crop: '<color:#f2fff7>Разбейте все блоки гиганта ЛКМ или ПКМ</color>'
   entry-channels: '<color:#f2fff7>Возьмите лопату и выкопайте русло по светящимся меткам</color>'
-  entry-night-shift: "<white><lang_or:arc.ui.control.shift:Shift:'<white></white>'></white> <color:#f2fff7>Подкрадитесь к светлячкам</color>"
+  entry-night-shift: "<color:#f2fff7>Соберите светлячков</color>"
   entry-market: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>по покупателю у телеги</color>"
   entry-market-pending: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>по покупателю у телеги</color>"
   entry-market-active: '<color:#f2fff7>Соберите заказ за <time> — <crop> <done>/<total></color>'
@@ -979,7 +979,7 @@ farm:
     scorched: "<color:#ff7a45>Грядка <point> перегрелась. Жар отключён, посадка обновлена.</color>"
     guide: "<color:#ffc857><bold>Адская плантация</bold></color><newline><white>1. Включите жар рычагом</white><newline><white>2. Созрело — перекройте жар</white><newline><color:#55d98b>3. Остыло — ПКМ по наросту</color>"
   night-shift-started: '<color:#8bd3ff><bold>Ночная смена</bold></color>'
-  night-shift-started-subtitle: "<white><lang_or:arc.ui.control.shift:Shift:'<white></white>'></white> <color:#f2fff7>Подкрадитесь к светлячкам ×<total></color>"
+  night-shift-started-subtitle: "<color:#f2fff7>Соберите светлячков</color>"
   night-patrol-avoid: '<color:#ffad42>Ночной дозор не победить — обходите его.</color>'
   market-started: '<color:#ffc857><bold>Покупатель приехал</bold></color>'
   market-started-subtitle: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>по покупателю у телеги</color>"
@@ -1189,7 +1189,7 @@ scoreboard:
     food-delivery: '<color:#b8c8c0>Сядьте на коня и держитесь маршрута</color>'
     giant-crop: '<color:#b8c8c0>ЛКМ или ПКМ по каждому блоку</color>'
     channels: '<color:#b8c8c0>Начните от полива</color>'
-    night-shift: '<color:#b8c8c0>Подкрадитесь ближе</color>'
+    night-shift: '<color:#b8c8c0>Соберите светлячков</color>'
     market: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#b8c8c0>по покупателю у телеги</color>"
     market-pending: '<color:#b8c8c0>Найдите светящегося покупателя</color>'
     market-active: '<color:#b8c8c0>Собирайте зрелую культуру:</color> <crop>'

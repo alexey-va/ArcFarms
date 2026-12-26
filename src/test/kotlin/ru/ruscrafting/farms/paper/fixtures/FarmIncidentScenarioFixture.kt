@@ -248,7 +248,7 @@ internal class FarmIncidentScenarioFixture private constructor(
             },
             points = FarmPointProvider { candidate, kind ->
                 check(candidate === runtime)
-                check(kind == FarmPointKind.IRRIGATION)
+                check(kind == FarmPointKind.IRRIGATION || kind == FarmPointKind.RECEIVING)
                 irrigation
             },
             transitions = transitionSink,
@@ -531,6 +531,7 @@ internal class FarmIncidentScenarioFixture private constructor(
             every { port.allowInteraction(any(), any()) } returns true
             every { port.players(any()) } answers { paper.server.onlinePlayers.toList() }
             every { port.isAdminEditing(any()) } returns false
+            every { port.isAdminInspecting(any()) } returns false
             every { port.persistAsync() } returns CompletableFuture.completedFuture(Unit)
             every { port.compute<Any?>(any()) } answers {
                 runCatching(firstArg<() -> Any?>()).fold(
