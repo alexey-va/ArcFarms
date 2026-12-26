@@ -1,14 +1,17 @@
 package ru.ruscrafting.farms.paper.farm.incident.pest
 
 import org.bukkit.Bukkit
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.Particle
 import org.bukkit.Sound
-import org.bukkit.entity.ArmorStand
+import org.bukkit.Tag
+import org.bukkit.attribute.Attribute
 import org.bukkit.entity.Entity
 import org.bukkit.entity.EntityType
+import org.bukkit.entity.Interaction
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Mob
@@ -20,9 +23,6 @@ import org.bukkit.event.entity.EntityDeathEvent
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
-import org.bukkit.util.Transformation
-import org.joml.AxisAngle4f
-import org.joml.Vector3f
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.MessageKey
@@ -44,12 +44,15 @@ import ru.ruscrafting.farms.paper.FarmEntityLookup
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.FarmPestDamagePolicy
+import ru.ruscrafting.farms.paper.platform.FarmBlockPassability
+import ru.ruscrafting.farms.paper.platform.FarmMobDespawnPolicy
+import ru.ruscrafting.farms.paper.worksite.ServiceItemIdentity
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
+import ru.ruscrafting.farms.paper.worksite.WorksiteServiceItems
 import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import ru.ruscrafting.farms.paper.block
-import ru.ruscrafting.farms.paper.farm.FarmFieldPoiVisibility
 import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
@@ -79,6 +82,9 @@ internal class FarmPestIncident(
     private val beds: FarmIncidentBedProvider,
     private val transitions: FarmTransitionSink,
     private val random: RandomGenerator,
+    serviceItems: WorksiteServiceItems,
+    private val mobDespawns: FarmMobDespawnPolicy,
+    blockPassability: FarmBlockPassability,
     private val entityLookup: FarmEntityLookup = BukkitFarmEntityLookup,
 ) {
     private val pestZoneKey = NamespacedKey(plugin, "farm_pest_zone")
@@ -93,13 +99,20 @@ internal class FarmPestIncident(
     private val nestEntities = mutableMapOf<PestNestKey, MutableSet<UUID>>()
     private val reconciledSequences = mutableMapOf<String, Long>()
     private val pendingDamagePlans = FarmAsyncPlanGate()
-    private val spawnLocator = FarmPestSpawnLocator(random)
+    private val spawnLocator = FarmPestSpawnLocator(random, blockPassability)
+    private val swords = FarmPestSwords(serviceItems, locale, access, audience)
 
     fun ownsPest(entity: Entity): Boolean = entity.persistentDataContainer.has(pestZoneKey, PersistentDataType.STRING)
 
     fun ownsNest(entity: Entity): Boolean = entity.persistentDataContainer.has(nestZoneKey, PersistentDataType.STRING)
 
-    fun nestZoneId(entity: Entity): String? = entity.persistentDataContainer.get(nestZoneKey, PersistentDataType.STRING)
+    fun locations(runtime: FarmRuntime): List<Location> =
+        if (active(runtime)) activePests(runtime).map { it.location } else emptyList()
+
+    fun isServiceItemActive(identity: ServiceItemIdentity, runtimes: Collection<FarmRuntime>): Boolean =
+        runtimes.any { it.settings.id == identity.zoneId && active(it) && identity == swords.identity(it) }
+
+    fun leaveZone(player: Player, runtime: FarmRuntime) = swords.leave(player, runtime.settings.id)
 
     fun activeCount(runtime: FarmRuntime): Int = activePests(runtime).size
 
@@ -108,21 +121,30 @@ internal class FarmPestIncident(
         val zoneId = entity.persistentDataContainer.get(pestZoneKey, PersistentDataType.STRING) ?: return false
         event.isCancelled = true
         val sequence = entity.persistentDataContainer.get(pestSequenceKey, PersistentDataType.LONG) ?: return true
-        val attacker = (event as? EntityDamageByEntityEvent)?.let { damage ->
-            when (val damager = damage.damager) {
-                is Player -> damager
-                is Projectile -> damager.shooter as? Player
-                else -> null
-            }
+        val damage = event as? EntityDamageByEntityEvent ?: return true
+        val attacker = when (val damager = damage.damager) {
+            is Player -> damager
+            is Projectile -> damager.shooter as? Player
+            else -> null
         } ?: return true
         val runtime = runtimes.firstOrNull { it.settings.id == zoneId } ?: return true
         val allowed = FarmPestDamagePolicy.allows(
-            hasAccess = access.hasAccess(attacker, runtime.settings.permission),
+            hasAccess = !access.isAdminEditing(attacker) && attacker.gameMode != GameMode.SPECTATOR &&
+                access.hasAccess(attacker, runtime.settings.permission),
             insideRegion = runtime.region.contains(entity.location) && runtime.region.contains(attacker.location),
             pestIncidentActive = active(runtime),
             sequenceMatches = runtime.state.sequence == sequence,
         )
-        if (allowed) event.isCancelled = false
+        if (allowed) {
+            if (entity is LivingEntity && damage.damager is Player &&
+                event.cause == EntityDamageEvent.DamageCause.ENTITY_ATTACK &&
+                Tag.ITEMS_SWORDS.isTagged(attacker.inventory.itemInMainHand.type)
+            ) {
+                // Keep the normal Paper death event, killer attribution and one contribution per mob.
+                event.damage = maxOf(event.damage, entity.health + entity.absorptionAmount)
+            }
+            event.isCancelled = false
+        }
         debug.event(
             if (allowed) "farm_pest_damage_allowed" else "farm_pest_damage_rejected",
             "zone" to zoneId,
@@ -167,26 +189,34 @@ internal class FarmPestIncident(
         return true
     }
 
-    fun damageNest(runtime: FarmRuntime, entity: Entity, attacker: Player): Boolean {
+    fun hitNest(entity: Entity, attacker: Player, runtimes: Collection<FarmRuntime>): Boolean {
         val identity = nestIdentity(entity) ?: return false
-        if (identity.first != runtime.settings.id || !active(runtime) || !runtime.region.contains(entity.location)) return true
-        if (!runtime.region.contains(attacker.location) || !access.hasAccess(attacker, runtime.settings.permission) ||
-            runtime.state.orderId !in runtime.orders) return true
+        val runtime = runtimes.firstOrNull { it.settings.id == identity.first } ?: return true
         val position = identity.second
+        val key = PestNestKey(runtime.settings.id, position)
+        if (entity !is Interaction || !entity.isValid || entity.uniqueId !in nestEntities[key].orEmpty() ||
+            identity.third != runtime.state.sequence || !active(runtime) || !runtime.region.contains(entity.location) ||
+            !eligible(runtime, attacker) || runtime.state.orderId !in runtime.orders ||
+            !access.allowInteraction("farm-pest-hit:${attacker.uniqueId}:${entity.uniqueId}", 90L)
+        ) return true
         val result = FarmShiftEngine.damagePestNest(runtime.state, position, attacker.uniqueId)
         if (!result.accepted) return true
         val remainingHealth = result.state.pestNests.firstOrNull { it.position == position }?.health ?: 0
+        val impact = entity.location.add(0.0, entity.interactionHeight.toDouble() * 0.6, 0.0)
         if (remainingHealth == 0) {
-            removeNest(PestNestKey(runtime.settings.id, position), "destroyed")
-            if (settings().sounds) attacker.playSound(entity.location, Sound.BLOCK_WOOD_BREAK, 0.9f, 0.75f)
-        } else if (settings().sounds) {
-            attacker.playSound(entity.location, Sound.BLOCK_WOOD_HIT, 0.7f, 0.85f)
+            removeNest(key, "destroyed")
+            if (settings().sounds) attacker.playSound(impact, Sound.BLOCK_ROOTED_DIRT_BREAK, 0.9f, 0.75f)
+        } else {
+            nestEntities[key].orEmpty().firstNotNullOfOrNull { Bukkit.getEntity(it) as? ItemDisplay }?.let {
+                FarmPestNestScene.apply(it, entity, runtime.settings, remainingHealth)
+            }
+            if (settings().sounds) attacker.playSound(impact, Sound.BLOCK_MANGROVE_ROOTS_HIT, 0.85f, 1.15f)
         }
         if (settings().particles) {
             attacker.spawnParticle(
                 Particle.BLOCK,
-                entity.location.clone().add(0.0, 0.5, 0.0),
-                8,
+                impact,
+                if (remainingHealth == 0) 24 else 12,
                 0.35,
                 0.3,
                 0.35,
@@ -219,8 +249,10 @@ internal class FarmPestIncident(
         }
         reconcileLifecycle(runtime)
         ensureNests(runtime)
+        if (!active(runtime)) return
         ensureNestEntities(runtime)
-        val nearbyPlayers = audience.players(runtime.region)
+        val nearbyPlayers = audience.players(runtime.region).filter { eligible(runtime, it) }
+        swords.ensure(runtime, nearbyPlayers)
         var pests = activePests(runtime).toMutableList()
         if (nearbyPlayers.isEmpty()) {
             pests.filterIsInstance<Mob>().forEach { pest ->
@@ -386,6 +418,7 @@ internal class FarmPestIncident(
 
     fun clear(runtime: FarmRuntime, reason: String) {
         val zoneId = runtime.settings.id
+        swords.clear(zoneId)
         removePests(runtime, activePests(runtime), reason)
         nestEntities.keys.filter { it.zoneId == runtime.settings.id }.toList().forEach { removeNest(it, reason) }
         reconciledSequences.remove(zoneId)
@@ -394,6 +427,7 @@ internal class FarmPestIncident(
     }
 
     fun cleanup(reason: String) {
+        swords.cleanup()
         val owned = entityLookup.inAllWorlds().filter { ownsPest(it) || ownsNest(it) }
         owned.forEach(Entity::remove)
         pestIds.clear()
@@ -421,7 +455,7 @@ internal class FarmPestIncident(
                 safety.pestMaximum,
             ),
         )
-        val centers = if (safeNestCount == 0) emptyList() else FarmIncidentPlanner.centralDispersedCenters(
+        val centers = if (safeNestCount == 0) emptyList() else FarmIncidentPlanner.compactCenters(
             candidates,
             safeNestCount,
             minimumSpacing = runtime.settings.pestNestMinSpacing,
@@ -463,7 +497,7 @@ internal class FarmPestIncident(
             }
             return
         }
-        val players = audience.players(runtime.region)
+        val players = audience.players(runtime.region).filter { eligible(runtime, it) }
         var spawnedState = runtime.state
         nests.take(runtime.settings.pestMaxAlive).forEachIndexed { index, nest ->
             val location = nest.position.location()?.add(0.5, 1.0, 0.5) ?: return@forEachIndexed
@@ -496,55 +530,29 @@ internal class FarmPestIncident(
                 .distinctBy(Entity::getUniqueId)
                 .filter { nestIdentity(it) == expected }
             nestEntities[key] = activeEntities.mapTo(mutableSetOf(), Entity::getUniqueId)
-            val correct = activeEntities.count { it is ItemDisplay && nestRole(it) == PestNestRole.DISPLAY } == 1 &&
-                activeEntities.count { it is ArmorStand && nestRole(it) == PestNestRole.HITBOX } == 1 &&
-                activeEntities.size == NEST_ENTITY_COUNT
-            if (correct) {
-                activeEntities.filterIsInstance<ItemDisplay>().single().apply {
-                    val scale = runtime.settings.pestNestDisplayScale
-                    transformation = Transformation(
-                        transformation.translation,
-                        transformation.leftRotation,
-                        Vector3f(scale, scale, scale),
-                        transformation.rightRotation,
-                    )
-                    viewRange = FarmFieldPoiVisibility.fullField(runtime.settings.displayViewRange)
-                    isGlowing = true
-                }
+            val currentDisplay = activeEntities.filterIsInstance<ItemDisplay>().singleOrNull()
+            val currentHitbox = activeEntities.filterIsInstance<Interaction>().singleOrNull()
+            if (currentDisplay != null && currentHitbox != null && activeEntities.size == NEST_ENTITY_COUNT &&
+                nestRole(currentDisplay) == PestNestRole.DISPLAY && nestRole(currentHitbox) == PestNestRole.HITBOX
+            ) {
+                FarmPestNestScene.apply(currentDisplay, currentHitbox, runtime.settings, nest.health)
                 return@forEach
             }
             removeNest(key, "reconcile")
-            activeEntities.forEach(Entity::remove)
-            val base = nest.position.location()?.add(0.5, 1.0, 0.5) ?: return@forEach
-            if (!base.world.isChunkLoaded(base.blockX shr 4, base.blockZ shr 4)) return@forEach
-            val display = runtime.region.world.spawn(base.clone().add(0.0, 0.25, 0.0), ItemDisplay::class.java) { entity ->
+            val top = if (soil.type == Material.FARMLAND) 0.9375 else 1.0
+            val base = soil.location.add(0.5, top, 0.5)
+            val display = runtime.region.world.spawn(base, ItemDisplay::class.java) { entity ->
                 entity.setItemStack(ItemStack(Material.MANGROVE_ROOTS))
-                entity.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.FIXED
-                entity.transformation = Transformation(
-                    Vector3f(),
-                    AxisAngle4f(),
-                    Vector3f(
-                        runtime.settings.pestNestDisplayScale,
-                        runtime.settings.pestNestDisplayScale,
-                        runtime.settings.pestNestDisplayScale,
-                    ),
-                    AxisAngle4f(),
-                )
-                entity.viewRange = FarmFieldPoiVisibility.fullField(runtime.settings.displayViewRange)
-                entity.isGlowing = true
                 entity.isPersistent = false
                 markNest(entity, runtime, nest.position, PestNestRole.DISPLAY)
             }
-            val hitbox = runtime.region.world.spawn(base, ArmorStand::class.java) { entity ->
-                entity.isInvisible = true
-                entity.setGravity(false)
-                entity.isSmall = false
+            val hitbox = runtime.region.world.spawn(base, Interaction::class.java) { entity ->
                 entity.isPersistent = false
-                entity.isInvulnerable = false
                 entity.customName(locale.render(MessageKey.FARM_PEST_NEST_NAME))
                 entity.isCustomNameVisible = true
                 markNest(entity, runtime, nest.position, PestNestRole.HITBOX)
             }
+            FarmPestNestScene.apply(display, hitbox, runtime.settings, nest.health)
             nestEntities[key] = mutableSetOf(display.uniqueId, hitbox.uniqueId)
         }
     }
@@ -569,7 +577,8 @@ internal class FarmPestIncident(
         entity.persistentDataContainer.set(pestZoneKey, PersistentDataType.STRING, runtime.settings.id)
         entity.persistentDataContainer.set(pestSequenceKey, PersistentDataType.LONG, runtime.state.sequence)
         entity.isPersistent = false
-        entity.removeWhenFarAway = false
+        mobDespawns.setRemoveWhenFarAway(entity, false)
+        if (entity.type == EntityType.SILVERFISH) entity.getAttribute(Attribute.SCALE)?.baseValue = 2.0
         entity.isGlowing = true
         (entity as? Mob)?.target = target
         entity.customName(locale.render(MessageKey.FARM_PEST_NAME, target))
@@ -664,8 +673,12 @@ internal class FarmPestIncident(
         runtime.state.phase == FarmPhase.INCIDENT &&
             (runtime.state.incidentType ?: FarmIncidentType.PESTS) == FarmIncidentType.PESTS
 
+    private fun eligible(runtime: FarmRuntime, player: Player) =
+        player.isOnline && !player.isDead && player.gameMode != GameMode.SPECTATOR &&
+            !access.isAdminEditing(player) && runtime.region.contains(player.location) &&
+            access.hasAccess(player, runtime.settings.permission)
+
     private companion object {
         const val NEST_ENTITY_COUNT = 2
-        const val MAX_DAMAGED_CROPS = 4_096
     }
 }

@@ -17,7 +17,6 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent
 import org.bukkit.event.entity.EntityDamageEvent
 import org.bukkit.event.entity.EntityDeathEvent
 import org.bukkit.event.player.PlayerMoveEvent
-import org.bukkit.event.player.PlayerTeleportEvent
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import ru.arc.dungeons.api.CompassStrip
@@ -92,6 +91,9 @@ internal class FarmMoleBurrowController(
 
     fun owns(entity: Entity): Boolean = entity.persistentDataContainer.has(zoneKey, PersistentDataType.STRING)
 
+    fun isAuthorizedTeleport(player: Player, destination: Location) = expedition.isAuthorized(player, destination)
+    fun inside(player: Player) = expedition.record(player) != null
+
     fun ensure(runtime: FarmRuntime) {
         if (!active(runtime)) return
         runtime.state.careTargets.filter { it.role == FarmCareRole.MOLE_MOUND && !it.complete }.forEach { target ->
@@ -120,6 +122,8 @@ internal class FarmMoleBurrowController(
 
     fun interact(player: Player, entity: Entity): Boolean {
         val identity = identity(entity) ?: return false
+        if (entity !is Interaction || !entity.isValid || player.world !== entity.world ||
+            access.isAdminEditing(player) || player.isDead) return true
         val runtime = runtimes().firstOrNull { it.settings.id == identity.zoneId } ?: return true
         if (!active(runtime) || runtime.state.sequence != identity.sequence || !access.hasAccess(player, runtime.settings.permission)) {
             if (!access.hasAccess(player, runtime.settings.permission)) audience.sendChat(player, MessageKey.ZONE_LOCKED)
@@ -153,7 +157,7 @@ internal class FarmMoleBurrowController(
             return true
         }
         event.isCancelled = true
-        player ?: return true
+        if ((event as? EntityDamageByEntityEvent)?.damager !is Player || player == null) return true
         interact(player, event.entity)
         return true
     }
@@ -170,14 +174,17 @@ internal class FarmMoleBurrowController(
     fun onMove(event: PlayerMoveEvent) {
         val record = expedition.record(event.player) ?: return
         val destination = event.to
-        if (event is PlayerTeleportEvent && expedition.isAuthorized(event.player, destination)) return
+        // The worksite router forwards a fresh PlayerMoveEvent even for an authorized teleport.
+        if (isAuthorizedTeleport(event.player, destination)) return
         val runtime = runtimes().firstOrNull {
             it.settings.id == record.zoneId && it.state.sequence == record.sequence && active(it)
         }
-        val scene = runtime?.let { activeRuntime ->
-            world.scenes(activeRuntime).firstOrNull { it.contains(destination) }
+        // The journal includes the surface block above the shaft's safety barrier.
+        // Standing on that block is already outside the expedition.
+        val inside = runtime != null && world.scenes(runtime).any {
+            destination.blockY < it.surface.blockY && it.contains(destination)
         }
-        if (scene == null || !scene.contains(destination)) {
+        if (!inside) {
             expedition.reconcile(event.player, false)
             debug.event("farm_mole_burrow_external_exit", "zone" to record.zoneId, "player" to event.player.name)
         }
@@ -188,7 +195,11 @@ internal class FarmMoleBurrowController(
     }
 
     fun releasePlayer(player: Player, reason: String) {
-        if (reason == "player_quit") expedition.quit(player) else expedition.reconcile(player, false)
+        // onMove already reconciles genuine exits. Crossing the surface region's lower Y
+        // boundary on entry must retain the session and its durable return receipt.
+        if (reason == "left_zone" && inside(player)) return
+        if (reason == "player_quit" || reason == "worksite_quit") expedition.quit(player)
+        else expedition.reconcile(player, false)
     }
 
     fun beforeReload() = compasses.clear()
@@ -268,8 +279,9 @@ internal class FarmMoleBurrowController(
         val scene = view.scene
         val at = view.origin
         val distance = scene.pathDistanceToLair(at) ?: return
-        val dx = scene.lair.x - at.x
-        val dz = scene.lair.z - at.z
+        val waypoint = scene.waypointToLair(at, distance)
+        val dx = waypoint.x - at.x
+        val dz = waypoint.z - at.z
         val bearing = if (dx * dx + dz * dz < 0.000001) at.yaw.toDouble() else Math.toDegrees(atan2(-dx, dz))
         val strip = CompassStrip.render(at.yaw, bearing, "◇", 0xffcf70)
         val label = locale.render(MessageKey.FARM_MOLE_DISTANCE_BOSSBAR, player, mapOf("distance" to locale.text(distance)))
@@ -286,11 +298,18 @@ internal class FarmMoleBurrowController(
             audience.sendActionBar(player, MessageKey.FARM_MOLE_BUILDING)
             return
         }
-        expedition.enter(player, runtime, scene)
-        if (settings().sounds) {
-            player.playSound(scene.start, Sound.BLOCK_ROOTED_DIRT_BREAK, 0.85f, 0.7f)
+        if (!runtime.region.contains(player.location)) return
+        expedition.enter(player, runtime, scene) entered@{
+            if (settings().bossbars) {
+                val record = expedition.record(player) ?: return@entered
+                val view = CompassView(runtime, record, scene, player.location)
+                compasses.removeIf { it.record.playerId == player.uniqueId }
+                compasses += view
+                showCompass(player, view, mutableSetOf())
+            }
+            if (settings().sounds) player.playSound(scene.start, Sound.BLOCK_ROOTED_DIRT_BREAK, 0.85f, 0.7f)
+            debug.event("farm_mole_burrow_entered", "zone" to runtime.settings.id, "player" to player.name)
         }
-        debug.event("farm_mole_burrow_entered", "zone" to runtime.settings.id, "player" to player.name)
     }
 
     private fun finish(player: Player, runtime: FarmRuntime, scene: FarmMoleBurrowScene) {
@@ -430,7 +449,8 @@ internal class FarmMoleBurrowController(
         labelPath: String,
         glowing: Boolean,
     ): List<Entity> {
-        return expedition.surface.spawnEntry(runtime, location, visual, labelPath, glowing) { entity ->
+        // The mound's centre sits just below the normal floating interaction's lower edge.
+        return expedition.surface.spawnEntry(runtime, location, visual, labelPath, glowing, groundHitbox = role == Role.ENTRANCE) { entity ->
             mark(entity, runtime, scene.burrowId, role)
         }
     }

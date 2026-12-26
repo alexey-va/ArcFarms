@@ -12,6 +12,8 @@ import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Particle
+import org.bukkit.Sound
+import org.bukkit.SoundCategory
 import org.bukkit.entity.Player
 import org.bukkit.block.data.BlockData
 import kotlin.math.hypot
@@ -29,6 +31,39 @@ import ru.ruscrafting.farms.paper.fixtures.FarmIncidentScenarioFixture
 import ru.ruscrafting.farms.paper.FarmBlockLedger
 
 class FarmTornadoIncidentMockBukkitTest : FunSpec({
+    test("the approaching wind gets louder in the storm direction and adds a gust before the pull") {
+        FarmIncidentScenarioFixture.open().use { fixture ->
+            val controller = FarmTornadoIncident(
+                fixture.plugin, { fixture.settings }, fixture.port, fixture.port, fixture.port,
+                FarmIncidentBedProvider { emptySet() },
+                FarmTransitionSink { _, _, _ -> },
+                FarmBlockLedger(fixture.plugin), fixture.night, fixture.displays, mockk(relaxed = true),
+            )
+            val listener = mockk<Player>(relaxUnitFun = true) {
+                every { eyeLocation } answers { Location(fixture.world, 4.5, 66.62, 8.5) }
+            }
+            val volumes = mutableListOf<Float>()
+            every {
+                listener.playSound(any<Location>(), Sound.ENTITY_BREEZE_WHIRL,
+                    SoundCategory.WEATHER, capture(volumes), any<Float>())
+            } returns Unit
+            fun wind(distance: Double, tick: Int) =
+                controller.wind(listener, Location(fixture.world, 4.5 + distance, 65.0, 8.5), tick)
+            wind(48.0, 1)
+            wind(30.0, 20)
+            wind(30.0, 30)
+            wind(6.0, 40)
+            wind(6.0, 50)
+            volumes.size shouldBe 2
+            (volumes.last() > volumes.first()) shouldBe true
+            verify(exactly = 1) {
+                listener.playSound(match<Location> { it.x > 4.5 && it.z == 8.5 },
+                    Sound.ENTITY_BREEZE_SLIDE, SoundCategory.WEATHER, any<Float>(), any<Float>())
+            }
+            controller.cleanup()
+        }
+    }
+
     test("warning is harmless, debris stays bounded, empty farm pauses and resumed survival finishes with cleanup") {
         FarmIncidentScenarioFixture.open().use { fixture ->
             val displays = mockk<PaperPacketDisplays>(relaxed = true)

@@ -353,7 +353,7 @@ admin:
     processing_input_3: '<white>processing input #3</white>'
     processing_input_4: '<white>processing input #4</white>'
     processing_output: '<white>finished goods</white>'
-    fire_equipment: '<white>fire hose</white>'
+    fire_equipment: '<white>water cannon</white>'
     firewood: '<white>firewood pile</white>'
     ditch: '<white>ditch</white>'
     rival_farm: '<white>rival farm</white>'
@@ -370,7 +370,7 @@ admin:
     travel: '<gray>exact cross-server arrival point used by the farm menu</gray>'
     hive: '<gray>pollen pickup hive; a discovered or temporary hive is used when unset</gray>'
     irrigation: '<gray>irrigation area guide; valves stay distributed across the crop beds</gray>'
-    covers: '<gray>starting-side guide; fasteners remain at the field corners</gray>'
+    covers: '<gray>starting-side guide; stakes stay on the edge of the field</gray>'
     scarecrows: '<gray>starting-side guide; scarecrows remain distributed across the field</gray>'
     pen: '<gray>animal barn; receiving is used when this override is unset</gray>'
     perk_vendor: '<gray>farmer who exchanges weekly contribution points for temporary perks</gray>'
@@ -380,7 +380,7 @@ admin:
     processing_input_3: '<gray>third raw-material rack</gray>'
     processing_input_4: '<gray>fourth raw-material rack</gray>'
     processing_output: '<gray>finished-goods point; packages default beside the machine</gray>'
-    fire_equipment: '<gray>fire-hose pickup beside the barn</gray>'
+    fire_equipment: '<gray>water cannon stand beside the barn</gray>'
     firewood: '<gray>frost-incident woodpile; saved as a contact-surface point and always kept upright</gray>'
     ditch: '<gray>manual rescue ditch; without it the event digs an uneven pit among crop beds</gray>'
     rival_farm: '<gray>center of the rival field that the raid ghast flies toward automatically</gray>'
@@ -399,7 +399,7 @@ admin:
     weeds: '<white>root weeds</white>'
     irrigation: '<white>irrigation repair</white>'
     pollination: '<white>pollination</white>'
-    covers: '<white>storm covers</white>'
+    covers: '<white>storm canopy</white>'
     scarecrows: '<white>scarecrow repair</white>'
     animals: '<white>return animals to the barn</white>'
     ditch-animals: '<white>ditch animal rescue</white>'
@@ -432,7 +432,7 @@ admin:
     weeds: '<gray>places root weeds that players remove with hoes</gray>'
     irrigation: '<gray>places repairable valves across the crop beds</gray>'
     pollination: '<gray>starts pollen delivery from the hive to flowers</gray>'
-    covers: '<gray>places storm-cover fasteners</gray>'
+    covers: '<gray>places stakes for the field canopy</gray>'
     scarecrows: '<gray>places several broken scarecrows</gray>'
     animals: '<gray>releases animals across the field; lead them to the green marker by the barn</gray>'
     ditch-animals: '<gray>releases animals into the configured ditch; pull them out with the service fishing rod</gray>'
@@ -445,14 +445,14 @@ admin:
     food-delivery: '<gray>places a horse and cart on the recorded route with roadside ambushes</gray>'
     giant-crop: '<gray>grows one giant fruit that players break apart by hitting its blocks</gray>'
     channels: '<gray>marks one connected route from the irrigation point; dig the trench with the service shovel and wait for the water</gray>'
-    night-shift: '<gray>patrols with lanterns</gray>'
+    night-shift: '<gray>fireflies and night patrols</gray>'
     market: '<gray>brings a buyer with a timed rush delivery and a money bonus</gray>'
     processing: '<gray>loads raw crops, runs a mechanism, and stacks finished goods</gray>'
-    barn-fire: '<gray>lights real hotspots around the barn while suppressing spread and block damage</gray>'
+    barn-fire: '<gray>lights the barn walls and supplies without damaging the building</gray>'
     frost: '<gray>places field campfires; carry firewood to them and hold the temperature</gray>'
     boar-breakout: '<gray>shield defense</gray>'
     rival-raid: '<gray>mounts the crew on an autonomous ghast bound for the configured rival farm</gray>'
-    tornado: '<gray>runs a harvest order during a tornado: work while staying clear of the funnel</gray>'
+    tornado: '<gray>starts a harvest order during a tornado</gray>'
     hell-greenhouse: "<color:#b8c8c0>Follow the purple marker underground; manage heat and harvest wart</color>"
     delivery: '<gray>closes harvesting and creates crates for delivery</gray>'
     complete: '<gray>runs delivery, field recovery, and rewards immediately</gray>'
@@ -464,14 +464,14 @@ admin:
     food-delivery: '<gray>drive the cart along the recorded route without leaving its safe corridor</gray>'
     giant-crop: '<gray>spawns one huge fruit; hit its blocks to break it apart</gray>'
     channels: '<gray>dig the marked canal route; water will fill each connected section in sequence</gray>'
-    night-shift: '<gray>avoid the lantern light</gray>'
+    night-shift: '<gray>sneak up to fireflies while avoiding patrols</gray>'
     market: '<gray>choose whether to take the timed rush delivery for a money bonus</gray>'
     processing: '<gray>starts processing at the configured input, machine, and output stations</gray>'
-    barn-fire: '<gray>lights protected hotspots around the barn; take the hose and extinguish them</gray>'
+    barn-fire: '<gray>lights the walls and supplies inside the barn. Use the water cannon</gray>'
     frost: '<gray>frost covers the field; collect firewood at the marked point and keep the campfires fueled</gray>'
     boar-breakout: '<gray>block charges with a shield</gray>'
     rival-raid: '<gray>stand in the purple portal, wait to board, then fire from the ghast at marked workers</gray>'
-    tornado: '<gray>harvest the order while moving across the field and avoiding the funnel</gray>'
+    tornado: '<gray>harvest away from the tornado</gray>'
     hell-greenhouse: "<color:#b8c8c0>Follow the purple marker underground; manage heat and harvest wart</color>"
 generic-error: "<prefix> <red>Could not complete this action. Try again later.</red>"
 zone-unavailable: '<prefix> <red>This worksite is currently unavailable.</red>'
@@ -703,22 +703,22 @@ farm:
   entry-preparation: '<color:#f2fff7>Take a hoe and till the marked ground</color>'
   entry-planting: '<color:#f2fff7>Take seeds and plant <crop></color>'
   entry-harvesting: '<color:#f2fff7>Harvest the crops listed in the boss bar</color>'
-  entry-pests: '<color:#f2fff7>Defeat the pests in the field</color>'
+  entry-pests: '<color:#f2fff7>Strike the pests with a sword</color>'
   entry-drought: '<color:#f2fff7>Take water and flood the dry patches</color>'
   entry-birds: '<color:#f2fff7>Take a bow and bring down the birds over the field</color>'
   entry-route: '<color:#f2fff7>Stand in the portal to catch up with the cart</color>'
   entry-giant-crop: '<color:#f2fff7>Left- or right-click each block of the giant crop</color>'
   entry-channels: '<color:#f2fff7>Take the shovel and dig the trench along the glowing markers</color>'
-  entry-night-shift: '<color:#f2fff7>Find crops away from lanterns</color>'
-  entry-market: '<color:#f2fff7>Find the glowing buyer by the cart and right-click</color>'
-  entry-market-pending: '<color:#f2fff7>Find the glowing buyer by the cart and right-click</color>'
+  entry-night-shift: "<white><lang_or:arc.ui.control.shift:Shift:'<white></white>'></white> <color:#f2fff7>Sneak up to fireflies</color>"
+  entry-market: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>the buyer by the cart</color>"
+  entry-market-pending: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>the buyer by the cart</color>"
   entry-market-active: '<color:#f2fff7>Harvest <crop> <done>/<total> in <time></color>'
   entry-processing: '<color:#f2fff7>Go inside the mill and find the processing workshop</color>'
-  entry-barn-fire: '<color:#f2fff7>Use your issued fire hose to extinguish every hotspot</color>'
+  entry-barn-fire: '<color:#f2fff7>Douse the walls and supplies inside the barn with the water cannon</color>'
   entry-frost: '<color:#f2fff7>Carry logs from the woodpile and light the campfires in the field</color>'
   entry-boar-breakout: '<color:#f2fff7>Face the boar with your shield</color>'
   entry-rival-raid: '<color:#f2fff7>Stand in the purple portal and wait to board the ghast</color>'
-  entry-tornado: '<color:#f2fff7>Harvest the order while moving across the field and avoiding the funnel</color>'
+  entry-tornado: '<color:#f2fff7>Harvest away from the tornado</color>'
   entry-hell-greenhouse: "<color:#f2fff7>Click the entrance at the purple marker</color>"
   entry-delivery: '<color:#f2fff7>Carry the crates to receiving</color>'
   started: '<color:#55d98b>New order</color> <color:#707a76>•</color> <order> <color:#707a76>•</color> <color:#f2fff7>till a patch of <total> beds</color>'
@@ -742,7 +742,7 @@ farm:
   care-resolved-subtitle: '<color:#f2fff7>Now harvest the requested crops</color>'
   care-tool: '<color:#ffad42>You need a hoe for this task.</color>'
   care-order: '<color:#45c8f5>Open any highlighted valve.</color>'
-  care-pollen-required: '<color:#ffad42>Collect pollen from the hive first.</color>'
+  care-pollen-required: '<color:#ffad42>Collect pollen from any hive first.</color>'
   care-pollen-taken: '<color:#ffc857>Pollen collected. Pollinate the marked flowers.</color>'
   care-animal-following: '<color:#55d98b>The animal is leashed. Lead it to the highlighted barn.</color>'
   care-animal-pen: '<color:#55d98b>Bring every animal here.</color>'
@@ -795,6 +795,7 @@ farm:
   customer-explanation: '<prefix> <customer><gray>:</gray> <color:#f2fff7><reason></color><newline><color:#707a76>Order:</color> <order><newline><color:#707a76>Needed:</color> <color:#f2fff7><requirements></color><newline><color:#707a76>Remaining:</color> <color:#ffc857><remaining></color>'
   pests-required: '<color:#ffad42>Break the nests and defeat every remaining pest.</color>'
   pest-name: '<color:#ff5f6d>Pest</color>'
+  pest-sword: '<color:#ffc857>Farmer’s sword</color>'
   pest-nest-name: '<color:#ff7a45>Pest nest</color>'
   pest-nest-damaged: '<color:#ffad42>The nest cracks</color> <color:#707a76>•</color> <color:#f2fff7>health <health></color>'
   pest-nest-destroyed: '<color:#55d98b>Nest destroyed.</color>'
@@ -819,7 +820,7 @@ farm:
   route-required: '<color:#ffad42>Click the horse or cart: the driver seat fills first, then the gunner seat.</color>'
   route-occupied: '<color:#ffad42>Another farmer is already driving this cart.</color>'
   route-mounted: '<color:#55d98b><bold>The cart is ready</bold></color>'
-  route-mounted-subtitle: '<color:#f2fff7>Follow the route and use the rifle to fight back</color>'
+  route-mounted-subtitle: "<color:#f2fff7>Follow the route</color>  <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <color:#ffc857>Fire</color>"
   route-corridor: '<color:#ffad42>Stay on the recorded route.</color>'
   route-returned: '<color:#ff5f6d>You left the route. The cart returned to the last checkpoint.</color>'
   route-stalled: '<color:#ffad42><bold>The cart has stopped</bold></color>'
@@ -829,13 +830,15 @@ farm:
   route-attack: '<color:#ff7a45>Ambush! Defend the cart and keep moving.</color>'
   route-broken: '<color:#ff7a45>The ambush damaged the cart. Defeat the attackers.</color>'
   route-repaired: '<color:#55d98b>The road is clear. Mount up and continue the delivery.</color>'
-  route-gunner-mounted: '<color:#55d98b>You are the cart gunner. Right-click with the rifle to fire.</color>'
+  route-gunner-mounted: "<color:#55d98b>Gunner seat taken</color>  <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <color:#f2fff7>Fire</color>"
   route-gunner-occupied: '<color:#ffad42>The gunner seat is already occupied.</color>'
   route-gunner-needs-driver: '<color:#ffad42>A farmer must mount the horse first.</color>'
   route-gunner-inventory-full: '<color:#ffad42>Free one slot — your rifle will be issued automatically.</color>'
-  route-rifle-name: '<color:#ffc857>Road rifle</color>'
-  route-rifle-lore: '<color:#b8c8c0>Temporary weapon for the cart crew</color>'
-  route-portal-label: '<color:#45c8f5><bold>The delivery is underway</bold></color><newline><color:#f2fff7>Stand inside for <seconds>s to catch up with the cart</color>'
+  route-rifle-name: "<color:#ffc857>M1 Garand</color>"
+  route-rifle-lore: "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <color:#f2fff7>Fire</color> <dark_gray>·</dark_gray> <color:#b8c8c0>Auto-reload</color>"
+  route-rifle-ammo: '<color:#f2fff7>Ammo</color> <color:#ffc857><done></color><gray>/<total></gray>'
+  route-rifle-reloading: '<color:#f2fff7>Reloading</color> <color:#ffc857><progress></color><color:#61778b><remaining></color>'
+  route-portal-label: "<color:#45c8f5><bold>Delivery</bold></color><newline><color:#f2fff7>Step inside</color>"
   route-portal-charging: '<color:#45c8f5>Teleporting in <seconds>s.</color> <color:#b8c8c0>Stay inside the portal.</color>'
   route-portal-joined: '<color:#45c8f5><bold>You caught the convoy</bold></color>'
   route-portal-joined-subtitle: '<color:#f2fff7>Help the crew fight back and deliver the supplies</color>'
@@ -862,13 +865,13 @@ farm:
     machine-waiting-label: '<color:#b8c8c0>The mechanism is waiting</color>'
     machine-active-label: '<color:#45c8f5>Millstone</color><newline><color:#f2fff7>Walk around it in a circle</color>'
     machine-done-label: '<color:#55d98b>The batch is ready</color>'
-    output-label: '<color:#55d98b>Finished goods</color><newline><color:#f2fff7>Stack them here</color>'
+    output-label: "<color:#55d98b>Pallet <done>/<total></color><newline><color:#f2fff7>Stack packages here</color>"
     bossbar: '<color:#ffc857>Processing <done>/<total></color> <color:#707a76>—</color> <instruction>'
   barn-fire:
     started: '<color:#ff7a45><bold>Barn fire</bold></color>'
-    started-subtitle: '<color:#f2fff7>Use your issued hose to extinguish <total> hotspots</color>'
+    started-subtitle: '<color:#f2fff7>Douse up to <total> fires on the walls and supplies</color>'
     progress: '<color:#45c8f5>Fire</color> <color:#707a76>•</color> <color:#f2fff7>extinguished <done>/<total></color>'
-    aim-hint: '<color:#ffad42>Aim at the fire and right-click · Water ∞</color>'
+    aim-hint: "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <color:#ffad42>Aim at a fire inside the barn</color>"
     bossbar: '<color:#ff7a45>Barn fire</color> <color:#707a76>•</color> <color:#45c8f5>extinguished <done>/<total></color>'
   frost:
     started: '<color:#8bd3ff><bold>Frost grips the field</bold></color>'
@@ -932,9 +935,9 @@ farm:
     portal-countdown-subtitle: '<color:#f2fff7>Stay inside the portal</color>'
   tornado:
     started: '<color:#8bd3ff><bold>Tornado on the field</bold></color>'
-    started-subtitle: '<color:#f2fff7>Harvest the order and avoid the funnel</color>'
+    started-subtitle: '<color:#f2fff7>Harvest away from the tornado</color>'
     progress: '<color:#8bd3ff>Harvest while avoiding the tornado</color> <color:#707a76>•</color> <color:#f2fff7><remaining> sec.</color>'
-    required: '<color:#ffad42>Move across the field, harvest the order, and stay clear of the funnel.</color>'
+    required: '<color:#ffad42>Hear the wind picking up? Move away from the tornado and keep harvesting.</color>'
     bossbar: '<color:#8bd3ff>Tornado</color> <color:#707a76>•</color> <color:#f2fff7>harvested <done>/<total></color>'
     resolved: '<color:#55d98b>Tornado has cleared. Keep harvesting.</color>'
   hell-greenhouse:
@@ -976,33 +979,42 @@ farm:
     scorched: "<color:#ff7a45>Bed <point> overheated. Heat shut off; the bed was replanted.</color>"
     guide: "<color:#ffc857><bold>Infernal plantation</bold></color><newline><white>1. Turn on heat with a lever</white><newline><white>2. Mature — turn the heat off</white><newline><color:#55d98b>3. Cooled — right-click the wart</color>"
   night-shift-started: '<color:#8bd3ff><bold>Night shift</bold></color>'
-  night-shift-started-subtitle: '<color:#f2fff7>Gather <total> crops away from lanterns</color>'
+  night-shift-started-subtitle: "<white><lang_or:arc.ui.control.shift:Shift:'<white></white>'></white> <color:#f2fff7>Sneak up to <total> fireflies</color>"
   night-patrol-avoid: '<color:#ffad42>The night patrol cannot be defeated — avoid it.</color>'
   market-started: '<color:#ffc857><bold>A buyer has arrived</bold></color>'
-  market-started-subtitle: '<color:#f2fff7>Find the glowing buyer by the cart and right-click</color>'
-  market-required: '<color:#ffad42>Find the glowing buyer by the cart and right-click first.</color>'
+  market-started-subtitle: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>the buyer by the cart</color>"
+  market-required: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>the buyer by the cart</color>"
   market-active: '<crop> <color:#f2fff7><done>/<total></color> <color:#707a76>•</color> <color:#ffc857><time></color>'
   market-accepted: '<color:#55d98b><bold>Rush delivery accepted</bold></color>'
   market-accepted-subtitle: '<crop> <color:#f2fff7>×<total> in <time></color>'
   market-declined: '<color:#b8c8c0>The buyer left. Normal harvesting continues.</color>'
   market-expired: '<color:#ff7a45><bold>Time is up</bold></color>'
-  market-expired-subtitle: '<color:#f2fff7>The buyer left — normal harvesting continues</color>'
+  market-expired-subtitle: "<color:#f2fff7>Delivery skipped. Keep harvesting</color>"
   market-changed: '<color:#ffad42>This delivery has already changed. The current task is shown on the right.</color>'
   market-progress: '<crop> <color:#f2fff7><done>/<total></color> <color:#707a76>•</color> <color:#ffc857><time></color>'
-  market-pending-bossbar: '<color:#ffc857>The buyer is waiting</color> <color:#707a76>•</color> <color:#f2fff7>right-click by the cart</color>'
+  market-pending-bossbar: "<color:#f2fff7>Buyer by the cart</color> <color:#707a76>•</color> <color:#ffc857>Reply in <time></color>"
   market-active-bossbar: '<crop> <color:#f2fff7><done>/<total></color> <color:#707a76>•</color> <color:#ffc857><time></color>'
-  market-buyer-name: '<color:#ffc857>Buyer</color> <color:#707a76>•</color> <color:#f2fff7>right-click</color>'
+  market-buyer-name: "<color:#ffc857>Buyer</color> <white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white>"
   market-menu:
     title: '<dark_gray>Rush delivery</dark_gray>'
-    order: '<color:#ffc857><crop> ×<amount></color>'
-    bonus: '<gray>Shift money reward:</gray> <color:#55d98b>+<bonus>%</color>'
-    progress: '<gray>Collected:</gray> <color:#55d98b><done>/<total></color>'
-    time-limit: '<gray>Time limit:</gray> <color:#ffc857><time></color>'
-    shared-timer: '<color:#b8b8b8>Accepting starts the <color:#ffc857>timer for the whole team</color></color>'
-    time-remaining: '<gray>Remaining:</gray> <color:#ffc857><time></color>'
-    accept: '<color:#55d98b>Accept order</color>'
-    decline: '<color:#ff7a45>Decline</color>'
-    choose: "<color:#55d98b>[▶]</color> <color:#707a76>LMB —</color> <color:#f2fff7>decide for the whole team</color>"
+    order: "<color:#f4d87a><crop> × <amount></color>"
+    bonus: "<color:#9bd48d>+<bonus>%</color>"
+    progress: "<color:#9bd48d><done> / <total></color>"
+    time-limit: "<color:#ffb277><time></color>"
+    time-remaining: "<color:#ffb277><time></color>"
+    shared-timer: "<color:#b8b8b8>Start harvesting for the whole team</color>"
+    skip: "<color:#b8b8b8>Resume the main order without the bonus</color>"
+    accept: "<color:#9bd48d>Accept order</color>"
+    decline: "<white>Skip</white>"
+    choose: "<white><lang_or:arc.ui.control.lmb:LMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>Choose for the whole team</color>"
+    fields:
+      order: "<color:#b8b8b8>Harvest</color>"
+      crop: "<color:#b8b8b8>Crop</color>"
+      progress: "<color:#b8b8b8>Collected</color>"
+      limit: "<color:#b8b8b8>Harvest time</color>"
+      remaining: "<color:#b8b8b8>Time left</color>"
+      answer: "<color:#b8b8b8>Reply in</color>"
+      bonus: "<color:#b8b8b8>Shift pay bonus</color>"
     close: '<color:#b8c8c0>Close</color>'
   completed: '<color:#55d98b><bold>Order delivered</bold></color>'
   completed-subtitle: '<color:#ffc857>Rewards were resolved for every contributor</color>'
@@ -1030,9 +1042,9 @@ farm:
   supply-seeds: '<color:#f2fff7>Take <seed></color>'
   supply-water: '<color:#f2fff7>Take a water bucket</color>'
   supply-archery: '<color:#f2fff7>Take a bow and arrows</color>'
-  supply-fire: '<color:#f2fff7>Take the fire hose</color>'
-  supply-fire-item-name: '<color:#45c8f5>Fire hose</color>'
-  supply-fire-item-lore: '<color:#b8c8c0>Right-click — directed water stream</color>'
+  supply-fire: '<color:#f2fff7>Take the water cannon</color>'
+  supply-fire-item-name: '<color:#45c8f5>Water cannon</color>'
+  supply-fire-item-lore: "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <color:#b8c8c0>Douse the barn fire</color>"
   cooldown-bossbar: '<color:#f2fff7>New order in </color><color:#ffc857><seconds> sec.</color>'
   preparation-bossbar: '<color:#55d98b>Tilling <done>/<total></color> <color:#707a76>•</color> <color:#f2fff7>right-click with a hoe</color>'
   planting-bossbar: '<color:#55d98b>Plant <crop> <done>/<total></color> <color:#707a76>•</color> <color:#f2fff7>right-click with seeds</color>'
@@ -1058,7 +1070,7 @@ incident:
   channels:
     name: '<color:#45c8f5>Canal trenching</color>'
   night-shift:
-    name: '<color:#8bd3ff>Night shift</color>'
+    name: '<color:#8bd3ff>Fireflies</color>'
   market:
     name: '<color:#ffc857>Rush delivery</color>'
   processing:
@@ -1149,7 +1161,7 @@ scoreboard:
     food-delivery: '<color:#ffc857>Food delivery</color>'
     giant-crop: '<color:#ffc857>Giant <crop></color>'
     channels: '<color:#ffc857>Canal trenching</color>'
-    night-shift: '<color:#ffc857>Night shift</color>'
+    night-shift: '<color:#ffc857>Fireflies</color>'
     market: '<color:#ffc857>Rush delivery</color>'
     market-pending: '<color:#ffc857>Buyer by the cart</color>'
     market-active: '<color:#ffc857>Rush delivery:</color> <crop>'
@@ -1168,17 +1180,17 @@ scoreboard:
     cooldown: '<color:#ffc857>Shift complete</color>'
   hint:
     idle: '<color:#b8c8c0>A new order appears automatically</color>'
-    preparation: '<color:#b8c8c0>Field under <color:#ffad42>column</color></color>'
-    planting: '<color:#b8c8c0>Field under <color:#c778ff>column</color></color>'
+    preparation: '<color:#b8c8c0>Field under <color:#ffad42>arrow</color></color>'
+    planting: '<color:#b8c8c0>Field under <color:#c778ff>arrow</color></color>'
     harvesting: '<color:#b8c8c0>Harvest the crops listed below</color>'
-    pests: '<color:#b8c8c0>Break nests at the </color><color:#ff5f6d>red markers</color>'
+    pests: '<color:#f2fff7>Break nests with either mouse button</color>'
     drought: '<color:#b8c8c0>Water dry soil at the </color><color:#ff7a45>markers</color>'
     birds: '<color:#b8c8c0>Take a bow and bring down the birds</color>'
     food-delivery: '<color:#b8c8c0>Mount the horse and stay on the route</color>'
     giant-crop: '<color:#b8c8c0>Left- or right-click each block</color>'
     channels: '<color:#b8c8c0>Start at irrigation</color>'
-    night-shift: '<color:#b8c8c0>Find glowing crops</color>'
-    market: '<color:#b8c8c0>Find the glowing buyer and right-click</color>'
+    night-shift: '<color:#b8c8c0>Sneak up close</color>'
+    market: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#b8c8c0>the buyer by the cart</color>"
     market-pending: '<color:#b8c8c0>Find the buyer</color>'
     market-active: '<color:#b8c8c0>Harvest mature crops:</color> <crop>'
     processing: '<color:#b8c8c0>Go to the workshop</color>'
@@ -1189,7 +1201,7 @@ scoreboard:
     frost: '<color:#b8c8c0>Logs → campfires</color>'
     boar-breakout: '<color:#b8c8c0>Raise your shield to block</color>'
     rival-raid: '<color:#b8c8c0>Enter the portal</color>'
-    tornado: '<color:#b8c8c0>Run from the funnel cloud and survive the storm</color>'
+    tornado: '<color:#b8c8c0>Harvest away from the tornado</color>'
     hell-greenhouse: '<color:#b8c8c0>Lever controls heat</color>'
     delivery: '<color:#b8c8c0>Approach a crate in the field</color>'
     delivery-carrying: '<color:#b8c8c0>Carry the crate to the </color><color:#c778ff>marker</color>'
@@ -1202,7 +1214,7 @@ scoreboard:
       weeds: '<color:#b8c8c0>Find the highlighted roots</color>'
       irrigation: '<color:#b8c8c0>Open any highlighted valves</color>'
       pollination: '<color:#b8c8c0>Take pollen, then go to the flowers</color>'
-      storm_covers: '<color:#b8c8c0>Secure the cover at every marker</color>'
+      storm_covers: '<color:#b8c8c0>Drive in the stakes along the field edge</color>'
       scarecrows: '<color:#b8c8c0>Take scarecrows from the barn to the markers</color>'
       animal_rescue: '<color:#b8c8c0>Lead animals to the </color><color:#55d98b>green marker by the barn</color>'
       ditch_rescue: '<color:#b8c8c0>Hook animals in the ditch with the service fishing rod</color>'
@@ -1216,12 +1228,12 @@ scoreboard:
     seeder-planting: '<color:#b8c8c0>Seeder behind you</color>'
     channels: '<color:#ffc857>Dig each mark with the service shovel</color>'
     night-shift: '<color:#b8c8c0>Avoid guards with lanterns</color>'
-    market-pending: '<color:#b8c8c0>Right-click at cart</color>'
+    market-pending: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#b8c8c0>at the cart</color>"
     rival-raid: '<color:#b8c8c0>Fire: left/right-click</color>'
-    tornado: '<color:#b8c8c0>Stay clear: the wind can lift and throw you</color>'
+    tornado: '<color:#b8c8c0>Move away when the wind picks up</color>'
     hell-greenhouse: '<color:#b8c8c0>Ripe: cool → right-click</color>'
     processing: '<color:#b8c8c0>See station prompt</color>'
-    barn-fire: '<color:#b8c8c0>Aim, then right-click</color>'
+    barn-fire: "<white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white> <color:#b8c8c0>Spray water</color>"
     frost: '<color:#b8c8c0>Blue: fires; gold: woodpile</color>'
 mine:
   break-preparing: '<gray>Preparing the ore… Try again.</gray>'
@@ -1690,12 +1702,12 @@ care:
     entry: '<color:#f2fff7>Open the highlighted valves</color>'
   pollination:
     name: '<color:#ffc857>Pollination</color>'
-    instruction: '<color:#f2fff7>Right-click the hive, then the marked flowers</color>'
-    entry: '<color:#f2fff7>Collect pollen at the hive and treat the marked flowers</color>'
+    instruction: '<color:#f2fff7>Right-click any hive, then the marked flowers</color>'
+    entry: '<color:#f2fff7>Collect pollen from any hive and pollinate the marked flowers</color>'
   storm_covers:
-    name: '<color:#9a8cff>Storm covers</color>'
-    instruction: '<color:#f2fff7>Right-click every marked point to secure the cover</color>'
-    entry: '<color:#f2fff7>Fasten the cover at the marked field points</color>'
+    name: '<color:#9a8cff>Storm canopy</color>'
+    instruction: '<color:#f2fff7>Drive in the stakes to cover the field</color>'
+    entry: '<color:#f2fff7>Drive in the marked stakes around the field</color>'
   scarecrows:
     name: '<color:#ffad42>Scarecrows</color>'
     instruction: '<color:#f2fff7>Carry scarecrows from the barn to the marked beds</color>'
@@ -1717,9 +1729,9 @@ care:
     name: '<color:#976948>Mole burrow</color>'
     instruction: '<color:#f2fff7>Enter the burrow and click the den</color>'
     entry: '<color:#f2fff7>Click the burrow entrance at the brown marker</color>'
-    entrance-label: '<color:#d8a56d>Enter the burrow</color><newline><color:#b8c8c0>Right-click</color>'
-    lair-label: '<color:#ffc857>Mole den</color><newline><color:#b8c8c0>Right-click</color>'
-    exit-label: '<color:#b8c8c0>Return to the surface</color>'
+    entrance-label: "<color:#d8a56d>Enter the burrow</color><newline><white><lang_or:arc.ui.control.lmb:LMB:'<white></white>'></white> <color:#b8c8c0>or</color> <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white>"
+    lair-label: "<color:#ffc857>Mole den</color><newline><white><lang_or:arc.ui.control.lmb:LMB:'<white></white>'></white> <color:#b8c8c0>or</color> <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white>"
+    exit-label: "<color:#b8c8c0>Return to the surface</color><newline><white><lang_or:arc.ui.control.lmb:LMB:'<white></white>'></white> <color:#b8c8c0>or</color> <white><lang_or:arc.ui.control.rmb:RMB:'<white></white>'></white>"
     distance:
       far: '<color:#b8c8c0>The den is far away</color>'
       closer: '<color:#d8a56d>The den is getting closer</color>'
@@ -1869,7 +1881,8 @@ dialog:
   back-participation: '<color:#969696>Back to plan choices'
   intro:
     main: "<color:#e6fff3>Click an activity to travel there."
-    market: '<color:#e6fff3>Accepting or declining affects the whole team.'
+    market: "<color:#f4d87a>You decide for the whole team</color>"
+    market-active: "<color:#9bd48d>Order accepted</color>"
     enterprise-overview: '<color:#e6fff3>Shared worksites: work, development and company participation.'
     enterprise-farm: "<color:#e6fff3>Open your account or choose a plan. Reports and rules are under Details."
     enterprise-shares: '<color:#e6fff3>Buy shares, view your account, and withdraw available money here.'

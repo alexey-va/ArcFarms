@@ -39,6 +39,38 @@ import ru.ruscrafting.farms.paper.fixtures.FarmIncidentScenarioFixture
 import ru.ruscrafting.farms.paper.fixtures.requiredMockBukkitScenario
 
 class FarmBoarIncidentMockBukkitTest : FunSpec({
+    test("a charge across 100000 beds probes the same local cells without traversing the field") {
+        scenario {
+            val source = (0 until 400).flatMapTo(hashSetOf()) { x -> (0 until 250).map { z ->
+                FarmPlotPosition(fixture.world.name, x, 64, z)
+            } }
+            var enumerations = 0
+            var probes = 0
+            val indexed = object : Set<FarmPlotPosition> by source {
+                override fun iterator(): Iterator<FarmPlotPosition> = source.iterator().also { enumerations++ }
+                override fun contains(element: FarmPlotPosition): Boolean = source.contains(element).also { probes++ }
+            }
+            val herd = (16..18).map { x -> Location(fixture.world, x + 0.5, 64.9375, 16.5) }
+            val radius = 1.35
+            var visits = 0
+            val expected = herd.map { at ->
+                indexed.filter { plot ->
+                    visits++
+                    val dx = plot.x + 0.5 - at.x
+                    val dz = plot.z + 0.5 - at.z
+                    dx * dx + dz * dz <= radius * radius
+                }.toSet()
+            }
+            enumerations shouldBe 3
+            visits shouldBe 300_000
+
+            enumerations = 0
+            herd.map { FarmBoarField.nearby(it, radius, indexed).toSet() } shouldBe expected
+            enumerations shouldBe 0
+            probes shouldBe 45
+        }
+    }
+
     for (mode in listOf(GameMode.SURVIVAL, GameMode.CREATIVE)) for (hand in listOf(EquipmentSlot.HAND, EquipmentSlot.OFF_HAND)) {
         test("a raised service shield in $hand in $mode repels a boar exactly once") {
             scenario {

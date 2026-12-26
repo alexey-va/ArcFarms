@@ -734,6 +734,7 @@ class ArcFarmsStateRepositoryTest : FunSpec({
 
         loaded.specialIncident?.marketAccepted shouldBe true
         loaded.specialIncident?.marketDeadlineAt shouldBe 0L
+        loaded.specialIncident?.marketOfferDeadlineAt shouldBe 0L
         loaded.incidentProgress shouldBe 1
     }
 
@@ -801,6 +802,18 @@ class ArcFarmsStateRepositoryTest : FunSpec({
                     incidentRequired = 2,
                     specialIncident = FarmSpecialIncidentState(plots = patch),
                     specialDamagedCrops = listOf(FarmCropDamage(patch.first(), "WHEAT")),
+                ),
+                "pending_market" to FarmShiftState(
+                    phase = FarmPhase.INCIDENT,
+                    sequence = 11,
+                    orderId = "current_order",
+                    progress = mapOf("WHEAT" to 1),
+                    incidentType = FarmIncidentType.MARKET,
+                    incidentCrop = "WHEAT",
+                    incidentRequired = 8,
+                    specialIncident = FarmSpecialIncidentState(
+                        plots = patch, crop = "WHEAT", marketOfferDeadlineAt = 120_500,
+                    ),
                 ),
                 "market_farm" to FarmShiftState(
                     phase = FarmPhase.INCIDENT,

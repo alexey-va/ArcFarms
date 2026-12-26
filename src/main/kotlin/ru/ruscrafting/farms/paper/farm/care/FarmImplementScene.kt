@@ -18,6 +18,7 @@ internal class FarmImplementScene(private val displays: PaperPacketDisplays) {
     private val wheels = mutableListOf<Pair<FarmImplementPart, PacketBlockDisplay>>()
     private var travel = FarmWheelTravel()
     private val guides = mutableListOf<PacketBlockDisplay>()
+    private val strips = FarmSeederStrips(displays)
     private var preview: Preview? = null
     private var label: PacketTextDisplay? = null
     private var shape: Shape? = null
@@ -113,12 +114,16 @@ internal class FarmImplementScene(private val displays: PaperPacketDisplays) {
         preview = null
     }
 
+    fun showPlots(driver: Player, guidance: FarmSeederGuidance) = strips.show(driver, guidance.marks(driver.uniqueId))
+
     fun park() {
+        strips.clear()
         if (preview != null) hideSwath()
         label?.isVisibleByDefault = true
     }
 
     fun clear() {
+        strips.clear()
         hideSwath()
         wheels.clear()
         travel = FarmWheelTravel()

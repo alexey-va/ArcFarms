@@ -5,6 +5,7 @@ import org.bukkit.Material
 import org.bukkit.block.Block
 import org.bukkit.entity.Player
 import ru.ruscrafting.farms.domain.FarmCarePlanner
+import ru.ruscrafting.farms.domain.FarmIncidentPlanner
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareTarget
 import ru.ruscrafting.farms.domain.FarmCareType
@@ -16,6 +17,7 @@ import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.domain.FarmPointPosition
+import ru.ruscrafting.farms.domain.FarmPollination
 import ru.ruscrafting.farms.domain.worksite.WorksiteDeterministicSeed
 import ru.ruscrafting.farms.domain.nextPlacementSequence
 import ru.ruscrafting.farms.paper.ActivityRegion
@@ -94,7 +96,7 @@ internal class FarmCarePlanService(
                     if (selected == null) choose(index + 1) else {
                         val goal = if (type == FarmCareType.APPLE_HARVEST) {
                             zoneSettings.appleTargetCount.coerceAtMost(selected.size)
-                        } else selected.sumOf(FarmCareTarget::required)
+                        } else FarmCarePlanner.required(selected)
                         CompletableFuture.completedFuture(FarmCarePlan(type, selected, goal))
                     }
                 }.thenCompose { it }
@@ -174,11 +176,8 @@ internal class FarmCarePlanService(
                 return@thenCompose fixturePointAsync(runtime, FarmPointKind.HIVE, placementSequence, current).thenCompose { hive ->
                     work.compute {
                         hive ?: return@compute null
-                        val count = FarmCarePlanner.targetCount(participants, zoneSettings.careTargetsPerPlayer, zoneSettings.careTargetsMax, patch.size)
-                        listOf(FarmCareTarget(0, FarmCareRole.HIVE, hive)) +
-                            FarmCarePlanner.spread(patch, count.coerceAtMost(patch.size), salt).mapIndexed { index, plot ->
-                                FarmCareTarget(index + 1, FarmCareRole.FLOWER_PATCH, FarmPointPosition(plot.world, plot.x + 0.5, plot.y + 1.05, plot.z + 0.5))
-                            }
+                        val count = FarmCarePlanner.targetCount(type, participants, zoneSettings.careTargetsPerPlayer, zoneSettings.careTargetsMax, patch.size)
+                        FarmPollination.targets(hive, patch, allBeds, count, salt, zoneSettings.proceduralCareFixtures)
                     }
                 }
             }
@@ -192,7 +191,7 @@ internal class FarmCarePlanService(
                                 FarmDeliveryPlanner.selectTargets(
                                     candidates, pen.x, pen.z, sources.map { it.x to it.z },
                                     zoneSettings.placementMinObjectiveDistance.toDouble(), zoneSettings.animalRescueMaxPlayerDistance.toDouble(),
-                                    zoneSettings.animalRescueTargetCount, salt, zoneSettings.animalRescueMinSpacing,
+                                    FarmCarePlanner.animals(participants, zoneSettings.animalRescueTargetCount), salt, zoneSettings.animalRescueMinSpacing,
                                 ).mapIndexed { index, point -> FarmCareTarget(index, FarmCareRole.ANIMAL, FarmPointPosition(point.world, point.x, point.y, point.z)) }
                                     .takeIf { it.isNotEmpty() }
                             }
@@ -203,8 +202,8 @@ internal class FarmCarePlanService(
                 return@thenCompose ditchTargetsAsync(runtime, allBeds, placementSequence, salt, current)
             }
             work.compute {
-                val count = FarmCarePlanner.targetCount(participants, zoneSettings.careTargetsPerPlayer, zoneSettings.careTargetsMax, patch.size)
-                fun bedTargets(role: FarmCareRole, amount: Int) = FarmCarePlanner.spread(patch, amount.coerceAtMost(patch.size), salt)
+                val count = FarmCarePlanner.targetCount(type, participants, zoneSettings.careTargetsPerPlayer, zoneSettings.careTargetsMax, patch.size)
+                fun bedTargets(role: FarmCareRole, amount: Int) = carePlots(role, patch, amount, salt)
                     .mapIndexed { index, plot -> FarmCareTarget(index, role, FarmPointPosition(plot.world, plot.x + 0.5, plot.y + 1.05, plot.z + 0.5)) }
                 when (type) {
                     FarmCareType.SEEDER -> {
@@ -214,7 +213,7 @@ internal class FarmCarePlanService(
                     }
                     FarmCareType.WEEDS -> bedTargets(FarmCareRole.WEED_ROOT, count)
                     FarmCareType.IRRIGATION -> FarmCarePlanner.orient(bedTargets(FarmCareRole.VALVE, count), explicit?.get(FarmPointKind.IRRIGATION))
-                    FarmCareType.STORM_COVERS -> FarmCarePlanner.orient(bedTargets(FarmCareRole.COVER_ANCHOR, count), explicit?.get(FarmPointKind.COVERS))
+                    FarmCareType.STORM_COVERS -> FarmCarePlanner.orient(stormAnchors(patch, count, salt), explicit?.get(FarmPointKind.COVERS))
                     FarmCareType.SCARECROWS -> FarmCarePlanner.scarecrows(
                         allBeds, participants, zoneSettings.scarecrowTargetCount, zoneSettings.scarecrowMinSpacing,
                         salt, explicit?.get(FarmPointKind.SCARECROWS),
@@ -225,6 +224,11 @@ internal class FarmCarePlanService(
             }
         }
     }
+
+    private fun carePlots(role: FarmCareRole, plots: List<FarmPlotPosition>, amount: Int, seed: Long) =
+        if (role == FarmCareRole.DISEASED_CROP) {
+            FarmIncidentPlanner.compactCenters(plots, minOf(amount, plots.size), 0.0, seed)
+        } else FarmCarePlanner.spread(plots, minOf(amount, plots.size), seed)
 
     private fun moleTargetsAsync(
         runtime: FarmRuntime,
@@ -363,7 +367,7 @@ internal class FarmCarePlanService(
                     if (world.isChunkLoaded(x shr 4, z shr 4) && y in world.minHeight until world.maxHeight) {
                         val block = world.getBlockAt(x, y, z)
                         if (runtime.region.contains(block.location) && (block.type == Material.BEE_NEST || block.type == Material.BEEHIVE)) {
-                            found = FarmPointPosition(worldName, x + 0.5, y + 0.5, z + 0.5)
+                            found = FarmPointPosition(worldName, x + 0.5, y.toDouble(), z + 0.5)
                         }
                     }
                     if (++y > center.y + 1) { y = center.y - 4; if (++z > center.z + radius) { z = center.z - radius; x++ } }
@@ -423,15 +427,22 @@ internal class FarmCarePlanService(
         }
         val goal = if (selected.first == FarmCareType.APPLE_HARVEST) {
             runtime.settings.appleTargetCount.coerceAtMost(selected.second.size)
-        } else selected.second.sumOf(FarmCareTarget::required)
+        } else FarmCarePlanner.required(selected.second)
         return FarmCarePlan(selected.first, selected.second, goal)
     }
 
     fun targets(runtime: FarmRuntime, type: FarmCareType, actor: Player?): List<FarmCareTarget>? {
         fun explicit(kind: FarmPointKind): FarmPointPosition? = overrides().zones[runtime.settings.id]?.get(kind)
-        // Moving the guide point during a shift only reorders the already assigned beds.
-        if (type == FarmCareType.SCARECROWS && runtime.state.phase == FarmPhase.CARE && runtime.state.careType == type) {
-            return FarmCarePlanner.orient(runtime.state.careTargets, explicit(FarmPointKind.SCARECROWS))
+        // A moved guide point changes traversal order only. Keep the saved goal and exact
+        // assigned beds even for a pre-upgrade stage or when another worker has left.
+        if (runtime.state.phase == FarmPhase.CARE && runtime.state.careType == type) {
+            val guide = when (type) {
+                FarmCareType.SCARECROWS -> FarmPointKind.SCARECROWS
+                FarmCareType.STORM_COVERS -> FarmPointKind.COVERS
+                FarmCareType.IRRIGATION -> FarmPointKind.IRRIGATION
+                else -> null
+            }
+            if (guide != null) return FarmCarePlanner.orient(runtime.state.careTargets, explicit(guide))
         }
         val patch = runtime.state.preparationPatch.filter { plot ->
             plot.block()?.let(FarmSurfacePolicy::isOutdoorBed) == true
@@ -442,7 +453,7 @@ internal class FarmCarePlanService(
         }.ifEmpty { patch }
         val participants = participantCount(runtime.region)
         val count = FarmCarePlanner.targetCount(
-            participants,
+            type, participants,
             runtime.settings.careTargetsPerPlayer,
             runtime.settings.careTargetsMax,
             patch.size,
@@ -463,7 +474,7 @@ internal class FarmCarePlanService(
             required: Int = 1,
             candidates: List<FarmPlotPosition> = patch,
         ): List<FarmCareTarget> =
-            FarmCarePlanner.spread(candidates, amount.coerceAtMost(candidates.size), salt).mapIndexed { index, plot ->
+            carePlots(role, candidates, amount, salt).mapIndexed { index, plot ->
                 FarmCareTarget(
                     id = index,
                     role = role,
@@ -480,11 +491,14 @@ internal class FarmCarePlanService(
             FarmCareType.IRRIGATION -> FarmCarePlanner.orient(bedTargets(FarmCareRole.VALVE, count), explicit(FarmPointKind.IRRIGATION))
             FarmCareType.POLLINATION -> {
                 val hive = fixturePoint(runtime, FarmPointKind.HIVE, placementSequence) ?: return null
-                listOf(FarmCareTarget(0, FarmCareRole.HIVE, hive)) +
-                    bedTargets(FarmCareRole.FLOWER_PATCH, count).mapIndexed { index, target -> target.copy(id = index + 1) }
+                val previous = runtime.state.careTargets.takeIf {
+                    runtime.state.phase == FarmPhase.CARE && runtime.state.careType == type
+                }.orEmpty()
+                FarmPollination.targets(hive, patch, farmBeds, count, salt, runtime.settings.proceduralCareFixtures, previous)
+                    ?: return null
             }
             FarmCareType.STORM_COVERS -> FarmCarePlanner.orient(
-                bedTargets(FarmCareRole.COVER_ANCHOR, count),
+                stormAnchors(patch, count, salt),
                 explicit(FarmPointKind.COVERS),
             )
             FarmCareType.SCARECROWS -> FarmCarePlanner.scarecrows(
@@ -502,7 +516,7 @@ internal class FarmCarePlanService(
                     sources.map { it.x to it.z },
                     runtime.settings.placementMinObjectiveDistance.toDouble(),
                     runtime.settings.animalRescueMaxPlayerDistance.toDouble(),
-                    runtime.settings.animalRescueTargetCount,
+                    FarmCarePlanner.animals(participants, runtime.settings.animalRescueTargetCount),
                     salt,
                     runtime.settings.animalRescueMinSpacing,
                 ).map { FarmPointPosition(it.world, it.x, it.y, it.z) }
@@ -743,7 +757,7 @@ internal class FarmCarePlanService(
             nearbyBlocks(center, runtime.region, runtime.settings.careRadius, 4, 1) {
                 it.type == Material.BEE_NEST || it.type == Material.BEEHIVE
             }.firstOrNull()?.let { hive ->
-                return FarmPointPosition(hive.world.name, hive.x + 0.5, hive.y + 0.5, hive.z + 0.5)
+                return FarmPointPosition(hive.world.name, hive.x + 0.5, hive.y.toDouble(), hive.z + 0.5)
             }
         }
         if (!runtime.settings.proceduralCareFixtures) return null

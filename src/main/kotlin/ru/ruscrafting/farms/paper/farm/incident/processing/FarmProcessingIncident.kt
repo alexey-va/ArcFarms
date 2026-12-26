@@ -199,6 +199,7 @@ internal class FarmProcessingIncident(
     }
 
     fun update(runtimes: Collection<FarmRuntime>, tick: Long) {
+        scene.retireResults(tick)
         runtimes.forEach { runtime ->
             if (!active(runtime)) return@forEach
             if (tick % 5L == 0L) ensure(runtime)
@@ -358,11 +359,21 @@ internal class FarmProcessingIncident(
         removeCarrier(key)
         removeCarried(key)
         val stage = if (key.cargo == ProcessingCargo.RAW) FarmProcessingStage.LOADING else FarmProcessingStage.PACKING
-        transitions.apply(
-            runtime,
-            FarmShiftEngine.advanceProcessing(runtime.state, player.uniqueId, stage, key.index),
-            player,
-        )
+        val result = FarmShiftEngine.advanceProcessing(runtime.state, player.uniqueId, stage, key.index)
+        if (!result.accepted) return
+        if (key.cargo == ProcessingCargo.PRODUCT && result.state.processing == null) {
+            // The final display packet is cosmetic. A packet failure must not discard an accepted delivery.
+            try {
+                layout(runtime)?.outputPallet?.let { pallet ->
+                    val last = deliveredPackage(runtime, pallet, requireNotNull(runtime.state.processing).outputDelivered)
+                    scene.finishPallet(runtime.settings.id, last, Bukkit.getCurrentTick().toLong())
+                }
+            } catch (failure: RuntimeException) {
+                state.log(Level.WARNING, "Could not show completed pallet in farm ${runtime.settings.id}", failure)
+            }
+        }
+        transitions.apply(runtime, result, player)
+        if (key.cargo == ProcessingCargo.PRODUCT && active(runtime)) ensure(runtime)
         if (settings().sounds) {
             val pitch = if (key.cargo == ProcessingCargo.RAW) 0.9f else 1.2f
             player.playSound(player.location, Sound.BLOCK_BARREL_CLOSE, 0.9f, pitch)
@@ -516,13 +527,10 @@ internal class FarmProcessingIncident(
             layout.machine,
             FarmProcessingVisualRole.MACHINE,
         )
-        objects += display(
-            runtime,
-            FarmProcessingSceneRole.OUTPUT_PALLET,
-            0,
-            layout.outputPallet,
-            FarmProcessingVisualRole.OUTPUT_PALLET,
-            glowing = state.stage == FarmProcessingStage.PACKING,
+        objects += FarmProcessingPallet.boards(
+            layout.outputPallet.location(runtime),
+            FarmProcessingItems.visual(processing, FarmProcessingVisualRole.OUTPUT_PALLET).material,
+            active = state.stage == FarmProcessingStage.PACKING,
         )
         objects += FarmProcessingSceneObject(
             FarmProcessingSceneRole.MACHINE_INTERACTION,
@@ -552,12 +560,17 @@ internal class FarmProcessingIncident(
                 null,
             ),
         )
-        objects += FarmProcessingSceneObject(
-            FarmProcessingSceneRole.LABEL,
-            101,
-            layout.outputLabel.location(runtime),
-            text = locale.render(MessageKey.FARM_PROCESSING_OUTPUT_LABEL, null),
-        )
+        if (state.stage == FarmProcessingStage.PACKING) {
+            val layersAboveFirst = (state.outputDelivered - 1).coerceAtLeast(0) / 4
+            objects += FarmProcessingSceneObject(
+                FarmProcessingSceneRole.LABEL,
+                101,
+                layout.outputLabel.location(runtime).add(0.0, layersAboveFirst * FarmProcessingPallet.LAYER_HEIGHT, 0.0),
+                text = locale.render(MessageKey.FARM_PROCESSING_OUTPUT_LABEL, null, mapOf(
+                    "done" to locale.text(state.outputDelivered), "total" to locale.text(state.outputRequired),
+                )),
+            )
+        }
         if (state.stage == FarmProcessingStage.OPERATING) {
             val radius = (processing.crankInnerRadius + processing.crankOuterRadius) / 2.0
             repeat(CRANK_TRACK_POINTS) { index ->
@@ -600,15 +613,7 @@ internal class FarmProcessingIncident(
                     interactionWidth = CARGO_HITBOX_WIDTH, interactionHeight = CARGO_HITBOX_HEIGHT,
                 )
             }
-            state.occupiedOutputSlots.sorted().forEach { index ->
-                objects += display(
-                    runtime,
-                    FarmProcessingSceneRole.DELIVERED_PACKAGE,
-                    index,
-                    FarmProcessingLayout.packagePosition(layout.outputPallet, index, delivered = true),
-                    FarmProcessingVisualRole.PRODUCT_PACKAGE,
-                )
-            }
+            repeat(state.outputDelivered) { index -> objects += deliveredPackage(runtime, layout.outputPallet, index) }
         }
         return FarmProcessingSceneSpec(
             runtime.settings.id,
@@ -618,6 +623,11 @@ internal class FarmProcessingIncident(
             objects,
         )
     }
+
+    private fun deliveredPackage(runtime: FarmRuntime, pallet: FarmPointPosition, index: Int) = display(
+        runtime, FarmProcessingSceneRole.DELIVERED_PACKAGE, index, FarmProcessingPallet.slot(pallet, index),
+        FarmProcessingVisualRole.PRODUCT_PACKAGE,
+    )
 
     private fun display(
         runtime: FarmRuntime,

@@ -164,7 +164,8 @@ internal class FarmSupplyController(
         kind ?: return true
         if (items(runtime, kind).all { expected ->
                 WorksitePlayerItems.contains(player) {
-                    it != null && it.amount > 0 && it.type == expected.type && isServiceItem(it, runtime.settings.id, kind)
+                    it != null && it.amount > 0 && it.type == expected.type && isServiceItem(it, runtime.settings.id, kind) &&
+                        (kind != FarmSupplyKind.FIRE || it.isSimilar(expected))
                 }
             }) return true
         return give(runtime, kind, player)
@@ -176,6 +177,7 @@ internal class FarmSupplyController(
                 player,
                 items,
                 WorksitePlayerItemScope.OWNED_WITH_OPEN_INVENTORY,
+                equipFirst = kind == FarmSupplyKind.FIRE,
             ) { item -> taggedValue(item)?.let { matches(it, runtime.settings.id, kind) } == true } == null
         ) {
             return false

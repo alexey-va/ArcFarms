@@ -514,7 +514,7 @@ class ArcFarmsConfigTest : FunSpec({
         settings.farms.single().placementMinObjectiveDistance shouldBe 10
         settings.farms.single().placementMaxPlayerDistance shouldBe 28
         settings.farms.single().placementSearchRadius shouldBe 32
-        settings.farms.single().careVisuals.getValue(FarmCareRole.HIVE).material shouldBe "BEE_NEST"
+        settings.farms.single().careVisuals.getValue(FarmCareRole.HIVE).material shouldBe "BEEHIVE"
         settings.farms.single().careVisuals.getValue(FarmCareRole.APPLE).material shouldBe "APPLE"
         settings.farms.single().incidentTypes shouldContainExactly listOf(
             FarmIncidentType.GIANT_CROP,
@@ -550,7 +550,7 @@ class ArcFarmsConfigTest : FunSpec({
         settings.farms.single().processing.visuals.getValue(FarmProcessingVisualRole.MACHINE).material shouldBe
             "CRAFTING_TABLE"
         settings.farms.single().processing.visuals.getValue(FarmProcessingVisualRole.OUTPUT_PALLET).material shouldBe
-            "BARREL"
+            "OAK_PLANKS"
         settings.farms.single().processing.visuals.getValue(FarmProcessingVisualRole.RAW_PACKAGE).material shouldBe
             "WHEAT"
         settings.farms.single().routeDelivery.portalWidth shouldBe 3.6f
@@ -629,7 +629,9 @@ class ArcFarmsConfigTest : FunSpec({
         settings.farms.single().specialIncidents.nightCropPlacementCount shouldBe 90
         settings.farms.single().specialIncidents.nightCropTargetCount shouldBe 24
         settings.farms.single().specialIncidents.nightCropMinSpacing shouldBe 6.0
-        settings.farms.single().specialIncidents.nightTimeTransitionSeconds shouldBe 12
+        settings.farms.single().specialIncidents.nightTimeTransitionSeconds shouldBe 2
+        settings.farms.single().specialIncidents.channelFlowIntervalTicks shouldBe 1
+        settings.farms.single().specialIncidents.channelCompletionDelayTicks shouldBe 1
         settings.farms.single().specialIncidents.giantCropParticleStride shouldBe 4
         settings.farms.single().specialIncidents.birdMinCount shouldBe 6
         settings.farms.single().specialIncidents.birdMaxCount shouldBe 14
@@ -660,7 +662,8 @@ class ArcFarmsConfigTest : FunSpec({
         settings.farms.single().specialIncidents.marketSecondsPerCrop shouldBe 0.3
         settings.farms.single().specialIncidents.marketMinimumSeconds shouldBe 90
         settings.farms.single().specialIncidents.marketMaximumSeconds shouldBe 180
-        settings.farms.single().specialIncidents.frost.carriedForwardOffset shouldBe 0.65
+        settings.farms.single().specialIncidents.frost.carriedForwardOffset shouldBe 0.36
+        settings.farms.single().specialIncidents.frost.carriedYOffset shouldBe 1.0
         settings.farms.single().specialIncidents.frost.campfireMarkerMaterial shouldBe "SOUL_LANTERN"
         settings.farms.single().specialIncidents.frost.campfireMarkerParticleHeight shouldBe 4.0
         settings.farms.single().specialIncidents.frost.playerTime shouldBe 13_000L
@@ -713,8 +716,8 @@ class ArcFarmsConfigTest : FunSpec({
         settings.farms.single().routeDelivery.monsterTypes shouldBe listOf("HUSK", "ZOMBIE", "SKELETON", "SPIDER")
         settings.farms.single().routeDelivery.monsterLightLevel shouldBe 15
         settings.farms.single().routeDelivery.rifleMaterial shouldBe "PAPER"
-        settings.farms.single().routeDelivery.rifleCustomModelData shouldBe 12_374
-        settings.farms.single().routeDelivery.rifleItemModel shouldBe null
+        settings.farms.single().routeDelivery.rifleCustomModelData shouldBe 0
+        settings.farms.single().routeDelivery.rifleItemModel shouldBe "arc:event_sights/m1_garand_hip"
         settings.farms.single().routeDelivery.rifleDamage shouldBe 7.0
         settings.farms.single().routeDelivery.rifleRange shouldBe 42.0
         settings.farms.single().routeDelivery.rifleCooldownTicks shouldBe 6
@@ -786,9 +789,14 @@ class ArcFarmsConfigTest : FunSpec({
         classicSettings.farms.single().music.enabled shouldBe true
         classicSettings.farms.single().music.sound shouldBe "radio:valley_comes_alive"
         classicSettings.farms.single().routeDelivery.rifleMaterial shouldBe "PAPER"
-        classicSettings.farms.single().routeDelivery.rifleCustomModelData shouldBe 12_374
+        classicSettings.farms.single().routeDelivery.rifleCustomModelData shouldBe 0
         classicSettings.farms.single().supplies.fireEquipmentMaterial shouldBe "PAPER"
-        classicSettings.farms.single().supplies.fireEquipmentCustomModelData shouldBe 2_100_009
+        classicSettings.farms.single().supplies.fireEquipmentCustomModelData shouldBe 2_100_007
+        classicSettings.farms.single().supplies.fireEquipmentItemModel shouldBe "arc:event_sights/vepr_12_hip"
+        classicSettings.farms.single().barnFire.interior shouldBe CuboidBounds(147, 48, 511, 168, 50, 522)
+        classicSettings.farms.single().seederStart shouldBe
+            ru.ruscrafting.farms.domain.FarmPointPosition("sp11", 210.5, 48.0, 448.5, 55.69f)
+        classicSettings.farms.single().routeDelivery.rifleItemModel shouldBe "arc:event_sights/m1_garand_hip"
         classicSettings.farms.single().music.durationSeconds shouldBe 262
         classicSettings.farms.single().music.volume shouldBe 0.65f
         classicSettings.farms.single().backupMaxBlocks shouldBe 10_000_000
@@ -910,6 +918,18 @@ class ArcFarmsConfigTest : FunSpec({
         )
 
         shouldThrow<IllegalArgumentException> { ArcFarmsConfig.inspect(root) }
+    }
+
+    test("barn fire reads only a bounded interior and rejects malformed or oversized support volumes") {
+        val root = resourceTree()
+        val file = root.resolve("config.yml")
+        val config = Files.readString(file)
+        val interior = "interior: {min: [147, 48, 511], max: [168, 50, 522]}"
+        ArcFarmsConfig.inspect(root).farms.single().barnFire.interior shouldBe CuboidBounds(147, 48, 511, 168, 50, 522)
+        for (invalid in listOf("interior: {min: [147, 48, 511]}", "interior: {min: [147, 48, 511], max: [195, 59, 534]}")) {
+            file.writeText(config.replace(interior, invalid))
+            shouldThrow<IllegalArgumentException> { ArcFarmsConfig.inspect(root) }
+        }
     }
 
     test("ItemsAdder custom model data may use the full positive integer range") {
@@ -1782,12 +1802,12 @@ class ArcFarmsConfigTest : FunSpec({
         )
         val scenarios = listOf(
             base.copy(phase = FarmPhase.IDLE) to "Заказ появится автоматически",
-            base to "Поле под столбом",
-            base.copy(phase = FarmPhase.PLANTING) to "Поле под столбом",
+            base to "Поле под стрелкой",
+            base.copy(phase = FarmPhase.PLANTING) to "Поле под стрелкой",
             base.copy(phase = FarmPhase.CARE, careType = null) to "Следуйте к ближайшей метке",
             base.copy(phase = FarmPhase.HARVESTING) to "Собирайте культуры из списка",
             base.copy(phase = FarmPhase.INCIDENT, incidentType = FarmIncidentType.PESTS) to
-                "У красных меток ломайте гнёзда",
+                "Ломайте гнёзда любой кнопкой мыши",
             base.copy(phase = FarmPhase.INCIDENT, incidentType = FarmIncidentType.DROUGHT) to
                 "У меток поливайте сухую землю",
             base.copy(
@@ -1818,7 +1838,7 @@ class ArcFarmsConfigTest : FunSpec({
             FarmCareType.WEEDS to "Ищите подсвеченные корни",
             FarmCareType.IRRIGATION to "Открывайте любые подсвеченные вентили",
             FarmCareType.POLLINATION to "Пыльцу из улья несите к цветам",
-            FarmCareType.STORM_COVERS to "Закрепите укрытие во всех метках",
+            FarmCareType.STORM_COVERS to "Забейте колышки по краям поля",
             FarmCareType.SCARECROWS to "Берите пугала в хлеву и несите к меткам",
             FarmCareType.ANIMAL_RESCUE to "Ведите животных к зелёной метке у амбара",
             FarmCareType.DISEASE to "Срезайте очаги мотыгой вовремя",
@@ -1874,7 +1894,7 @@ class ArcFarmsConfigTest : FunSpec({
             cropProgress = emptyMap(),
         )
         val preparation = renderer.rows(base, null).map(PlainTextComponentSerializer.plainText()::serialize)
-        preparation[4] shouldBe "| Поле под столбом"
+        preparation[4] shouldBe "| Поле под стрелкой"
         preparation.subList(5, 7).joinToString(" ") { it.removePrefix("| ").trim() } shouldBe "Вспашите поле мотыгой"
 
         val channels = renderer.rows(
@@ -1930,7 +1950,7 @@ class ArcFarmsConfigTest : FunSpec({
         ).map(PlainTextComponentSerializer.plainText()::serialize)
 
         rows.size shouldBe 14
-        rows[4] shouldBe "| Ищите подсветку"
+        rows[4] shouldBe "| Подкрадитесь ближе"
         rows.subList(5, 7).joinToString(" ") { it.removePrefix("| ").trim() } shouldBe "Обходите дозор с фонарями"
         rows[8] shouldBe "Урожай"
     }

@@ -2,6 +2,7 @@ package ru.ruscrafting.farms.domain
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import ru.ruscrafting.farms.domain.placement.WorksitePlacementPlanner
 import kotlin.math.hypot
 
 class FarmIncidentPlannerTest : FunSpec({
@@ -31,6 +32,31 @@ class FarmIncidentPlannerTest : FunSpec({
         selected.none { normalizedRadius(it, field) < 0.30 } shouldBe true
         selected.count { normalizedRadius(it, field) <= 0.90 } shouldBe 3
         (selected.minOf { a -> selected.filterNot { it == a }.minOf { b -> distance(a, b) } } >= 256L) shouldBe true
+    }
+
+    test("bounded seed selection preserves the order for repeated, small and large candidate pools") {
+        for (n in listOf(0, 1, 7, 8, 11, field.size)) {
+            val plots = field.take(n).reversed() + field.take(n)
+            val full = WorksitePlacementPlanner.seededOrder(plots, 77L, FarmPlotPosition::toWorksitePlacementPoint)
+            WorksitePlacementPlanner.seededPrefix(plots, 77L, 8, FarmPlotPosition::toWorksitePlacementPoint) shouldBe
+                full.take(8)
+        }
+    }
+
+    test("drought, disease and nests stay on one of two distant fields, including a new wave") {
+        val split = field + field.map { it.copy(x = it.x + 180) }
+        for (seed in 0L..6L) {
+            val a = FarmIncidentPlanner.compactCenters(split, 3, 16.0, seed)
+            a.size shouldBe 3
+            a shouldBe FarmIncidentPlanner.compactCenters(split.reversed(), 3, 16.0, seed)
+            a.all { p -> a.all { q -> distance(p, q) <= 2500L } } shouldBe true
+            val dry = FarmIncidentPlanner.droughtPatches(split, 10, 3, seed).flatten()
+            dry.size shouldBe 10
+            dry.all { p -> dry.all { q -> distance(p, q) <= 2500L } } shouldBe true
+            val next = FarmIncidentPlanner.growDroughtPatches(split - dry.toSet(), emptyList(), 8, 3, seed, dry)
+            next.size shouldBe 8
+            next.all { p -> dry.minOf { q -> distance(p, q) } < 9L } shouldBe true
+        }
     }
 
     test("drought planner creates one bounded non-overlapping group per requested patch") {

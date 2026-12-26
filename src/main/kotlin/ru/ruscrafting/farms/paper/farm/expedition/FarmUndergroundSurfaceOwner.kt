@@ -1,9 +1,7 @@
 package ru.ruscrafting.farms.paper.farm.expedition
 
 import org.bukkit.Location
-import org.bukkit.Color
 import org.bukkit.entity.Entity
-import org.bukkit.entity.Player
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.FarmCareVisualSettings
@@ -36,9 +34,7 @@ internal class FarmUndergroundSurfaceOwner(
         visual: FarmCareVisualSettings,
         labelPath: String,
         glowing: Boolean,
+        groundHitbox: Boolean = false,
         mark: (Entity) -> Unit,
-    ): List<Entity> = marker.spawn(runtime, location, visual, labelPath, glowing, mark)
-
-    fun renderPillar(player: Player, base: Location, color: Color, markerHeight: Int) =
-        FarmUndergroundSurfacePillar.render(player, base, color, markerHeight)
+    ): List<Entity> = marker.spawn(runtime, location, visual, labelPath, glowing, groundHitbox, mark)
 }

@@ -83,6 +83,29 @@ object WorksitePlacementPlanner {
         ).map(valuesByPoint::getValue)
     }
 
+    /** Same deterministic prefix as seededOrder, without sorting the entire field for a few anchors. */
+    fun <T> seededPrefix(
+        candidates: Collection<T>,
+        seed: Long,
+        count: Int,
+        positionOf: (T) -> WorksitePlacementPoint,
+    ): List<T> {
+        require(count >= 0)
+        if (count == 0 || candidates.isEmpty()) return emptyList()
+        val byPoint = valuesByPoint(candidates, positionOf)
+        val order = compareBy<WorksitePlacementPoint> { WorksiteDeterministicSeed.positionScore(seed, it) }
+            .then(POINT_ORDER)
+        val best = java.util.PriorityQueue(minOf(count, byPoint.size), order.reversed())
+        for (point in byPoint.keys) {
+            if (best.size == count) {
+                if (order.compare(point, best.peek()) >= 0) continue
+                best.remove()
+            }
+            best.add(point)
+        }
+        return best.sortedWith(order).map(byPoint::getValue)
+    }
+
     fun <T> select(
         candidates: Collection<T>,
         request: WorksitePlacementRequest,

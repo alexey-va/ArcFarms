@@ -3,6 +3,7 @@ package ru.ruscrafting.farms.paper.farm.incident.tornado
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Sound
+import org.bukkit.SoundCategory
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
@@ -162,9 +163,8 @@ internal class FarmTornadoIncident(
         val fade = ((storm.durationSeconds - storm.elapsedSeconds - partialSecond) / 4.0).coerceIn(0.15, 1.0)
         val strength = if (pursuing) fade else (active.ticks.toDouble() / warningTicks).coerceAtLeast(0.15)
         scene.render(runtime, active.center, active.ticks, strength, players, settings().particles)
-        if (settings().sounds && active.ticks % 40 == 0) players.forEach { player ->
-            player.playSound(active.center, Sound.ENTITY_BREEZE_IDLE_GROUND, 1.4f, 0.55f)
-            player.playSound(active.center, Sound.ITEM_ELYTRA_FLYING, 0.8f, 0.6f)
+        if (settings().sounds && (active.ticks == 1 || active.ticks % 10 == 0)) {
+            participants.forEach { player -> wind(player, active.center, active.ticks) }
         }
         if (pursuing && (active.ticks - warningTicks) % 20 == 0) {
             val result = FarmTornadoEngine.second(runtime.state, participants.mapTo(mutableSetOf(), Player::getUniqueId))
@@ -173,6 +173,25 @@ internal class FarmTornadoIncident(
                 if (!FarmTornadoEngine.active(runtime.state)) clear(runtime)
                 state.persistAsync()
             }
+        }
+    }
+
+    /** Keep the bearing audible beyond native attenuation. A second gust warns before the pull starts. */
+    internal fun wind(player: Player, center: Location, tick: Int) {
+        val ear = player.eyeLocation
+        if (ear.world !== center.world) return
+        val wind = center.toVector().subtract(ear.toVector()).setY(0.0)
+        val distance = wind.length()
+        if (distance > 42.0) return
+        val near = ((42.0 - distance) / 37.0).coerceIn(0.0, 1.0).toFloat()
+        val at = ear.add(wind.multiply(4.0 / distance.coerceAtLeast(4.0)))
+        if (tick == 1 || tick % 20 == 0) {
+            player.playSound(at, Sound.ENTITY_BREEZE_WHIRL, SoundCategory.WEATHER,
+                0.20f + near * 0.85f, 0.58f + near * 0.45f)
+        }
+        if (distance <= 12.0 && (tick == 1 || tick % 20 == 10)) {
+            player.playSound(at, Sound.ENTITY_BREEZE_SLIDE, SoundCategory.WEATHER,
+                0.48f + near * 0.47f, 0.9f + near * 0.30f)
         }
     }
 

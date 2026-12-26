@@ -245,6 +245,23 @@ internal class FarmBedDiscovery(
         return candidates
     }
 
+    /** Capture the whole immutable topology, without probing every live block for a local action. */
+    fun cropIndexAsync(runtime: FarmRuntime, isCurrent: () -> Boolean): CompletableFuture<FarmIncidentCropIndex> {
+        val patch = runtime.state.preparationPatch
+        if (patch.isEmpty()) return CompletableFuture.completedFuture(FarmIncidentCropIndex(emptySet(), emptyList()))
+        val indexed = registry.beds(runtime.settings.id)
+        val work = tasks ?: return CompletableFuture.completedFuture(
+            FarmIncidentCropIndex(FarmBedCandidatePool.merge(indexed, patch) { true }, operationPoints(runtime)),
+        )
+        val token = work.lifecycleToken()
+        return operationPointsAsync(runtime, isCurrent).thenCompose { points ->
+            work.compute { FarmIncidentCropIndex(FarmBedCandidatePool.merge(indexed, patch) { true }, points) }
+        }.thenCompose { index -> work.callSync(token) {
+            if (!isCurrent()) throw CancellationException("Farm incident field changed")
+            index
+        } }
+    }
+
     fun incidentAsync(runtime: FarmRuntime, isCurrent: () -> Boolean): CompletableFuture<Set<FarmPlotPosition>> {
         val work = tasks ?: return CompletableFuture.completedFuture(incident(runtime))
         val token = work.lifecycleToken()
@@ -320,14 +337,6 @@ internal class FarmBedDiscovery(
 
     private fun operationPoints(runtime: FarmRuntime): List<FarmPointPosition> = OPERATION_POINT_KINDS.map { kind ->
         points.resolve(runtime, kind)
-    }
-
-    private fun isNearOperationPoint(
-        location: Location,
-        operationPoints: Collection<FarmPointPosition>,
-    ): Boolean = operationPoints.any { point ->
-        point.world == location.world.name && kotlin.math.abs(point.y - location.y) <= 3.0 &&
-            (point.x - location.x) * (point.x - location.x) + (point.z - location.z) * (point.z - location.z) <= 9.0
     }
 
     private fun columnsAround(centerX: Int, centerZ: Int, radius: Int): Sequence<Pair<Int, Int>> = sequence {

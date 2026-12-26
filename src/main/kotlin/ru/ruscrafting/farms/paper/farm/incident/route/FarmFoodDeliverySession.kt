@@ -30,6 +30,7 @@ internal data class FarmFoodDeliverySession(
     val monsterIds: MutableSet<UUID> = linkedSetOf(),
     val pendingAmbushCheckpoints: ArrayDeque<Int> = ArrayDeque(),
     var ambushPlan: FarmFoodDeliveryAmbushPlan? = null,
+    val rifles: MutableMap<UUID, FarmDeliveryRifle> = mutableMapOf(),
     val gunnerTrail: ArrayDeque<Location> = ArrayDeque(),
     var stallWatchdog: FarmStallWatchdogState? = null,
     var stallAnchor: Location? = null,
@@ -60,6 +61,7 @@ internal data class FarmFoodDeliverySession(
 
     fun releaseParticipant(playerId: UUID): Boolean {
         val wasParticipant = isParticipant(playerId)
+        rifles.remove(playerId)
         if (riderId == playerId) riderId = null
         if (gunnerId == playerId) gunnerId = null
         escortIds.remove(playerId)

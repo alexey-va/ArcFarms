@@ -238,6 +238,7 @@ internal class FarmSeederRigManager(
             inside
         }
         scene.visual.showSwath(driver, runtime.settings.seederWorkingRadius, active)
+        scene.visual.showPlots(driver, rig.guidance)
         return working
     }
 

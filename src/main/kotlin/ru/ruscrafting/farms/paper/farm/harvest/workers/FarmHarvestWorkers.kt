@@ -20,7 +20,6 @@ import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.FarmHarvestCropIndex
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.MaterialRules
-import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.platform.FarmBlockPassability
 import ru.ruscrafting.farms.paper.platform.FarmMobDespawnPolicy
 import ru.ruscrafting.farms.paper.platform.FarmMobNavigation
@@ -30,7 +29,6 @@ import java.util.UUID
 internal class FarmHarvestWorkers(
     plugin: Plugin,
     private val index: FarmHarvestCropIndex,
-    private val points: FarmPointProvider,
     private val mobNavigation: FarmMobNavigation,
     private val mobDespawns: FarmMobDespawnPolicy,
     private val passability: FarmBlockPassability,
@@ -38,22 +36,20 @@ internal class FarmHarvestWorkers(
     private val debug: ArcFarmsDebug,
     private val control: FarmHarvestWorkerControl = PaperFarmHarvestWorkerControl,
 ) {
-    private enum class Stage { REST, SETTLING, TO_BED, CUT, GATHER, LIFT, TO_CART, UNLOAD }
+    private enum class Stage { REST, SETTLING, TO_BED, CUT, GATHER, LIFT }
 
     private class Hand(val slot: Int, var due: Long) {
         var id: UUID? = null
         var stage = Stage.REST
         var bed: WorkerBed? = null
-        var home: WorkerLanding? = null
         var lastBed: FarmPlotPosition? = null
         var steps: Location? = null
         var movedAt = 0L
         var started = 0L
         var retried = false
-        var rerouted = false
         var emptyProbes = 0
         var failedFieldTrips = 0
-        var deliveries = 0
+        var bedsTended = 0
         var reason = "waiting"
         val tool get() = if (slot == 0) Material.WOODEN_HOE else Material.IRON_HOE
 
@@ -88,7 +84,7 @@ internal class FarmHarvestWorkers(
         ) return clear(zone)
         if (crews[zone]?.sequence != state.sequence) clear(zone)
         val crew = crews.getOrPut(zone) {
-            Crew(state.sequence, FarmHarvestWorkerField(index, points, passability), now)
+            Crew(state.sequence, FarmHarvestWorkerField(index, passability), now)
         }
         for (hand in crew.hands) {
             val mob = hand.villager()
@@ -108,13 +104,12 @@ internal class FarmHarvestWorkers(
     }
 
     private fun start(runtime: FarmRuntime, crew: Crew, hand: Hand, existing: Villager?, players: List<Player>, now: Long) {
-        val home = crew.field.landing(runtime, hand.slot)
-            ?: return retire(hand, now, "no_landing")
-        if (players.none { it.world == home.stand.world && it.location.distanceSquared(home.stand) <= VIEW_RANGE_SQUARED }) {
+        val origin = existing?.location ?: players[hand.slot % players.size].location
+        if (players.none { it.world == origin.world && it.location.distanceSquared(origin) <= VIEW_RANGE_SQUARED }) {
             return retire(hand, now, "out_of_view")
         }
         val other = crew.hands[1 - hand.slot]
-        val bed = crew.field.nextBed(runtime, home.stand, other.bed?.soil, hand.lastBed)
+        val bed = crew.field.nextBed(runtime, origin, other.bed?.soil, hand.lastBed)
         if (bed == null) {
             if (existing != null && ++hand.emptyProbes >= 8) return retire(hand, now, "no_ripe_beds")
             hand.due = now + 500L
@@ -122,8 +117,7 @@ internal class FarmHarvestWorkers(
             return
         }
         hand.emptyProbes = 0
-        val mob = existing ?: spawn(runtime, hand, home.stand)
-        hand.home = home
+        val mob = existing ?: spawn(runtime, hand, crew.field.entry(runtime, bed, hand.slot))
         hand.bed = bed
         hand.lastBed = bed.soil
         // GroundPathNavigation rejects a just-spawned entity until its first physics tick.
@@ -136,9 +130,15 @@ internal class FarmHarvestWorkers(
     }
 
     private fun headToBed(hand: Hand, mob: Villager, now: Long) {
-        if (!depart(hand, mob, Stage.TO_BED, requireNotNull(hand.bed).spot, now)) {
-            failedFieldTrip(hand, mob, now, "no_field_path")
-        }
+        val target = requireNotNull(hand.bed).spot.stand
+        if (!target.isChunkLoaded) return retire(hand, now, "route_unloaded")
+        mob.setAI(true)
+        if (!navigate(mob, target)) return failedFieldTrip(hand, mob, now, "no_field_path")
+        hand.steps = mob.location
+        hand.retried = false
+        hand.started = now
+        hand.movedAt = now
+        hand.pose(Stage.TO_BED, now)
     }
 
     private fun spawn(runtime: FarmRuntime, hand: Hand, stand: Location): Villager {
@@ -165,9 +165,7 @@ internal class FarmHarvestWorkers(
 
     private fun advance(runtime: FarmRuntime, crew: Crew, hand: Hand, mob: Villager, now: Long) {
         val bed = requireNotNull(hand.bed)
-        val home = requireNotNull(hand.home)
-        if (!home.stand.isChunkLoaded || !home.focus.isChunkLoaded) return retire(hand, now, "landing_unloaded")
-        if (hand.stage in AT_FIELD && !crew.field.stillRipe(runtime, bed)) {
+        if (!crew.field.stillRipe(runtime, bed)) {
             return rest(hand, mob, now, "picked_by_player")
         }
         when (hand.stage) {
@@ -175,7 +173,7 @@ internal class FarmHarvestWorkers(
                 if (mob.isOnGround) headToBed(hand, mob, now)
                 else if (now - hand.started >= STALL_MS) retire(hand, now, "no_footing")
             }
-            Stage.TO_BED, Stage.TO_CART -> walk(runtime, crew, hand, mob, now)
+            Stage.TO_BED -> walk(hand, mob, now)
             Stage.CUT -> {
                 face(mob, bed.spot.focus, 18f)
                 hand.pose(Stage.GATHER, now + 650L)
@@ -189,33 +187,25 @@ internal class FarmHarvestWorkers(
                 hand.pose(Stage.LIFT, now + 650L)
             }
             Stage.LIFT -> {
-                face(mob, home.focus, 5f)
-                if (!depart(hand, mob, Stage.TO_CART, home, now)) reroute(runtime, crew, hand, mob, now)
-            }
-            Stage.UNLOAD -> {
-                mob.swingMainHand()
-                contact(home.focus, MaterialRules.harvestItemForCrop(bed.crop), Sound.ITEM_BUNDLE_INSERT)
-                hand.deliveries++
-                debug.event("farm_worker_unloaded", "zone" to runtime.settings.id, "slot" to hand.slot, "crop" to bed.crop)
-                rest(hand, mob, now, "delivered")
+                hand.bedsTended++
+                debug.event("farm_worker_tended", "zone" to runtime.settings.id, "slot" to hand.slot, "crop" to bed.crop)
+                rest(hand, mob, now, "tended")
             }
             Stage.REST -> Unit
         }
     }
 
-    private fun walk(runtime: FarmRuntime, crew: Crew, hand: Hand, mob: Villager, now: Long) {
-        val carrying = hand.stage == Stage.TO_CART
-        val bed = requireNotNull(hand.bed)
-        val stop = if (carrying) requireNotNull(hand.home) else bed.spot
+    private fun walk(hand: Hand, mob: Villager, now: Long) {
+        val stop = requireNotNull(hand.bed).spot
         val at = mob.location
         if (!stop.stand.isChunkLoaded) return retire(hand, now, "route_unloaded")
-        hold(mob, if (carrying) MaterialRules.harvestItemForCrop(bed.crop) else hand.tool)
+        hold(mob, hand.tool)
         if (mob.isOnGround && at.distanceSquared(stop.stand) <= REACHED_SQUARED) {
-            if (!carrying) hand.failedFieldTrips = 0
+            hand.failedFieldTrips = 0
             halt(mob)
-            face(mob, stop.focus, if (carrying) 23f else 51f)
+            face(mob, stop.focus, 51f)
             mob.swingMainHand()
-            hand.pose(if (carrying) Stage.UNLOAD else Stage.CUT, now + 750L)
+            hand.pose(Stage.CUT, now + 750L)
             return
         }
         if (at.distanceSquared(requireNotNull(hand.steps)) >= 0.09) {
@@ -225,8 +215,7 @@ internal class FarmHarvestWorkers(
         }
         val stalled = now - hand.movedAt
         if (now - hand.started >= MAX_LEG_MS || stalled >= STALL_MS) {
-            if (carrying) reroute(runtime, crew, hand, mob, now)
-            else failedFieldTrip(hand, mob, now, "bed_unreachable")
+            failedFieldTrip(hand, mob, now, "bed_unreachable")
         } else if (stalled >= 1_000L && !hand.retried) {
             hand.retried = true
             navigate(mob, stop.stand)
@@ -238,28 +227,6 @@ internal class FarmHarvestWorkers(
         if (++hand.failedFieldTrips >= MAX_FAILED_FIELD_TRIPS) {
             retire(hand, now, "${reason}_paused", FIELD_BACKOFF_MS)
         } else rest(hand, mob, now, reason)
-    }
-
-    private fun reroute(runtime: FarmRuntime, crew: Crew, hand: Hand, mob: Villager, now: Long) {
-        if (hand.rerouted) return retire(hand, now, "cart_unreachable")
-        val alternative = crew.field.landing(runtime, hand.slot, blocked = hand.home?.stand)
-        if (alternative == null || !depart(hand, mob, Stage.TO_CART, alternative, now)) {
-            return retire(hand, now, "cart_unreachable")
-        }
-        hand.home = alternative
-        hand.rerouted = true
-    }
-
-    private fun depart(hand: Hand, mob: Villager, stage: Stage, stop: WorkerLanding, now: Long): Boolean {
-        if (!mob.isValid || !stop.stand.isChunkLoaded) return false
-        mob.setAI(true)
-        if (!navigate(mob, stop.stand)) return false
-        hand.steps = mob.location
-        hand.retried = false
-        hand.started = now
-        hand.movedAt = now
-        hand.pose(stage, now)
-        return true
     }
 
     private fun navigate(mob: Villager, to: Location): Boolean {
@@ -297,17 +264,14 @@ internal class FarmHarvestWorkers(
         hold(mob, hand.tool)
         mob.setRotation(mob.location.yaw, 0f)
         hand.bed = null
-        hand.rerouted = false
-        hand.pose(Stage.REST, now + if (reason == "delivered") 3_000L + hand.slot * 500L else 1_500L)
+        hand.pose(Stage.REST, now + if (reason == "tended") 750L + hand.slot * 250L else 1_500L)
         hand.reason = reason
     }
 
     private fun retire(hand: Hand, now: Long?, reason: String, backoffMs: Long = 3_000L) {
         hand.villager()?.takeIf(::owns)?.remove()
         hand.id = null
-        hand.home = null
         hand.bed = null
-        hand.rerouted = false
         hand.failedFieldTrips = 0
         hand.pose(Stage.REST, now?.plus(backoffMs) ?: 0L)
         hand.reason = reason
@@ -343,11 +307,10 @@ internal class FarmHarvestWorkers(
     }
 
     fun diagnostics(zoneId: String): String = crews[zoneId]?.hands?.joinToString(",") { hand ->
-        "w${hand.slot + 1}=${hand.stage}/${hand.reason}/${hand.deliveries}"
+        "w${hand.slot + 1}=${hand.stage}/${hand.reason}/${hand.bedsTended}"
     } ?: "inactive"
 
     private companion object {
-        val AT_FIELD = setOf(Stage.SETTLING, Stage.TO_BED, Stage.CUT, Stage.GATHER)
         const val VIEW_RANGE_SQUARED = 48.0 * 48.0
         const val REACHED_SQUARED = 0.85 * 0.85
         const val MAX_FAILED_FIELD_TRIPS = 3

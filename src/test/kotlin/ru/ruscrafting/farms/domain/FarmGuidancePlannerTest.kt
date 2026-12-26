@@ -13,6 +13,17 @@ class FarmGuidancePlannerTest : FunSpec({
         FarmGuidancePlanner.individualMissingPlots(plots.takeLast(2).reversed(), threshold = 10) shouldContainExactly plots.takeLast(2)
     }
 
+    test("a marker stays over an unfinished cell of each separate field, never between the two") {
+        val west = (0..4).map { FarmPlotPosition("world", it, 64, 4) }
+        val east = (30..34).map { FarmPlotPosition("world", it, 64, 4) }
+        val remaining = west + east
+        FarmGuidancePlanner.centers(remaining) shouldBe listOf(west[2], east[2])
+        FarmGuidancePlanner.centers(remaining.reversed()) shouldBe listOf(west[2], east[2])
+        FarmGuidancePlanner.centers(east.dropLast(4)) shouldBe listOf(east.first())
+        FarmGuidancePlanner.centers(emptyList()) shouldBe emptyList()
+        FarmGuidancePlanner.centers((0..50).map { FarmPlotPosition("world", it * 20, 64, 4) }).size shouldBe 6
+    }
+
     test("delivery anchor varies inside the nearest safe candidates and ignores distant positions") {
         val candidates = listOf(
             FarmDeliveryPosition("world", 1.5, 65.0, 0.5),

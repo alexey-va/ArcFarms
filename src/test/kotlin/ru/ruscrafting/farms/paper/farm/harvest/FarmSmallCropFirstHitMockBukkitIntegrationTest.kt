@@ -5,6 +5,8 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.bukkit.GameMode
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.block.BlockFace
 import org.bukkit.event.block.Action
@@ -32,8 +34,9 @@ import ru.ruscrafting.farms.persistence.FixedFarmCropJournal
 import java.util.concurrent.CompletableFuture
 
 class FarmSmallCropFirstHitMockBukkitIntegrationTest : FunSpec({
-    listOf(Material.PUMPKIN, Material.MELON).forEach { crop ->
-        test("the first left click consumes a small ${crop.name.lowercase()} exactly once") {
+    val modes = listOf(GameMode.SURVIVAL, GameMode.CREATIVE)
+    listOf(Material.PUMPKIN, Material.MELON).flatMap { crop -> modes.map { crop to it } }.forEach { (crop, mode) ->
+        test("the first left click consumes a small ${crop.name.lowercase()} exactly once in $mode") {
             requiredMockBukkitScenario {
                 FarmIncidentScenarioFixture.open().use { fixture ->
                     val runtime = fixture.runtime(
@@ -44,7 +47,13 @@ class FarmSmallCropFirstHitMockBukkitIntegrationTest : FunSpec({
                         ),
                     )
                     val player = fixture.paper.addPlayer("SmallCropHarvester")
+                    player.gameMode = mode
+                    player.teleport(Location(fixture.world, 9.5, 65.0, 10.5))
                     val block = fixture.world.getBlockAt(10, 65, 10).also { it.type = crop }
+                    val corrections = mockk<FarmFruitCorrections>(relaxed = true)
+                    val mask = mockk<AutoCloseable>(relaxed = true)
+                    every { corrections.mask(player, block) } returns mask
+                    val expectedMasks = if (mode == GameMode.CREATIVE) 1 else 0
                     val pluginSettings = mockk<ArcFarmsConfig>(relaxed = true) {
                         every { particles } returns true
                         every { sounds } returns false
@@ -74,6 +83,7 @@ class FarmSmallCropFirstHitMockBukkitIntegrationTest : FunSpec({
                     val ledger = FarmBlockLedger(fixture.plugin)
                     val fixedCrops = FarmFixedCropRecoveryController(
                         journal = journal,
+                        preview = FarmCreativeFruitPreview(corrections),
                         ledger = ledger,
                         locale = fixture.locale,
                         debug = ArcFarmsDebug({ false }) {},
@@ -132,7 +142,10 @@ class FarmSmallCropFirstHitMockBukkitIntegrationTest : FunSpec({
                     runtime.state.progress[crop.name] shouldBe null
                     transitionCount shouldBe 0
 
+                    verify(exactly = expectedMasks) { corrections.mask(player, block) }
+                    verify(exactly = 0) { mask.close() }
                     prepare.complete(Unit)
+                    verify(exactly = expectedMasks) { mask.close() }
                     block.type shouldBe Material.AIR
                     runtime.state.progress[crop.name] shouldBe 1
                     transitionCount shouldBe 1

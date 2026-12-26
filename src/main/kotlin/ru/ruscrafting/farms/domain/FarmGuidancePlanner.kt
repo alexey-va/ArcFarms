@@ -3,6 +3,32 @@ package ru.ruscrafting.farms.domain
 import java.lang.Math.floorMod
 
 object FarmGuidancePlanner {
+    /** One real, unfinished cell near the middle of each separated patch. Never mark the gap between fields. */
+    fun centers(plots: Collection<FarmPlotPosition>, limit: Int = 6, radius: Int = 9): List<FarmPlotPosition> {
+        require(limit > 0 && radius >= 0)
+        if (plots.isEmpty()) return emptyList()
+        val order = compareBy(FarmPlotPosition::x, FarmPlotPosition::z, FarmPlotPosition::y)
+        val sorted = plots.sortedWith(order)
+        val seeds = mutableListOf(sorted.first())
+        val distances = LongArray(sorted.size) { Long.MAX_VALUE }
+        while (seeds.size < limit) {
+            var farthest = -1
+            var distance = radius.toLong() * radius
+            for (i in sorted.indices) {
+                val nearest = minOf(distances[i], FarmPlotGeometry.horizontalDistanceSquared(sorted[i], seeds.last()))
+                distances[i] = nearest
+                if (nearest > distance) {
+                    farthest = i
+                    distance = nearest
+                }
+            }
+            if (farthest < 0) break
+            seeds += sorted[farthest]
+        }
+        return sorted.groupBy { plot -> seeds.minBy { FarmPlotGeometry.horizontalDistanceSquared(plot, it) } }
+            .values.mapNotNull(FarmPlotGeometry::center)
+    }
+
     fun individualMissingPlots(
         remaining: Collection<FarmPlotPosition>,
         threshold: Int,

@@ -164,12 +164,9 @@ object FarmSpecialIncidentEngine {
             return EngineResult(current, false)
         }
         val special = current.specialIncident ?: return EngineResult(current, false)
-        if (special.marketAccepted) return EngineResult(current, false)
-        val deadline = if (Long.MAX_VALUE - now < durationMillis) Long.MAX_VALUE else now + durationMillis
-        return EngineResult(
-            current.copy(specialIncident = special.copy(marketAccepted = true, marketDeadlineAt = deadline)),
-            true,
-        )
+        if (special.marketAccepted || FarmMarketTimer.expired(special, now)) return EngineResult(current, false)
+        val accepted = FarmMarketTimer.start(special.copy(marketAccepted = true), now, durationMillis)
+        return EngineResult(current.copy(specialIncident = accepted), true)
     }
 
     fun expireMarket(current: FarmShiftState, now: Long): EngineResult<FarmShiftState, FarmShiftEvent> {
@@ -178,9 +175,7 @@ object FarmSpecialIncidentEngine {
             return EngineResult(current, false)
         }
         val special = current.specialIncident ?: return EngineResult(current, false)
-        if (!special.marketAccepted || special.marketDeadlineAt <= 0 || now < special.marketDeadlineAt) {
-            return EngineResult(current, false)
-        }
+        if (!FarmMarketTimer.expired(special, now)) return EngineResult(current, false)
         return complete(current, playerId = null, contribution = 0, event = FarmShiftEvent.MARKET_EXPIRED)
     }
 
@@ -190,7 +185,25 @@ object FarmSpecialIncidentEngine {
         }
         val special = current.specialIncident ?: return EngineResult(current, false)
         if (special.marketAccepted) return EngineResult(current, false)
-        return complete(current, playerId = null, contribution = 0)
+        // The buyer announces the skip. INCIDENT_RESOLVED would also announce a successful rescue.
+        return complete(current, playerId = null, contribution = 0).copy(events = emptyList())
+    }
+
+    /** Remaining fireflies are the persisted plots. Legacy damaged crops still belong to recovery. */
+    fun catchFirefly(
+        current: FarmShiftState,
+        plot: FarmPlotPosition,
+        playerId: UUID,
+    ): EngineResult<FarmShiftState, FarmShiftEvent> {
+        val special = current.specialIncident ?: return EngineResult(current, false)
+        if (current.phase != FarmPhase.INCIDENT || current.incidentType != FarmIncidentType.NIGHT_SHIFT ||
+            current.incidentProgress >= current.incidentRequired || plot !in special.plots ||
+            current.specialDamagedCrops.any { it.position == plot }
+        ) return EngineResult(current, false)
+        return advance(
+            current.copy(specialIncident = special.copy(plots = special.plots - plot)),
+            FarmIncidentType.NIGHT_SHIFT, playerId,
+        )
     }
 
     fun harvestSpecialCrop(
@@ -200,29 +213,12 @@ object FarmSpecialIncidentEngine {
         playerId: UUID,
         marketBonusPercent: Int = 0,
     ): EngineResult<FarmShiftState, FarmShiftEvent> {
-        require(type == FarmIncidentType.NIGHT_SHIFT || type == FarmIncidentType.MARKET) {
-            "$type does not harvest special crops"
-        }
         require(marketBonusPercent in 0..200) { "Market reward bonus is invalid" }
-        if (current.phase != FarmPhase.INCIDENT || current.incidentType != type) {
-            return EngineResult(current, false)
-        }
         val special = current.specialIncident ?: return EngineResult(current, false)
-        if (type == FarmIncidentType.MARKET && !special.marketAccepted) return EngineResult(current, false)
-        if (type == FarmIncidentType.NIGHT_SHIFT && current.specialDamagedCrops.any { it.position == damage.position }) {
-            return EngineResult(current, false)
-        }
-        val advanced = if (type == FarmIncidentType.NIGHT_SHIFT) {
-            current.copy(specialDamagedCrops = current.specialDamagedCrops + damage)
-        } else {
-            current
-        }
-        return advance(
-            advanced,
-            type,
-            playerId,
-            bonusPercentOnComplete = if (type == FarmIncidentType.MARKET) marketBonusPercent else 0,
-        )
+        if (type != FarmIncidentType.MARKET || current.phase != FarmPhase.INCIDENT || current.incidentType != type ||
+            !special.marketAccepted || special.crop != damage.crop
+        ) return EngineResult(current, false)
+        return advance(current, type, playerId, bonusPercentOnComplete = marketBonusPercent)
     }
 
     fun channelFlowProgress(dug: Set<Int>, segmentCount: Int): Int {

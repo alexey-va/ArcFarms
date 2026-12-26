@@ -33,14 +33,12 @@ import ru.ruscrafting.farms.config.FarmZoneSettings
 import ru.ruscrafting.farms.domain.FarmOrder
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
-import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.domain.FarmRules
 import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.CuboidActivityRegion
 import ru.ruscrafting.farms.paper.FarmHarvestCropIndex
 import ru.ruscrafting.farms.paper.FarmRuntime
-import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.platform.FarmBlockPassability
 import ru.ruscrafting.farms.paper.platform.FarmMobDespawnPolicy
 import ru.ruscrafting.farms.paper.platform.FarmMobNavigation
@@ -55,12 +53,11 @@ class FarmHarvestWorkersMockBukkitTest : FunSpec({
     }
     afterEach { paper.close() }
 
-    test("two staggered farmers visit separate mature beds, lift produce, unload at the cart and walk back") {
+    test("two staggered farmers tend separate ripe beds then walk field to field without harvesting") {
         with(farm) {
             val state = runtime.state
             tick(0)
             val farmer = routes.single().mob
-            val start = farmer.location
             farmer.profession shouldBe Villager.Profession.FARMER
             farmer.isPersistent shouldBe false
             farmer.isInvulnerable shouldBe true
@@ -80,17 +77,22 @@ class FarmHarvestWorkersMockBukkitTest : FunSpec({
             (other.villagerType != farmer.villagerType) shouldBe true
             (routes.first().target.distance(routes.last().target) > 2.0) shouldBe true
             tick(2_500)
-            val delivery = routes.last()
-            delivery.mob shouldBe farmer
-            delivery.target.distance(start) shouldBe 0.0
-            arrive(delivery)
-            tick(2_750)
-            farmer.equipment.itemInMainHand.type shouldBe Material.CARROT
-            tick(3_500)
             farmer.equipment.itemInMainHand.type shouldBe Material.WOODEN_HOE
-            workers.diagnostics("farm") shouldContain "w1=REST/delivered/1"
-            tick(6_500)
-            routes.count { it.mob == farmer } shouldBe 3
+            workers.diagnostics("farm") shouldContain "w1=REST/tended/1"
+            routes.count { it.mob == farmer } shouldBe 1
+            tick(3_500)
+            val second = routes.last { it.mob == farmer }
+            (second.target.distance(routes.first().target) > 2.0) shouldBe true
+            soils.any { soil ->
+                kotlin.math.abs(soil.x - second.target.blockX) + kotlin.math.abs(soil.z - second.target.blockZ) == 1
+            } shouldBe true
+            arrive(second)
+            tick(3_750)
+            tick(4_500)
+            tick(5_250)
+            farmer.equipment.itemInMainHand.type shouldBe Material.CARROT
+            tick(6_000)
+            workers.diagnostics("farm") shouldContain "w1=REST/tended/2"
             validWorkers().size shouldBe 2
             soils.forEach { soil ->
                 val data = world.getBlockAt(soil.x, soil.y + 1, soil.z).blockData as Ageable
@@ -191,37 +193,25 @@ class FarmHarvestWorkersMockBukkitTest : FunSpec({
             tick(4_000)
             tick(4_750)
             tick(5_500)
-            arrive(routes.last { it.mob == farmer })
-            tick(5_750)
-            tick(6_500)
             pathAccepted = false
-            tick(9_500)
+            tick(6_250)
             workers.diagnostics("farm") shouldContain "w1=REST/no_field_path/1"
             farmer.isValid shouldBe true
         }
     }
 
-    test("an inaccessible cart approach is replaced once without hiding the bundle or counting an early delivery") {
+    test("both farmers can work beside a visitor far outside the original arrival area") {
         with(farm) {
+            runtime.region = CuboidActivityRegion(world, "farm", CuboidBounds(0, 0, 0, 127, 128, 31))
+            world.getChunkAt(6, 0).load()
+            for (x in 96..111) for (z in 0..15) world.getBlockAt(x, 64, z).type = Material.DIRT
+            soils = soils.mapTo(linkedSetOf()) { it.copy(x = it.x + 96) }
+            soils.forEach(::plant)
+            player.teleport(Location(world, 102.5, 65.0, 9.5))
             tick(0)
-            val farmer = routes.single().mob
-            arrive(routes.single())
-            tick(250)
-            tick(1_000)
-            tick(1_750)
-            rejectNextPath = true
-            tick(2_500)
-            val rejected = routes[routes.lastIndex - 1]
-            val alternative = routes.last()
-            rejected.mob shouldBe farmer
-            alternative.mob shouldBe farmer
-            (alternative.target.distanceSquared(rejected.target) > 1.0) shouldBe true
-            farmer.equipment.itemInMainHand.type shouldBe Material.CARROT
-            workers.diagnostics("farm") shouldContain "w1=TO_CART/ok/0"
-            arrive(alternative)
-            tick(2_750)
-            tick(3_500)
-            workers.diagnostics("farm") shouldContain "w1=REST/delivered/1"
+            tick(1_500)
+            validWorkers().size shouldBe 2
+            routes.all { it.mob.location.x >= 96 && it.target.x >= 96 } shouldBe true
         }
     }
 
@@ -246,7 +236,6 @@ class FarmHarvestWorkersMockBukkitTest : FunSpec({
     test("the current saved wheat patch supplies both workers while the permanent index is empty") {
         with(farm) {
             soils = emptySet()
-            cart = FarmPointPosition("farm", 114.5, -60.0, 0.5)
             runtime.region = CuboidActivityRegion(world, "farm", CuboidBounds(96, -64, -16, 128, -40, 16))
             for (x in 6..7) for (z in -1..0) world.getChunkAt(x, z).load()
             for (x in 98..117) for (z in -6..6) {
@@ -282,10 +271,7 @@ class FarmHarvestWorkersMockBukkitTest : FunSpec({
             farmer.equipment.itemInMainHand.type shouldBe Material.WHEAT
             validWorkers().size shouldBe 2
             tick(2_500)
-            arrive(routes.last { it.mob == farmer })
-            tick(2_750)
-            tick(3_500)
-            workers.diagnostics("farm") shouldContain "w1=REST/delivered/1"
+            workers.diagnostics("farm") shouldContain "w1=REST/tended/1"
             runtime.state.progress shouldBe mapOf("WHEAT" to 127)
         }
     }
@@ -416,12 +402,13 @@ private class WorkerTestFarm(paper: MockBukkitTestRuntime) {
         rules = FarmRules(listOf(50), 1, 1_000L),
         state = FarmShiftState(phase = FarmPhase.HARVESTING, orderId = order.id, sequence = 7L),
     )
-    var soils: Set<FarmPlotPosition> = setOf(FarmPlotPosition("farm", 13, 64, 5), FarmPlotPosition("farm", 12, 64, 12))
+    var soils: Set<FarmPlotPosition> = setOf(
+        FarmPlotPosition("farm", 13, 64, 5), FarmPlotPosition("farm", 12, 64, 12),
+        FarmPlotPosition("farm", 2, 64, 3), FarmPlotPosition("farm", 2, 64, 14),
+    )
     var spawnGrounded = true
     var pathAccepted = true
-    var rejectNextPath = false
     val routes = mutableListOf<TestRoute>()
-    var cart = FarmPointPosition("farm", 6.5, 65.0, 7.5)
     val workers = createWorkers()
 
     init {
@@ -438,16 +425,11 @@ private class WorkerTestFarm(paper: MockBukkitTestRuntime) {
             override fun beds(zoneId: String) = soils
             override fun fixedCrops(zoneId: String) = emptySet<FarmPlotPosition>()
         },
-        points = FarmPointProvider { _, _ -> cart },
         mobNavigation = object : FarmMobNavigation {
             override fun moveTo(mob: Mob, target: Entity, speed: Double) = error("No chasing entities")
             override fun moveTo(mob: Mob, target: Location, speed: Double): Boolean {
                 EntityPathfindEvent(mob, target, null).callEvent() shouldBe true
                 routes += TestRoute(mob as Villager, target)
-                if (rejectNextPath) {
-                    rejectNextPath = false
-                    return false
-                }
                 return pathAccepted
             }
         },

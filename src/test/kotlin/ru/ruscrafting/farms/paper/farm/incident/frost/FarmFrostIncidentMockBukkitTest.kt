@@ -6,6 +6,7 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import net.kyori.adventure.text.Component
 import org.bukkit.GameMode
 import org.bukkit.Location
@@ -17,7 +18,10 @@ import org.bukkit.entity.ItemDisplay
 import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
+import org.bukkit.util.Transformation
 import org.mockbukkit.mockbukkit.world.WorldMock
+import ru.arc.paper.display.PacketItemDisplay
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
@@ -126,14 +130,25 @@ class FarmFrostIncidentMockBukkitTest : FunSpec({
         player.teleport(Location(world, 5.5, 65.0, 5.5))
         fixture.controller.onMove(player, fixture.runtime) shouldBe true
         player.inventory.contents.count(fixture.controller::isServiceItem) shouldBe 1
-        val carried = world.entities.filterIsInstance<ItemDisplay>()
-            .filter { it.itemStack.type == Material.OAK_LOG }
-            .maxBy { it.location.y }
-        carried.location.y shouldBe 65.65
+        val carried = fixture.logs.single()
+        verify(exactly = 1) { carried.attachTo(player) }
+        world.entities.filterIsInstance<ItemDisplay>().count { it.itemStack.type == Material.OAK_LOG } shouldBe 1
+        val initial = fixture.poses.single()
+        initial.translation.z.toDouble() shouldBe (-0.36 plusOrMinus 0.0001)
+        initial.translation.y + player.height shouldBe (1.0 plusOrMinus 0.0001)
 
         player.teleport(Location(world, 3.5, 65.0, 3.5))
         fixture.controller.onMove(player, fixture.runtime) shouldBe false
-        carried.location.y shouldBe 65.65
+        fixture.controller.updateVisuals(fixture.runtime, 1)
+        fixture.poses shouldHaveSize 1
+        player.teleport(Location(world, 3.5, 65.0, 3.5, 90f, -85f))
+        fixture.controller.updateVisuals(fixture.runtime, 2)
+        fixture.poses shouldHaveSize 2
+        fixture.poses.last().translation.x.toDouble() shouldBe (0.36 plusOrMinus 0.0001)
+        fixture.poses.last().translation.z.toDouble() shouldBe (0.0 plusOrMinus 0.0001)
+        fixture.poses.last().translation.y shouldBe initial.translation.y
+        verify(exactly = 0) { carried.teleport(any()) }
+        verify(exactly = 1) { carried.attachTo(player) }
 
         player.teleport(Location(world, 1.5, 65.0, 1.5))
         fixture.controller.onMove(player, fixture.runtime) shouldBe true
@@ -142,12 +157,13 @@ class FarmFrostIncidentMockBukkitTest : FunSpec({
         fixture.runtime.state.frost!!.campfires.single().fuelUntil shouldBe 31_000
         fixture.runtime.state.contributors[player.uniqueId] shouldBe 1
         fixture.crop.type shouldBe Material.CAMPFIRE
-        carried.isValid shouldBe false
+        verify(exactly = 1) { carried.remove() }
     }
 
-    test("right clicking the woodpile picks up one log and carries it in front") {
+    test("a Creative carrier can click twice then leave without losing an existing passenger") {
         val fixture = frostFixture(paper, world)
         val player = paper.addPlayer("WoodCarrier")
+        player.gameMode = GameMode.CREATIVE
         every { fixture.port.hasAccess(player, "arcfarms.farm") } returns true
         every { fixture.port.allowInteraction(any(), any()) } returns true
 
@@ -163,23 +179,29 @@ class FarmFrostIncidentMockBukkitTest : FunSpec({
         player.inventory.contents.count(fixture.controller::isServiceItem) shouldBe 0
 
         player.teleport(woodpile.location)
+        val passenger = world.spawn(player.location, ItemDisplay::class.java)
+        player.addPassenger(passenger) shouldBe true
 
         val event = PlayerInteractEntityEvent(player, interaction, EquipmentSlot.HAND)
         fixture.controller.interact(event, listOf(fixture.runtime)) shouldBe true
 
         event.isCancelled shouldBe true
         player.inventory.contents.count(fixture.controller::isServiceItem) shouldBe 1
-        val carried = world.entities.filterIsInstance<ItemDisplay>()
-            .filter { it.itemStack.type == Material.OAK_LOG }
-            .maxBy { it.location.y }
-        carried.location.y shouldBe (player.location.y + 0.65 plusOrMinus 0.0001)
-        carried.location.clone().subtract(player.location).apply { y = 0.0 }.length() shouldBe (0.65 plusOrMinus 0.0001)
+        val carried = fixture.logs.single()
+        verify(exactly = 1) { carried.attachTo(player) }
+        player.passengers shouldBe listOf(passenger)
 
         fixture.controller.interact(
             PlayerInteractEntityEvent(player, interaction, EquipmentSlot.HAND),
             listOf(fixture.runtime),
         ) shouldBe true
         player.inventory.contents.count(fixture.controller::isServiceItem) shouldBe 1
+        fixture.logs shouldHaveSize 1
+        fixture.controller.clearPlayer(player, "left_zone")
+        fixture.controller.cleanup("shutdown")
+        verify(exactly = 1) { carried.remove() }
+        player.passengers shouldBe listOf(passenger)
+        player.inventory.contents.count(fixture.controller::isServiceItem) shouldBe 0
     }
 
     test("moving the configured firewood point refreshes only the woodpile during active frost") {
@@ -291,6 +313,8 @@ private data class FrostFixture(
     val crop: org.bukkit.block.Block,
     val points: MutableFirewoodPointProvider,
     val night: FarmNightShiftController,
+    val logs: List<PacketItemDisplay>,
+    val poses: List<Transformation>,
 )
 
 private class MutableFirewoodPointProvider(
@@ -338,8 +362,8 @@ private fun frostFixture(
         woodpileYawOffset = 0f,
         woodpileViewRange = 3f,
         carriedScale = 1.5f,
-        carriedYOffset = 0.65,
-        carriedForwardOffset = 0.65,
+        carriedYOffset = 1.0,
+        carriedForwardOffset = 0.36,
         carriedViewRange = 2f,
         campfireMarkerMaterial = "SOUL_LANTERN",
         campfireMarkerCustomModelData = 0,
@@ -386,6 +410,16 @@ private fun frostFixture(
         firewoodConfigured,
     )
     val night = FarmNightShiftController(plugin)
+    val logs = mutableListOf<PacketItemDisplay>()
+    val poses = mutableListOf<Transformation>()
+    val displays = mockk<PaperPacketDisplays>()
+    every { displays.spawnItem(any(), any()) } answers {
+        secondArg<ItemStack>().type shouldBe Material.OAK_LOG
+        mockk<PacketItemDisplay>(relaxed = true) {
+            every { isValid } returns true
+            every { transformation = capture(poses) } returns Unit
+        }.also(logs::add)
+    }
     val controller = FarmFrostIncident(
         plugin = plugin,
         settings = { mockk<ArcFarmsConfig>(relaxed = true) },
@@ -403,6 +437,8 @@ private fun frostFixture(
         runtimes = { listOf(runtime) },
         clock = { 1_000L },
         night = night,
+        // LivingEntityMock.getBodyYaw is unimplemented. Use the horizontal test pose only.
+        carriedWood = FarmCarriedFirewood(displays, FarmCarrierHeading { it.location.yaw }),
     )
-    return FrostFixture(runtime, controller, port, crop, points, night)
+    return FrostFixture(runtime, controller, port, crop, points, night, logs, poses)
 }

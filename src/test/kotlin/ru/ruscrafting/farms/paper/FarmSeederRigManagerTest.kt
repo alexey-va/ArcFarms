@@ -18,6 +18,7 @@ import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
+import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.domain.FarmSeederFormation
 import ru.ruscrafting.farms.domain.FarmSeederStage
 import ru.ruscrafting.farms.domain.FarmShiftState
@@ -34,6 +35,24 @@ class FarmSeederRigManagerTest : FunSpec({
     test("seeder rig waits until the field release batch is complete") {
         shouldSpawnSeederRig(preparationReleased = false) shouldBe false
         shouldSpawnSeederRig(preparationReleased = true) shouldBe true
+    }
+
+    test("a clear entry lawn takes priority over the nearest bed and preserves the facing of the whole rig") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val world = fixture.world
+            world.getChunkAt(0, 0).load()
+            val runtime = fixture.runtime(FarmShiftState(), CuboidBounds(0, 0, 0, 127, 128, 127))
+            val lawn = FarmPointPosition(world.name, 3.5, 65.0, 6.5, -90f, 20f)
+            val bed = Location(world, 12.5, 65.05, 12.5)
+            runtime.settings = runtime.settings.copy(seederStart = lawn)
+            world.getBlockAt(3, 64, 6).type = Material.ROOTED_DIRT
+            FarmSeederPlacement().find(runtime, bed, { error(it) }) shouldBe
+                Location(world, lawn.x, lawn.y, lawn.z, lawn.yaw, 0f)
+            FarmSeederPlacement().find(runtime, bed, { error(it) }) { it == bed } shouldBe bed
+            runtime.settings = runtime.settings.copy(seederStart = lawn.copy(x = 100.5, z = 100.5))
+            FarmSeederPlacement().find(runtime, bed, { error(it) }) { true } shouldBe bed
+            world.isChunkLoaded(6, 6) shouldBe false
+        } }
     }
 
     test("covered or unloaded anchor uses a loaded bed without resetting 1040 of 1272") {
@@ -67,6 +86,7 @@ class FarmSeederRigManagerTest : FunSpec({
             val patch = List(144) { FarmPlotPosition(world.name, it % 12, 63, it / 12) }
             val runtime = fixture.runtime(FarmShiftState(phase = FarmPhase.CARE, sequence = 117,
                 careType = FarmCareType.SEEDER, preparationPatch = patch))
+            runtime.settings = runtime.settings.copy(seederStart = null)
             val anchor = Location(world, 14.5, 64.05, 14.5)
             val search = FarmSeederPlacement()
             val warnings = mutableListOf<String>()

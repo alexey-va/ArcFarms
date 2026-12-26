@@ -67,16 +67,14 @@ internal class FarmFrostIncident(
     private val runtimes: () -> Collection<FarmRuntime>,
     private val clock: () -> Long,
     private val night: FarmNightShiftController,
+    private val carriedWood: FarmCarriedFirewood,
 ) {
-    private data class CarriedWood(val zoneId: String, val sequence: Long, val displayId: UUID)
-
     private val entityZoneKey = NamespacedKey(plugin, "farm_frost_zone")
     private val entityRoleKey = NamespacedKey(plugin, "farm_frost_role")
     private val itemZoneKey = NamespacedKey(plugin, "farm_frost_wood_zone")
     private val itemSequenceKey = NamespacedKey(plugin, "farm_frost_wood_sequence")
     private val sceneIds = mutableMapOf<String, MutableSet<UUID>>()
     private val campfireMarkerIds = mutableMapOf<String, MutableMap<FarmPlotPosition, UUID>>()
-    private val carriedWood = mutableMapOf<UUID, CarriedWood>()
     private val knownCampfires = mutableMapOf<String, List<FarmPlotPosition>>()
     private val exposure = FarmFrostExposure()
 
@@ -151,7 +149,7 @@ internal class FarmFrostIncident(
     fun ensure(runtime: FarmRuntime) {
         if (!active(runtime)) {
             if (knownCampfires.containsKey(runtime.settings.id) || sceneIds.containsKey(runtime.settings.id) ||
-                campfireMarkerIds.containsKey(runtime.settings.id) || carriedWood.values.any { it.zoneId == runtime.settings.id }
+                campfireMarkerIds.containsKey(runtime.settings.id) || carriedWood.has(runtime.settings.id)
             ) {
                 clear(runtime, "inactive")
             } else clearAtmosphere(runtime)
@@ -186,14 +184,16 @@ internal class FarmFrostIncident(
         val players = audience.players(runtime.region)
         syncAtmosphere(runtime, players)
         players.forEach { player ->
-            if (isCarrying(player, runtime.settings.id)) updateCarriedDisplay(player, runtime)
-            else removeCarriedDisplay(player.uniqueId, runtime.settings.id)
+            if (isCarrying(player, runtime.settings.id)) carriedWood.show(player, runtime)
+            else carriedWood.remove(player.uniqueId, runtime.settings.id)
         }
         if (settings().particles) emitCold(runtime, now, players)
     }
 
     fun updateVisuals(runtime: FarmRuntime, tick: Int) {
-        if (tick % 4 != 0 || !active(runtime) || runtime.state.frost == null) return
+        if (!active(runtime) || runtime.state.frost == null) return
+        carriedWood.tick(runtime)
+        if (tick % 4 != 0) return
         val now = clock()
         audience.players(runtime.region).forEach { player ->
             if (player.isDead || player.gameMode == GameMode.SPECTATOR || access.isAdminEditing(player) ||
@@ -205,8 +205,8 @@ internal class FarmFrostIncident(
 
     fun onMove(player: Player, runtime: FarmRuntime?): Boolean {
         if (runtime == null || !active(runtime) || !access.hasAccess(player, runtime.settings.permission)) return false
-        if (isServiceItem(player.inventory.itemInMainHand, runtime.settings.id) || carryingSlot(player, runtime.settings.id) >= 0) {
-            updateCarriedDisplay(player, runtime)
+        if (isCarrying(player, runtime.settings.id)) {
+            carriedWood.show(player, runtime)
             val target = nearestCampfire(runtime, player.location) ?: return false
             val result = FarmFrostEngine.fuel(
                 runtime.state,
@@ -217,7 +217,7 @@ internal class FarmFrostIncident(
             )
             if (!result.accepted) return false
             removeOne(player, runtime.settings.id)
-            removeCarriedDisplay(player.uniqueId, runtime.settings.id)
+            carriedWood.remove(player.uniqueId, runtime.settings.id)
             transitions.apply(runtime, result, player)
             materializeCampfires(runtime, clock())
             audience.showScreenTitle(player, MessageKey.FARM_FROST_FUELED, scope = "frost_fueled")
@@ -266,7 +266,7 @@ internal class FarmFrostIncident(
 
     private fun pickupWood(runtime: FarmRuntime, player: Player): Boolean {
         if (isCarrying(player, runtime.settings.id)) {
-            updateCarriedDisplay(player, runtime)
+            carriedWood.show(player, runtime)
             return true
         }
         if (!access.allowInteraction(
@@ -278,7 +278,7 @@ internal class FarmFrostIncident(
             audience.sendActionBar(player, MessageKey.FARM_FROST_INVENTORY_FULL)
             return true
         }
-        updateCarriedDisplay(player, runtime)
+        carriedWood.show(player, runtime)
         audience.showScreenTitle(player, MessageKey.FARM_FROST_PICKED_UP, scope = "frost_pickup")
         if (settings().sounds) player.playSound(player.location, Sound.BLOCK_WOOD_HIT, 0.8f, 1.1f)
         return true
@@ -307,7 +307,7 @@ internal class FarmFrostIncident(
             player,
             WorksitePlayerItemScope(armor = true, cursor = false),
         ) { item -> isServiceItem(item) && (zoneId == null || isServiceItem(item, zoneId)) }
-        removeCarriedDisplay(player.uniqueId, zoneId)
+        carriedWood.remove(player.uniqueId, zoneId)
         if (removal.amount > 0) debug.event(
             "farm_frost_firewood_removed",
             "player" to player.name,
@@ -351,6 +351,7 @@ internal class FarmFrostIncident(
         }
         clearScene(runtime.settings.id, reason)
         clearCampfireMarkers(runtime.settings.id)
+        carriedWood.clear(runtime.settings.id)
         audience.players(runtime.region).forEach { player ->
             removeServiceItems(player, runtime.settings.id, reason)
         }
@@ -364,7 +365,6 @@ internal class FarmFrostIncident(
         exposure.cleanup()
         sceneIds.clear()
         campfireMarkerIds.clear()
-        carriedWood.values.forEach { carried -> Bukkit.getEntity(carried.displayId)?.remove() }
         carriedWood.clear()
         knownCampfires.clear()
     }
@@ -503,45 +503,6 @@ internal class FarmFrostIncident(
             }
         }
 
-    private fun updateCarriedDisplay(player: Player, runtime: FarmRuntime) {
-        val visuals = runtime.settings.specialIncidents.frost
-        val current = carriedWood[player.uniqueId]
-        var display = current?.takeIf { it.zoneId == runtime.settings.id && it.sequence == runtime.state.sequence }
-            ?.displayId?.let(Bukkit::getEntity) as? ItemDisplay
-        if (display != null && display.world !== player.world) {
-            display.remove()
-            display = null
-        }
-        if (display?.isValid != true) {
-            current?.displayId?.let(Bukkit::getEntity)?.remove()
-            display = player.world.spawn(carriedLocation(player, visuals), ItemDisplay::class.java) { entity ->
-                tag(entity, runtime.settings.id, ROLE_CARRIED_WOOD)
-                entity.isPersistent = false
-                entity.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.FIXED
-                entity.teleportDuration = 1
-            }
-            carriedWood[player.uniqueId] = CarriedWood(runtime.settings.id, runtime.state.sequence, display.uniqueId)
-        }
-        display.setItemStack(ItemStack(MaterialRules.material(visuals.fuelMaterial)))
-        display.viewRange = visuals.carriedViewRange
-        display.isGlowing = true
-        display.uniformScale(visuals.carriedScale)
-        if (display.world === player.world) display.teleport(carriedLocation(player, visuals))
-    }
-
-    private fun carriedLocation(player: Player, frost: FarmFrostSettings): Location = WorksiteCarryable.carriedLocation(
-        player,
-        frost.carriedForwardOffset,
-        frost.carriedYOffset,
-    )
-
-    private fun removeCarriedDisplay(playerId: UUID, zoneId: String? = null) {
-        val carried = carriedWood[playerId] ?: return
-        if (zoneId != null && carried.zoneId != zoneId) return
-        carriedWood.remove(playerId)
-        Bukkit.getEntity(carried.displayId)?.remove()
-    }
-
     private fun carryingSlot(player: Player, zoneId: String): Int {
         val sequence = runtimes().firstOrNull { it.settings.id == zoneId }?.state?.sequence ?: return -1
         return WorksitePlayerItems.findInventorySlot(player) { item ->
@@ -617,9 +578,6 @@ internal class FarmFrostIncident(
 
     private fun clearCampfireMarkers(zoneId: String) {
         campfireMarkerIds.remove(zoneId).orEmpty().values.forEach { id -> Bukkit.getEntity(id)?.remove() }
-        carriedWood.filterValues { it.zoneId == zoneId }.keys.toList().forEach { playerId ->
-            removeCarriedDisplay(playerId, zoneId)
-        }
     }
 
     private fun active(runtime: FarmRuntime): Boolean = runtime.state.phase == FarmPhase.INCIDENT &&
@@ -629,7 +587,6 @@ internal class FarmFrostIncident(
         const val ROLE_DISPLAY = "WOODPILE_DISPLAY"
         const val ROLE_INTERACTION = "WOODPILE_INTERACTION"
         const val ROLE_CAMPFIRE_MARKER = "CAMPFIRE_MARKER"
-        const val ROLE_CARRIED_WOOD = "CARRIED_WOOD"
         val FROST_MARKER_COLOR: Color = Color.fromRGB(0x8b, 0xd3, 0xff)
         val WARM_MARKER_COLOR: Color = Color.fromRGB(0xff, 0xb0, 0x44)
         val MARKER_DUST = Particle.DustOptions(FROST_MARKER_COLOR, 1.0f)

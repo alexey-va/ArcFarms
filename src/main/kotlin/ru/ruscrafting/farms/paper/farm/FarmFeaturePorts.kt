@@ -9,6 +9,7 @@ import ru.ruscrafting.farms.domain.FarmOrder
 import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.FarmShiftEvent
 import ru.ruscrafting.farms.paper.FarmRuntime
+import ru.ruscrafting.farms.paper.farm.field.FarmIncidentCropIndex
 
 /** Named seam for configured/default farm points while point administration is extracted. */
 internal fun interface FarmPointProvider {
@@ -90,4 +91,7 @@ internal fun interface FarmIncidentBedProvider {
     fun discover(runtime: FarmRuntime): Set<FarmPlotPosition>
     fun discoverAsync(runtime: FarmRuntime, isCurrent: () -> Boolean): java.util.concurrent.CompletableFuture<Set<FarmPlotPosition>> =
         java.util.concurrent.CompletableFuture.completedFuture(discover(runtime))
+
+    fun cropIndexAsync(runtime: FarmRuntime, isCurrent: () -> Boolean): java.util.concurrent.CompletableFuture<FarmIncidentCropIndex> =
+        discoverAsync(runtime, isCurrent).thenApply { FarmIncidentCropIndex(it, emptyList()) }
 }

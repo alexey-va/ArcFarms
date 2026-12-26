@@ -12,6 +12,7 @@ import ru.ruscrafting.farms.config.FarmZoneSettings
 import ru.ruscrafting.farms.config.FarmMoleBurrowSettings
 import ru.ruscrafting.farms.config.FarmCareVisualSettings
 import ru.ruscrafting.farms.config.FarmItemDisplayTransform
+import ru.ruscrafting.farms.domain.FarmCareTarget
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmDeliveryPosition
@@ -337,6 +338,30 @@ class FarmCarePlanServiceMockBukkitTest : FunSpec({
             service.targets(runtime, FarmCareType.DITCH_RESCUE, null) shouldBe null
         } finally {
             paper.close()
+        }
+    }
+
+    test("moving a guide keeps the old solo and group quotas after a worker leaves") {
+        for ((type, role) in listOf(
+            FarmCareType.IRRIGATION to FarmCareRole.VALVE,
+            FarmCareType.STORM_COVERS to FarmCareRole.COVER_ANCHOR,
+        )) for (goal in listOf(15, 16)) {
+            val targets = List(goal) { i ->
+                FarmCareTarget(i, role, FarmPointPosition("sp11", i + .5, 65.0, 4.5), progress = if (i == 0) 1 else 0)
+            }
+            val saved = FarmShiftState(phase = FarmPhase.CARE, careType = type, careTargets = targets, careGoal = goal)
+            val zone = mockk<FarmZoneSettings> { every { id } returns "communal_farm" }
+            val runtime = mockk<FarmRuntime> { every { state } returns saved; every { settings } returns zone }
+            val kind = if (type == FarmCareType.IRRIGATION) FarmPointKind.IRRIGATION else FarmPointKind.COVERS
+            val guide = FarmLocationOverrides(zones = mapOf("communal_farm" to mapOf(kind to targets.last().position)))
+            val plans = FarmCarePlanService(
+                ArcFarmsDebug({ false }) {}, mockk(), mockk(), FarmPointProvider { _, _ -> error("Only existing targets should be used") },
+                { guide }, java.util.Random(1L), mockk(), { 1 }, { _, _ -> },
+            )
+            val updated = requireNotNull(plans.targets(runtime, type, null))
+            updated.size shouldBe goal
+            updated.first().position shouldBe targets.last().position
+            updated.associate { it.position to it.progress } shouldBe targets.associate { it.position to it.progress }
         }
     }
 

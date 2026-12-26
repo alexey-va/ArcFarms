@@ -89,6 +89,26 @@ class FarmHarvestGuidanceMockBukkitTest : FunSpec({
         guidance.targets(runtime, Location(world, 0.5, 65.0, 0.5)) shouldBe emptyList()
     }
 
+    test("a bounded scan finds the next field and keeps each chosen bed until it is harvested") {
+        val first = plantBed(world, 0, 0, Material.WHEAT, mature = true)
+        val near = plantBed(world, 1, 0, Material.WHEAT, mature = true)
+        val beds = linkedSetOf(first, near)
+        for (z in 0..15) for (x in 0..15) beds += FarmPlotPosition(world.name, x, 64, z)
+        world.getChunkAt(1, 0).load()
+        val second = plantBed(world, 25, 1, Material.WHEAT, mature = true)
+        beds += second
+        val runtime = runtime(world, required = linkedMapOf("WHEAT" to 10))
+        val guidance = FarmHarvestGuidance(FakeHarvestCropIndex(beds, emptySet()))
+        val initial = guidance.sample(runtime)
+        initial.map { it.position }.toSet() shouldBe setOf(first, near)
+        guidance.remember(runtime, initial.single { it.position == near }.location(runtime))
+        runtime.state = runtime.state.copy(progress = mapOf("WHEAT" to 1))
+        guidance.sample(runtime).map { it.position }.toSet() shouldBe setOf(first, near, second)
+        world.getBlockAt(near.x, 65, near.z).type = Material.AIR
+        runtime.state = runtime.state.copy(progress = mapOf("WHEAT" to 2))
+        guidance.sample(runtime).map { it.position }.toSet() shouldBe setOf(first, second)
+    }
+
     test("harvest guidance does not load chunks to inspect indexed crops") {
         val cropChunk = world.getChunkAt(2, 0)
         cropChunk.load()

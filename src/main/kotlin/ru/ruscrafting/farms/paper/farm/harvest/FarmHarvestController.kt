@@ -88,8 +88,8 @@ internal class FarmHarvestController(
     /**
      * Melons and pumpkins are punch-to-harvest objectives: the first left-click
      * starts the durable fixed-crop commit instead of waiting for vanilla block
-     * damage to finish. The block disappears only after its recovery intent is
-     * persisted, then the burst and order progress happen in the same callback.
+     * damage to finish. Creative can predict the removal locally. The world block,
+     * effects and credit wait for the recovery journal and the final quota check.
      */
     fun onFixedCropHit(runtime: FarmRuntime, player: Player, block: Block): Boolean {
         if (!MaterialRules.isFixedBlockCrop(block.type)) return false

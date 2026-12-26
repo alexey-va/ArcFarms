@@ -130,7 +130,7 @@ internal class FarmHudController(
                         "event" to (runtime.state.incidentType?.takeIf { it in NAMED_INCIDENT_TYPES }
                             ?.let { incidentName(runtime, it, player) } ?: Component.empty()),
                         "time" to (runtime.state.specialIncident?.takeIf {
-                            runtime.state.incidentType == FarmIncidentType.MARKET && it.marketAccepted
+                            runtime.state.incidentType == FarmIncidentType.MARKET
                         }?.let { locale.text(special.marketTime(runtime, it)) }
                             ?: runtime.state.hellGreenhouse?.let { greenhouse ->
                                 locale.text(

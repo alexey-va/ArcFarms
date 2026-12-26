@@ -447,6 +447,7 @@ enum class MessageKey(val path: String) {
     FARM_CUSTOMER_EXPLANATION("farm.customer-explanation"),
     FARM_PESTS_REQUIRED("farm.pests-required"),
     FARM_PEST_NAME("farm.pest-name"),
+    FARM_PEST_SWORD("farm.pest-sword"),
     FARM_PEST_NEST_NAME("farm.pest-nest-name"),
     FARM_PEST_NEST_DAMAGED("farm.pest-nest-damaged"),
     FARM_PEST_NEST_DESTROYED("farm.pest-nest-destroyed"),
@@ -486,6 +487,8 @@ enum class MessageKey(val path: String) {
     FARM_ROUTE_GUNNER_INVENTORY_FULL("farm.route-gunner-inventory-full"),
     FARM_ROUTE_RIFLE_NAME("farm.route-rifle-name"),
     FARM_ROUTE_RIFLE_LORE("farm.route-rifle-lore"),
+    FARM_ROUTE_RIFLE_AMMO("farm.route-rifle-ammo"),
+    FARM_ROUTE_RIFLE_RELOADING("farm.route-rifle-reloading"),
     FARM_ROUTE_PORTAL_LABEL("farm.route-portal-label"),
     FARM_ROUTE_PORTAL_CHARGING("farm.route-portal-charging"),
     FARM_ROUTE_PORTAL_JOINED("farm.route-portal-joined"),
@@ -642,6 +645,7 @@ enum class MessageKey(val path: String) {
     FARM_MARKET_MENU_PROGRESS("farm.market-menu.progress"),
     FARM_MARKET_MENU_TIME_LIMIT("farm.market-menu.time-limit"),
     FARM_MARKET_MENU_SHARED_TIMER("farm.market-menu.shared-timer"),
+    FARM_MARKET_MENU_SKIP("farm.market-menu.skip"),
     FARM_MARKET_MENU_TIME_REMAINING("farm.market-menu.time-remaining"),
     FARM_MARKET_MENU_ACCEPT("farm.market-menu.accept"),
     FARM_MARKET_MENU_DECLINE("farm.market-menu.decline"),
@@ -902,7 +906,8 @@ class ArcFarmsLocale(
             addAll(listOf("seals", "next", "balance", "currency", "farm-points", "active", "effect", "scope", "price", "duration", "hours", "state", "available", "quantity", "delivery", "farm-contribution", "lumber-contribution", "mine-contribution").map { "shop-table.$it" })
             addAll(listOf("bread", "steak", "golden-carrot", "description", "price", "buy", "not-enough", "waiting", "review", "full", "purchased", "delivered").map { "food.$it" })
             addAll(listOf("close", "back", "help", "details", "buy-perk", "buy-food", "back-root", "back-company", "back-shares", "back-participation").map { "dialog.$it" })
-            addAll(listOf("main", "market", "enterprise-overview", "enterprise-farm", "enterprise-shares", "enterprise-confirm", "enterprise-participation", "farm-perks").map { "dialog.intro.$it" })
+            addAll(listOf("main", "market", "market-active", "enterprise-overview", "enterprise-farm", "enterprise-shares", "enterprise-confirm", "enterprise-participation", "farm-perks").map { "dialog.intro.$it" })
+            listOf("order", "crop", "progress", "limit", "remaining", "answer", "bonus").mapTo(this) { "farm.market-menu.fields.$it" }
             addAll(listOf(
                 "companies.participation.title", "companies.participation.summary-name", "companies.participation.summary",
                 "companies.participation.voting", "companies.participation.eligibility", "companies.participation.advisory",

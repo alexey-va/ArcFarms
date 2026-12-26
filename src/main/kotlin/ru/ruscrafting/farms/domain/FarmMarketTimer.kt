@@ -3,6 +3,20 @@ package ru.ruscrafting.farms.domain
 import kotlin.math.ceil
 
 object FarmMarketTimer {
+    /** Both stages have a full window. An old save without a timer is armed once on the next tick. */
+    fun start(market: FarmSpecialIncidentState, now: Long, durationMillis: Long): FarmSpecialIncidentState {
+        require(now >= 0) { "Market clock is invalid" }
+        require(durationMillis in 10_000L..3_600_000L) { "Market duration is invalid" }
+        val deadline = now + minOf(durationMillis, Long.MAX_VALUE - now)
+        return if (market.marketAccepted) market.copy(marketDeadlineAt = deadline, marketOfferDeadlineAt = 0L)
+        else market.copy(marketOfferDeadlineAt = deadline)
+    }
+
+    fun deadline(market: FarmSpecialIncidentState): Long =
+        if (market.marketAccepted) market.marketDeadlineAt else market.marketOfferDeadlineAt
+
+    fun expired(market: FarmSpecialIncidentState, now: Long): Boolean = deadline(market).let { it > 0L && now >= it }
+
     fun durationMillis(
         required: Int,
         baseSeconds: Int,

@@ -33,6 +33,7 @@ internal class WorksiteEntryMarker(
         viewRange: Float,
         mark: (Entity) -> Unit,
         values: Map<String, net.kyori.adventure.text.Component> = emptyMap(),
+        interactionYOffset: Double = 0.55,
     ): List<Entity> {
         val result = mutableListOf<Entity>()
         val material = MaterialRules.material(visual.material)
@@ -57,7 +58,7 @@ internal class WorksiteEntryMarker(
             textDisplays.render(entity, locale.renderPath(labelPath, values = values), labelStyle.copy(viewRange = viewRange))
             mark(entity)
         }
-        result += location.world.spawn(location.clone().add(0.0, 0.55, 0.0), Interaction::class.java) { entity ->
+        result += location.world.spawn(location.clone().add(0.0, interactionYOffset, 0.0), Interaction::class.java) { entity ->
             entity.interactionWidth = 1.45f
             entity.interactionHeight = 1.7f
             entity.isResponsive = true

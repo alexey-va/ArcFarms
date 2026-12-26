@@ -12,29 +12,25 @@ class FarmSpecialCropPolicyTest : FunSpec({
         FarmSpecialCropPolicy.isEligible(
             FarmIncidentType.MARKET,
             managedElsewhere,
-            plannedPlots = setOf(planned),
             managedPlots = setOf(planned, managedElsewhere),
         ) shouldBe true
         FarmSpecialCropPolicy.isEligible(
             FarmIncidentType.MARKET,
             decorative,
-            plannedPlots = setOf(planned),
             managedPlots = setOf(planned, managedElsewhere),
         ) shouldBe false
     }
 
-    test("night shift remains limited to its explicitly highlighted crops") {
+    test("night shift does not accept a broken crop even at a firefly") {
         FarmSpecialCropPolicy.isEligible(
             FarmIncidentType.NIGHT_SHIFT,
             managedElsewhere,
-            plannedPlots = setOf(planned),
             managedPlots = setOf(planned, managedElsewhere),
         ) shouldBe false
         FarmSpecialCropPolicy.isEligible(
             FarmIncidentType.NIGHT_SHIFT,
             planned,
-            plannedPlots = setOf(planned),
             managedPlots = setOf(planned, managedElsewhere),
-        ) shouldBe true
+        ) shouldBe false
     }
 })

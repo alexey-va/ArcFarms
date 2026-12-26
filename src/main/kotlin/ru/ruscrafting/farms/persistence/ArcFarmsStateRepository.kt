@@ -6,6 +6,8 @@ import kotlinx.collections.immutable.toPersistentList
 import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.domain.ArcFarmsState
 import ru.ruscrafting.farms.domain.DomainIdentifiers
+import ru.ruscrafting.farms.domain.FARM_CHANNEL_ROUTE_NAME
+import ru.ruscrafting.farms.domain.FarmSpecialIncidentEngine
 import ru.ruscrafting.farms.domain.FarmCropDamage
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareType
@@ -425,12 +427,17 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
                     ) { "Farm rival raid state is incomplete" }
                     else -> error("Farm special incident state has an invalid type")
                 }
+                require(special.marketDeadlineAt >= 0 && special.marketOfferDeadlineAt >= 0) {
+                    "Farm market deadline is invalid"
+                }
                 if (farm.incidentType != FarmIncidentType.MARKET) {
-                    require(!special.marketAccepted && special.marketDeadlineAt == 0L) {
+                    require(!special.marketAccepted && special.marketDeadlineAt == 0L && special.marketOfferDeadlineAt == 0L) {
                         "Non-market farm incident contains market state"
                     }
-                } else if (!special.marketAccepted) {
-                    require(special.marketDeadlineAt == 0L) { "Pending farm market has a deadline" }
+                } else if (special.marketAccepted) {
+                    require(special.marketOfferDeadlineAt == 0L) { "Accepted market still awaits an answer" }
+                } else {
+                    require(special.marketDeadlineAt == 0L) { "Pending farm market has a harvest deadline" }
                 }
             }
             farm.processing?.let { processing ->
@@ -571,9 +578,16 @@ class ArcFarmsStateRepository(dataRoot: Path) : AutoCloseable {
             if (farm.phase == FarmPhase.INCIDENT) {
                 val incidentIdentityComplete = farm.incidentCrop != null || farm.specialIncident != null ||
                     farm.frost != null || farm.processing != null
+                // After the last shovel hit, the water still has to reach the end before the incident resolves.
+                val channel = farm.specialIncident
+                val awaitingFlow = farm.incidentType == FarmIncidentType.CHANNELS &&
+                    channel?.routeName == FARM_CHANNEL_ROUTE_NAME &&
+                    farm.incidentProgress == farm.incidentRequired && channel.points.size == farm.incidentRequired &&
+                    channel.solution.size == channel.points.size && channel.active.isNotEmpty() &&
+                    channel.active.size == FarmSpecialIncidentEngine.channelFlowProgress(channel.active, channel.points.size)
                 require(
                     incidentIdentityComplete && farm.incidentRequired > 0 &&
-                        farm.incidentProgress < farm.incidentRequired && !farm.incidentResolved,
+                        (farm.incidentProgress < farm.incidentRequired || awaitingFlow) && !farm.incidentResolved,
                 ) { "Active farm incident state is incomplete" }
             }
             if (farm.phase == FarmPhase.COOLDOWN) {

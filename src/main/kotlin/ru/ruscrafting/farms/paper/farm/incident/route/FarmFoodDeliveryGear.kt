@@ -22,14 +22,16 @@ internal class FarmFoodDeliveryGear(
 ) {
     private val ownerKey = NamespacedKey(plugin, "farm_food_rifle_owner")
 
-    fun give(player: Player, zoneId: String, sequence: Long, settings: FarmRouteDeliverySettings): Boolean {
+    fun give(player: Player, zoneId: String, sequence: Long, settings: FarmRouteDeliverySettings, pose: String): Boolean {
         val owner = Owner(zoneId, sequence, player.uniqueId)
+        val rifle = rifle(player, owner, settings, pose)
         find(player, owner)?.let { slot ->
-            player.inventory.setItem(slot, rifle(player, owner, settings))
+            if (player.inventory.getItem(slot) != rifle) player.inventory.setItem(slot, rifle)
             return true
         }
-        val rifle = rifle(player, owner, settings)
-        val slot = WorksitePlayerItems.placeSelectedFirst(player, listOf(rifle))?.singleOrNull() ?: return false
+        if (owns(player.itemOnCursor, zoneId, sequence, player.uniqueId)) return true
+        val slot = WorksitePlayerItems.replaceLoadout(player, listOf(rifle), equipFirst = true) { owns(it) }
+            ?.singleOrNull() ?: return false
         debug.event(
             "farm_food_rifle_given", "zone" to zoneId, "sequence" to sequence,
             "player" to player.name, "slot" to slot, "material" to settings.rifleMaterial,
@@ -38,18 +40,29 @@ internal class FarmFoodDeliveryGear(
         return true
     }
 
-    private fun rifle(player: Player, owner: Owner, settings: FarmRouteDeliverySettings): ItemStack =
+    /** Re-check the actual held item before each frame, never writing over a swapped personal item. */
+    fun pose(player: Player, zoneId: String, sequence: Long, model: String) {
+        val held = player.inventory.itemInMainHand
+        if (!owns(held, zoneId, sequence, player.uniqueId)) return
+        val key = requireNotNull(NamespacedKey.fromString(model))
+        if (held.itemMeta.itemModel == key) return
+        held.editMeta { it.setItemModel(key) }
+        player.inventory.setItemInMainHand(held)
+    }
+
+    private fun rifle(player: Player, owner: Owner, settings: FarmRouteDeliverySettings, pose: String): ItemStack =
         ItemStack(requireNotNull(Material.matchMaterial(settings.rifleMaterial))).also { rifle ->
             rifle.editMeta { meta ->
                 meta.displayName(locale.render(MessageKey.FARM_ROUTE_RIFLE_NAME, player).decoration(TextDecoration.ITALIC, false))
                 meta.lore(listOf(locale.render(MessageKey.FARM_ROUTE_RIFLE_LORE, player).decoration(TextDecoration.ITALIC, false)))
-                meta.isUnbreakable = true
+                meta.setMaxStackSize(1)
                 if (settings.rifleCustomModelData > 0) {
                     @Suppress("DEPRECATION")
                     meta.setCustomModelData(settings.rifleCustomModelData)
                 }
                 settings.rifleItemModel?.let { itemModel ->
-                    meta.setItemModel(requireNotNull(NamespacedKey.fromString(itemModel)))
+                    val model = if (itemModel == FarmDeliveryRifle.HIP) pose else itemModel
+                    meta.setItemModel(requireNotNull(NamespacedKey.fromString(model)))
                 }
                 meta.persistentDataContainer.set(ownerKey, PersistentDataType.STRING, owner.encoded())
             }

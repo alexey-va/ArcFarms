@@ -444,9 +444,10 @@ farm-zones:
       seeder-horse: {material: SADDLE, custom-model-data: 0}
       weed-root: {material: MANGROVE_ROOTS, custom-model-data: 0}
       valve: {material: TRIPWIRE_HOOK, custom-model-data: 0}
-      hive: {material: BEE_NEST, custom-model-data: 0}
+      hive: {material: BEEHIVE, custom-model-data: 0}
       flower-patch: {material: SUNFLOWER, custom-model-data: 0}
       apple: {material: APPLE, custom-model-data: 0}
+      # Legacy item preset. The connected canopy and its stakes use the field geometry.
       cover-anchor: {material: WHITE_CARPET, custom-model-data: 0}
       scarecrow: {material: CARVED_PUMPKIN, custom-model-data: 0}
       animal: {material: WHEAT_SEEDS, custom-model-data: 0}
@@ -474,15 +475,14 @@ farm-zones:
     special-incidents:
       giant-crop: {block-particle-stride: 4, hit-cooldown-millis: 90}
       tornado: {warning-seconds: 6, duration-seconds: 45, speed: 2.4, height: 24.0, radius: 7.0, debris-count: 28, hit-damage: 2.0}
-      hell-greenhouse: {quota: 4, grow-seconds: 6, hot-seconds: 6, heat-limit: 100, heat-per-harvest: 10, evacuation-seconds: 15}
       birds: {min-count: 6, max-count: 14, beds-per-bird: 180, spawn-multiplier: 2, spawn-height: 4.0, flying-speed: 0.65, health: 4.0, eat-radius: 5.0, eat-interval-seconds: 3, ranged-contribution: 2, melee-contribution: 1}
       channels:
         # Disabled in automatic orders while the physical trench flow is tuned; admin stage remains available.
         automatic-enabled: false
         segments: 50
         marker-column-stride: 10
-        flow-interval-ticks: 6
-        completion-delay-ticks: 40
+        flow-interval-ticks: 1
+        completion-delay-ticks: 1
       boar-breakout:
         required-deflections: 8
         active-boars: 3
@@ -567,7 +567,7 @@ farm-zones:
         target-count: 24
         crop-min-spacing: 6.0
         player-time: 18000
-        transition-seconds: 12
+        transition-seconds: 2
         patrols:
           min-count: 3
           max-count: 10
@@ -599,8 +599,8 @@ farm-zones:
         # Portable fallback. The server profile replaces this with the verified IA
         # firewood model and its analyzer-proven ground contact offset.
         woodpile: {material: OAK_LOG, custom-model-data: 0, display-transform: GROUND, scale: 1.0, y-offset: 0.0, yaw-offset: 0.0, view-range: 3.0}
-        # Carried logs follow the same shared front-of-player geometry as harvest crates.
-        carried: {scale: 1.5, y-offset: 0.65, forward-offset: 0.65, view-range: 2.0}
+        # Logs ride behind the carrier. Forward offset sets the distance from their back.
+        carried: {scale: 1.5, y-offset: 1.0, forward-offset: 0.36, view-range: 2.0}
         # The glowing lantern and sparse blue particle column make every field fire readable at distance.
         campfire-marker: {material: SOUL_LANTERN, custom-model-data: 0, scale: 0.8, y-offset: 2.6, view-range: 3.0, particle-height: 4.0, particle-spacing: 0.65}
         atmosphere: {player-time: 13000, transition-seconds: 12, downfall: true}
@@ -627,11 +627,13 @@ farm-zones:
         machine: {material: CRAFTING_TABLE, custom-model-data: 0, display-transform: FIXED, scale: 1.6, y-offset: 0.45, yaw-offset: 0.0}
         wheel: {material: GRINDSTONE, custom-model-data: 0, display-transform: FIXED, scale: 1.1, y-offset: 1.1, yaw-offset: 0.0}
         input-rack: {material: BARREL, custom-model-data: 0, display-transform: FIXED, scale: 1.3, y-offset: 0.4, yaw-offset: 0.0}
-        output-pallet: {material: BARREL, custom-model-data: 0, display-transform: FIXED, scale: 1.0, y-offset: 0.25, yaw-offset: 0.0}
+        output-pallet: {material: OAK_PLANKS, custom-model-data: 0, display-transform: FIXED,
+          scale: 1.0, y-offset: 0.0, yaw-offset: 0.0, item-model: ''}
         raw-package: {material: WHEAT, custom-model-data: 0, display-transform: FIXED, scale: 1.0, y-offset: 0.65, yaw-offset: 0.0}
         product-package: {material: BREAD, custom-model-data: 0, display-transform: FIXED, scale: 1.0, y-offset: 0.65, yaw-offset: 0.0}
-    # The barn/pen point anchors real fire whose spread and block damage are suppressed by the plugin.
+    # Inside the sp11 barn. Only the aisle-facing sides of wood, hay and barrels can catch fire.
     barn-fire:
+      interior: {min: [147, 48, 511], max: [168, 50, 522]}
       # The incident starts small and can ignite at most this many unique hotspots.
       hotspots: 36
       initial-hotspots: 6
@@ -640,7 +642,7 @@ farm-zones:
       # Real fire blocks are materialized in bounded batches to avoid a start-tick spike.
       spawn-per-tick: 8
       placement-radius: 16
-      min-spacing: 1.4
+      min-spacing: 1.0
       vertical-search: 5
       spray: {range: 32.0, hit-radius: 3.2, cooldown-ticks: 5, particle-step: 0.55, side-streams: 4}
       flame-particle-interval-ticks: 5
@@ -698,10 +700,10 @@ farm-zones:
         seat-back-offset: 0.65
         interaction-width: 2.8
         interaction-height: 0.7
-        # gold_guns:gold_toz_34
+        # ArcEvents · M1 Garand
         material: PAPER
-        custom-model-data: 12374
-        item-model: ''
+        custom-model-data: 0
+        item-model: 'arc:event_sights/m1_garand_hip'
         damage: 7.0
         range: 42.0
         cooldown-ticks: 6

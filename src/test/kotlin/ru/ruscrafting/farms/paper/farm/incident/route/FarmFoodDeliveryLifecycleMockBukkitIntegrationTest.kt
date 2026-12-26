@@ -8,6 +8,7 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.verify
+import org.bukkit.GameMode
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.block.BlockFace
@@ -29,6 +30,7 @@ import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import ru.arc.paper.display.PacketTextDisplay
+import ru.ruscrafting.farms.config.MessageKey
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPointPosition
@@ -117,7 +119,7 @@ class FarmFoodDeliveryLifecycleMockBukkitIntegrationTest : FunSpec({
             )
             var delivery = fixture.foodDelivery(runtime, route)
             val driver = fixture.paper.addPlayer("CaravanDriver")
-            val gunner = fixture.paper.addPlayer("CaravanGunner")
+            val gunner = fixture.paper.addPlayer("CaravanGunner").apply { gameMode = GameMode.CREATIVE }
             val portalLabels = mutableListOf<PacketTextDisplay>()
             every { fixture.displays.spawnText(any(), any()) } answers {
                 mockFarmPacketTextDisplay(firstArg()).also(portalLabels::add)
@@ -302,7 +304,21 @@ class FarmFoodDeliveryLifecycleMockBukkitIntegrationTest : FunSpec({
             shot.isCancelled shouldBe true
             shot.useItemInHand() shouldBe Event.Result.DENY
             (firstWave.any(Mob::isDead) || firstWave.sumOf(Mob::getHealth) < totalHealthBeforeShot) shouldBe true
-            driver.inventory.contents.filterNotNull().any(delivery::ownsServiceItem) shouldBe true
+            delivery.ownsServiceItem(driver.inventory.itemInMainHand) shouldBe true
+            delivery.onInteract(shot, listOf(runtime)) shouldBe true
+            verify(exactly = 1) { fixture.port.sendActionBar(driver, MessageKey.FARM_ROUTE_RIFLE_AMMO, any()) }
+
+            // The Creative escort has a separate clip. A shot never consumes the rifle or a personal item.
+            delivery.ownsServiceItem(gunner.inventory.itemInMainHand) shouldBe true
+            val escortShot = PlayerInteractEvent(gunner, Action.RIGHT_CLICK_AIR,
+                gunner.inventory.itemInMainHand, null, BlockFace.SELF, EquipmentSlot.HAND)
+            delivery.onInteract(escortShot, listOf(runtime)) shouldBe true
+            verify(exactly = 1) { fixture.port.sendActionBar(gunner, MessageKey.FARM_ROUTE_RIFLE_AMMO, any()) }
+            val personal = ItemStack(Material.EMERALD, 3)
+            gunner.inventory.setItem(8, personal.clone())
+            gunner.inventory.heldItemSlot = 8
+            delivery.updateVisuals(listOf(runtime))
+            gunner.inventory.itemInMainHand shouldBe personal
 
             firstWave.forEach { it.remove() }
             delivery.ensure(runtime, 13_001L)

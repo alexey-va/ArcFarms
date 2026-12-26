@@ -32,6 +32,10 @@ internal class FarmSeederPlacement {
             }
             return false
         }
+        runtime.settings.seederStart?.takeIf { it.world == world.name }?.let { point ->
+            val start = Location(world, point.x, point.y, point.z, point.yaw, 0f)
+            if (usable(start)) return start
+        }
         if (usable(anchor)) return anchor
         val patch = runtime.state.preparationPatch
         // Samples are spread across all beds even on the first attempt. Advance by one

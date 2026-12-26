@@ -3,9 +3,17 @@ package ru.ruscrafting.farms.paper.farm.incident
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.block.data.Ageable
 import org.bukkit.entity.ItemDisplay
+import org.bukkit.util.Transformation
+import org.joml.Quaternionf
+import org.joml.Vector3f
+import ru.arc.paper.display.PacketBlockDisplay
 import ru.ruscrafting.farms.domain.FARM_CHANNEL_ROUTE_NAME
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
@@ -45,6 +53,16 @@ class FarmChannelsLifecycleMockBukkitIntegrationTest : FunSpec({
             )
             val worker = fixture.paper.addPlayer("DitchDigger")
 
+            val outlines = mutableMapOf<Location, PacketBlockDisplay>()
+            every { fixture.displays.spawnBlock(any(), any()) } answers {
+                val at = firstArg<Location>()
+                check(at !in outlines)
+                mockk<PacketBlockDisplay>(relaxed = true) {
+                    every { isValid } returns true
+                    every { transformation } answers { Transformation(Vector3f(), Quaternionf(), Vector3f(1f), Quaternionf()) }
+                }.also { outlines[at] = it }
+            }
+            controller.ensure(runtime)
             controller.ensure(runtime)
             val planned = requireNotNull(runtime.state.specialIncident)
             planned.routeName shouldBe FARM_CHANNEL_ROUTE_NAME
@@ -61,8 +79,13 @@ class FarmChannelsLifecycleMockBukkitIntegrationTest : FunSpec({
             sourceMarker.glowColorOverride shouldBe org.bukkit.Color.fromRGB(0x48, 0xc9, 0xff)
             sourceMarker.location.x shouldBe source.x
             sourceMarker.location.z shouldBe source.z
+            outlines.size shouldBe planned.points.size - 1
             planned.points.drop(1).forEach { point ->
-                fixture.world.getBlockAt(point.x.toInt(), point.y.toInt() - 1, point.z.toInt()).type shouldBe Material.DIRT
+                val block = fixture.world.getBlockAt(point.x.toInt(), point.y.toInt() - 1, point.z.toInt())
+                block.type shouldBe Material.DIRT
+                val outline = outlines.getValue(block.location)
+                verify(exactly = 1) { outline.isGlowing = true }
+                verify(exactly = 0) { outline.remove() }
             }
             planned.solution shouldBe setOf(0)
             planned.active shouldBe setOf(0)
@@ -72,6 +95,9 @@ class FarmChannelsLifecycleMockBukkitIntegrationTest : FunSpec({
                 val soil = fixture.world.getBlockAt(point.x.toInt(), point.y.toInt() - 1, point.z.toInt())
                 controller.handleChannelBreak(runtime, worker, soil) shouldBe true
                 soil.type shouldBe Material.AIR
+                val outline = outlines.getValue(soil.location)
+                verify(exactly = 1) { outline.remove() }
+                controller.handleChannelBreak(runtime, worker, soil) shouldBe false
             }
 
             dig(2)
@@ -81,7 +107,9 @@ class FarmChannelsLifecycleMockBukkitIntegrationTest : FunSpec({
             requireNotNull(runtime.state.specialIncident).active shouldBe setOf(0, 1)
             (3 until planned.points.size).forEach(::dig)
 
+            var flowSteps = 0
             while (requireNotNull(runtime.state.specialIncident).active.size < planned.points.size) {
+                (++flowSteps <= (planned.points.size - 2 + 15) / 16) shouldBe true
                 fixture.runDelayedTasks() shouldBe listOf(fixture.zone.specialIncidents.channelFlowIntervalTicks.toLong())
             }
             requireNotNull(runtime.state.specialIncident).points.forEach { point ->
@@ -89,6 +117,7 @@ class FarmChannelsLifecycleMockBukkitIntegrationTest : FunSpec({
             }
             fixture.runDelayedTasks() shouldBe listOf(fixture.zone.specialIncidents.channelCompletionDelayTicks.toLong())
             runtime.state.phase shouldBe FarmPhase.HARVESTING
+            runtime.state.contributors[worker.uniqueId] shouldBe planned.points.size - 1
             runtime.state.incidentType shouldBe null
             controller.ensure(runtime)
             fixture.world.entities.filterIsInstance<ItemDisplay>()

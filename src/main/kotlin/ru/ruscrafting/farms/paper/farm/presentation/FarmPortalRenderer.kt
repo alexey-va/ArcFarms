@@ -29,11 +29,13 @@ internal object FarmPortalRenderer {
     ): List<PacketBlockDisplay> {
         val raid = incident == FarmIncidentType.RIVAL_RAID
         val color = if (raid) RAID else DELIVERY
+        val frame = if (raid) raidFrame(style.width, style.height) else deliveryFrame(style.width, style.height)
         val block = (if (raid) Material.PEARLESCENT_FROGLIGHT else Material.SEA_LANTERN).createBlockData()
+        val wall = if (raid) block else Material.LIGHT_BLUE_STAINED_GLASS.createBlockData()
         val parts = mutableListOf<PacketBlockDisplay>()
         try {
-            for (beam in frame(style.width, style.height)) {
-                val part = displays.spawnBlock(at, block)
+            for (beam in frame) {
+                val part = displays.spawnBlock(at, if (beam.billboard == Display.Billboard.FIXED) wall else block)
                 parts += part
                 part.audienceGroup = viewers
                 part.billboard = beam.billboard
@@ -53,7 +55,27 @@ internal object FarmPortalRenderer {
 
     data class Beam(val pose: Transformation, val billboard: Display.Billboard)
 
-    fun frame(width: Float, height: Float): List<Beam> = buildList {
+    /** Transparent, non-colliding sides trace the exact entry square. Only the arrow turns to face the viewer. */
+    fun deliveryFrame(width: Float, height: Float): List<Beam> = buildList {
+        val half = width / 2
+        val wallHeight = minOf(.38f, height * .28f)
+        fun wall(x: Float, z: Float, dx: Float, dz: Float) {
+            add(Beam(Transformation(Vector3f(x, .015f, z), Quaternionf(),
+                Vector3f(dx, wallHeight, dz), Quaternionf()), Display.Billboard.FIXED))
+        }
+        wall(-half, -half, RIM, width)
+        wall(half - RIM, -half, RIM, width)
+        wall(-half + RIM, -half, width - RIM * 2, RIM)
+        wall(-half + RIM, half - RIM, width - RIM * 2, RIM)
+        val scale = minOf(1f, width * .7f, height * .4f)
+        val tip = minOf(1.3f, height * .4f)
+        for (pose in FarmGuidanceArrow.parts(scale)) {
+            add(Beam(Transformation(Vector3f(pose.translation).add(0f, tip, 0f), pose.leftRotation,
+                pose.scale, pose.rightRotation), Display.Billboard.VERTICAL))
+        }
+    }
+
+    fun raidFrame(width: Float, height: Float): List<Beam> = buildList {
         fun beam(center: Vector3f, size: Vector3f, billboard: Display.Billboard, angle: Float = 0f) {
             val rotation = Quaternionf().rotateZ(angle)
             val corner = rotation.transform(Vector3f(size).mul(-.5f)).add(center)

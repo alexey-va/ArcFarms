@@ -16,10 +16,12 @@ import io.mockk.verifyOrder
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Location
 import org.bukkit.Material
+import org.bukkit.NamespacedKey
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Horse
 import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerInteractEntityEvent
+import org.bukkit.persistence.PersistentDataType
 import ru.arc.config.Config
 import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PaperPacketDisplays
@@ -195,10 +197,14 @@ class ArcFarmsReloadMockBukkitIntegrationTest : FunSpec({
             service.onInteractEntity(mount)
             paper.performTicks(2)
             horse.passengers.singleOrNull() shouldBe participant
+            // MockBukkit does not retain Paper's item_model. Check the real ownership and selected slot.
+            val rifle = participant.inventory.itemInMainHand
+            rifle.type shouldBe Material.PAPER
             @Suppress("DEPRECATION")
-            participant.inventory.contents.any { item ->
-                item?.type == Material.PAPER && item.itemMeta.hasCustomModelData() && item.itemMeta.customModelData == 12_374
-            } shouldBe true
+            rifle.itemMeta.hasCustomModelData() shouldBe false
+            rifle.itemMeta.persistentDataContainer.get(
+                NamespacedKey(plugin, "farm_food_rifle_owner"), PersistentDataType.STRING,
+            ) shouldBe "communal_farm:${stateBefore.sequence}:${participant.uniqueId}"
 
             val horseId = horse.uniqueId
             val progressBefore = stateBefore.incidentProgress

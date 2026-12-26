@@ -110,6 +110,7 @@ internal class FarmCareController(
         displays = displays,
     )
     private val irrigation = FarmIrrigationController(settings, debug, audience, transitions)
+    private val covers = FarmStormCovers(displays, tasks, access)
     private val seederRig = FarmSeederRigManager(plugin, displays)
     private val seederWork = FarmSeederWork(FarmMachineBlockProcessor(ledger), presentation, locale, access, audience, transitions)
     private val entities = mutableMapOf<FarmCareEntityKey, MutableSet<UUID>>()
@@ -127,6 +128,20 @@ internal class FarmCareController(
 
     fun owns(entity: Entity): Boolean = moles.owns(entity) || scarecrows.owns(entity) ||
         entity.persistentDataContainer.has(zoneKey, PersistentDataType.STRING)
+    fun ownsMoleMarker(target: Entity) = target is Interaction && moles.owns(target)
+    fun inBurrow(player: Player) = moles.inside(player)
+    fun clickMoleMarker(player: Player, target: Interaction) = moles.interact(player, target)
+    fun leadingAnimal(runtime: FarmRuntime, player: Player) =
+        animalFollowers.any { (key, owner) -> key.zoneId == runtime.settings.id && owner == player.uniqueId }
+    fun availableAnimal(runtime: FarmRuntime, targetId: Int): Location? {
+        val key = FarmCareEntityKey(runtime.settings.id, targetId)
+        if (key in animalFollowers) return null
+        return entities[key].orEmpty().asSequence().mapNotNull(Bukkit::getEntity)
+            .filterIsInstance<Mob>().firstOrNull { it.isValid && !it.isDead }?.location
+    }
+    fun carryingScarecrow(runtime: FarmRuntime, player: Player) = scarecrows.carrying(runtime, player)
+    fun availableScarecrow(runtime: FarmRuntime, targetId: Int, player: Player) = scarecrows.available(runtime, targetId, player)
+
     fun identity(entity: Entity): FarmCareEntityIdentity? {
         val data = entity.persistentDataContainer
         val zoneId = data.get(zoneKey, PersistentDataType.STRING) ?: return null
@@ -220,7 +235,8 @@ internal class FarmCareController(
         runtime.state.careType != FarmCareType.DITCH_RESCUE || ditchWorld.restore(runtime)
 
     fun isAuthorizedTeleport(player: Player, destination: Location): Boolean =
-        seederRig.movingPassenger(player, destination) || ditchWorld.isAuthorizedTeleport(player, destination)
+        moles.isAuthorizedTeleport(player, destination) || seederRig.movingPassenger(player, destination) ||
+            ditchWorld.isAuthorizedTeleport(player, destination)
 
     fun cleanup(reason: String) {
         pendingStarts.values.forEach { it.completeExceptionally(CancellationException(reason)) }; pendingStarts.clear()
@@ -229,6 +245,7 @@ internal class FarmCareController(
         scarecrows.cleanup(reason)
         entityLookup.inAllWorlds().asSequence().filter(::owns).forEach(Entity::remove)
         seederRig.clearAll()
+        covers.clearAll()
         entities.clear()
         animalFollowers.clear()
         disease.clearAll()
@@ -387,9 +404,13 @@ internal class FarmCareController(
                     runtime.settings.pollinationCharges,
                 )
                 audience.sendActionBar(player, MessageKey.FARM_CARE_POLLEN_TAKEN)
-                if (target.complete) return
+                if (runtime.state.careTargets.any { it.role == role && it.complete }) {
+                    presentation.feedback(player, entity.location, role, false)
+                    return
+                }
             }
             FarmCareRole.FLOWER_PATCH -> {
+                if (target.complete) return
                 if (!pollenCharges.consume(player.uniqueId, runtime.settings.id, runtime.state.sequence)) {
                     audience.sendActionBar(player, MessageKey.FARM_CARE_POLLEN_REQUIRED)
                     return
@@ -432,6 +453,7 @@ internal class FarmCareController(
     }
 
     fun ensure(runtime: FarmRuntime) {
+        covers.reconcile(runtime)
         if (runtime.state.phase != FarmPhase.CARE) {
             scarecrows.ensure(runtime)
             if (entities.keys.any { it.zoneId == runtime.settings.id }) clear(runtime, "phase_inactive")
@@ -531,13 +553,14 @@ internal class FarmCareController(
         if (!shouldSpawnSeederRig(runtime.state.preparationReleased)) return removeEntities(key, "field_release_pending")
         val tracked = entities[key].orEmpty().mapNotNull(Bukkit::getEntity).filter(Entity::isValid)
         val expected = FarmCareEntityIdentity(key.zoneId, runtime.state.sequence, target.id, target.role)
+        val start = runtime.settings.seederStart ?: target.position
         val rig = seederRig.ensure(
             runtime, target, tracked.filter { identity(it) == expected },
             locale.render(MessageKey.FARM_CARE_SEEDER_NAME),
             mark = { entity -> mark(entity, runtime, target.id, target.role) },
             warn = { state.log(Level.WARNING, it) },
             spawned = { at -> debug.event("farm_seeder_spawned", "zone" to key.zoneId, "sequence" to expected.sequence,
-                "x" to at.x, "y" to at.y, "z" to at.z, "fallback" to (at.x != target.position.x || at.z != target.position.z)) },
+                "x" to at.x, "y" to at.y, "z" to at.z, "fallback" to (at.x != start.x || at.y != start.y || at.z != start.z)) },
         )
         val current = rig?.entities.orEmpty().mapTo(mutableSetOf(), Entity::getUniqueId)
         tracked.filter { it.uniqueId !in current && identity(it)?.zoneId == key.zoneId }.forEach(Entity::remove)
@@ -574,7 +597,7 @@ internal class FarmCareController(
 
     private fun ensureFarmCareTarget(runtime: FarmRuntime, target: FarmCareTarget) {
         val key = FarmCareEntityKey(runtime.settings.id, target.id)
-        val expected = if (target.role == FarmCareRole.ANIMAL) 1 else 2
+        val expected = if (target.role == FarmCareRole.ANIMAL || target.role == FarmCareRole.COVER_ANCHOR) 1 else 2
         val visual = runtime.settings.careVisuals.getValue(target.role)
         val active = entities[key].orEmpty().mapNotNull(Bukkit::getEntity).filter { entity ->
                 entity.isValid &&
@@ -583,8 +606,7 @@ internal class FarmCareController(
                 entity.persistentDataContainer.get(targetKey, PersistentDataType.INTEGER) == target.id &&
                 entity.persistentDataContainer.get(roleKey, PersistentDataType.STRING) == target.role.name
         }
-        val displayMatches = target.role == FarmCareRole.ANIMAL ||
-            active.filterIsInstance<ItemDisplay>().singleOrNull()?.let(visual::matches) == true
+        val displayMatches = visual.matches(target.role, active)
         if (active.size == expected && displayMatches) {
             if (target.role == FarmCareRole.ANIMAL) {
                 (active.singleOrNull() as? Mob)?.let { mob ->
@@ -640,35 +662,8 @@ internal class FarmCareController(
             debug.event("farm_care_animal_spawned", "zone" to runtime.settings.id, "target" to target.id, "entity" to typeName)
             return
         }
-        val stack = ItemStack(MaterialRules.material(visual.material))
-        if (visual.customModelData > 0) {
-            val meta = stack.itemMeta
-            meta.setCustomModelData(visual.customModelData)
-            stack.itemMeta = meta
-        }
-        val displayOffset = if (target.role == FarmCareRole.APPLE) runtime.settings.appleDisplayYOffset else visual.displayYOffset
-        val interactionOffset = if (target.role == FarmCareRole.APPLE) runtime.settings.appleInteractionYOffset else 0.05
-        val display = world.spawn(location.clone().add(0.0, displayOffset, 0.0), ItemDisplay::class.java) { entity ->
-            entity.setItemStack(stack)
-            entity.itemDisplayTransform = visual.displayTransform.bukkit
-            presentation.scale(
-                entity,
-                if (target.role == FarmCareRole.APPLE) runtime.settings.appleDisplayScale else visual.displayScale,
-            )
-            entity.viewRange = ru.ruscrafting.farms.paper.farm.FarmFieldPoiVisibility.fullField(runtime.settings.displayViewRange)
-            entity.isGlowing = true
-            entity.glowColorOverride = if (target.complete) FarmCarePresentation.SUCCESS_COLOR else presentation.color(target.role)
-            entity.isPersistent = false
-            mark(entity, runtime, target.id, target.role)
-        }
-        val interaction = world.spawn(location.clone().add(0.0, interactionOffset, 0.0), Interaction::class.java) { entity ->
-            entity.interactionWidth = if (target.role == FarmCareRole.COVER_ANCHOR) 1.45f else 1.15f
-            entity.interactionHeight = if (target.role == FarmCareRole.APPLE) 1.15f else 1.45f
-            entity.isResponsive = true
-            entity.isPersistent = false
-            mark(entity, runtime, target.id, target.role)
-        }
-        entities[key] = mutableSetOf(display.uniqueId, interaction.uniqueId)
+        entities[key] = visual.spawn(runtime, target, location, presentation) { mark(it, runtime, target.id, target.role) }
+            .mapTo(mutableSetOf(), Entity::getUniqueId)
         debug.event(
             "farm_care_target_spawned",
             "zone" to runtime.settings.id,
@@ -941,6 +936,7 @@ internal class FarmCareController(
         pendingStarts.remove(runtime.settings.id)?.completeExceptionally(CancellationException(reason))
         if (runtime.state.careType == FarmCareType.MOLES) moles.clear(runtime, reason)
         scarecrows.clear(runtime, reason)
+        covers.end(runtime)
         entities.keys.filter { it.zoneId == runtime.settings.id }.toList().forEach { removeEntities(it, reason) }
         pollenCharges.clear(runtime.settings.id, runtime.state.sequence)
         disease.clear(runtime.settings.id)

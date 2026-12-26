@@ -33,13 +33,14 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
+import ru.ruscrafting.farms.paper.farm.field.isDroughtBed
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
 import ru.ruscrafting.farms.paper.toFarmPlotPosition
 import java.util.UUID
 
 internal data class FarmWaterFlowStats(val activeFlows: Int, val trackedBlocks: Int)
 
-private data class DroughtGrowthRuntime(var startedAt: Long, var spawned: Int)
+private data class DroughtGrowthRuntime(val startedAt: Long, val restoredCount: Int)
 
 /** Owns the complete drought lifecycle: growth, temporary water, interactions and flow cleanup. */
 internal class FarmDroughtIncident(
@@ -82,29 +83,35 @@ internal class FarmDroughtIncident(
         val remaining = (runtime.state.incidentRequired - runtime.state.incidentProgress).coerceAtLeast(0)
         if (remaining == 0) return
         val previousPlots = runtime.state.droughtPlots
-        val validPlots = previousPlots.filterTo(linkedSetOf()) { position ->
-            positionBlock(position)?.let(FarmSurfacePolicy::isOutdoorBed) == true
+        val existing = linkedSetOf<FarmPlotPosition>()
+        for (position in previousPlots) {
+            val soil = positionBlock(position)
+            // An unloaded chunk says nothing about the bed. Reserve its slot without touching the world.
+            if (soil == null) {
+                existing += position
+                continue
+            }
+            if (!runtime.region.contains(soil.location) || !soil.isDroughtBed(runtime.settings.crops) ||
+                !FarmSurfacePolicy.isOutdoorBed(soil)
+            ) continue
+            existing += position
+            dry(soil)
+            val above = soil.getRelative(org.bukkit.block.BlockFace.UP)
+            if (!above.type.isAir && above.type != Material.WATER) above.setType(Material.AIR, false)
         }
-        if (validPlots != previousPlots) {
-            runtime.state = runtime.state.copy(droughtPlots = validPlots)
+        if (existing != previousPlots) {
+            runtime.state = runtime.state.copy(droughtPlots = existing)
             state.persistAsync()
             debug.event(
                 "farm_drought_covered_plots_removed",
                 "zone" to runtime.settings.id,
-                "removed" to previousPlots.size - validPlots.size,
+                "removed" to previousPlots.size - existing.size,
             )
-        }
-        validPlots.forEach { position ->
-            positionBlock(position)?.let { soil ->
-                dry(soil)
-                soil.getRelative(org.bukkit.block.BlockFace.UP).setType(Material.AIR, false)
-            }
         }
         val now = clock()
         val runtimeGrowth = growth.getOrPut(runtime.settings.id) {
-            DroughtGrowthRuntime(now, runtime.state.incidentProgress + runtime.state.droughtPlots.size)
+            DroughtGrowthRuntime(now, runtime.state.incidentProgress + previousPlots.size)
         }
-        runtimeGrowth.spawned = maxOf(runtimeGrowth.spawned, runtime.state.incidentProgress + runtime.state.droughtPlots.size)
         val spawnLimit = FarmIncidentPlanner.droughtSpawnLimit(
             required = runtime.state.incidentRequired,
             initial = runtime.settings.droughtInitialBeds.coerceAtMost(runtime.state.incidentRequired),
@@ -113,21 +120,26 @@ internal class FarmDroughtIncident(
             startedAt = runtimeGrowth.startedAt,
             now = now,
         )
-        val requested = (spawnLimit - runtimeGrowth.spawned).coerceAtLeast(0).coerceAtMost(remaining)
+        // A replaced bed frees a slot, even in the final wave. On reload retain the already opened slots.
+        val spawned = runtime.state.incidentProgress + existing.size
+        val limit = maxOf(spawnLimit, runtimeGrowth.restoredCount).coerceAtMost(runtime.state.incidentRequired)
+        val requested = (limit - spawned).coerceAtLeast(0)
         if (requested == 0) return
-        val existing = validPlots
         val candidates = beds.discover(runtime).filter { position ->
+            if (position in existing || position in runtime.state.droughtDamagedPlots) return@filter false
             val soil = positionBlock(position) ?: return@filter false
-            soil.type in FARM_SOIL_TYPES && (position !in runtime.state.droughtDamagedPlots || position in existing)
+            runtime.region.contains(soil.location) && soil.isDroughtBed(runtime.settings.crops) &&
+                FarmSurfacePolicy.isOutdoorBed(soil)
         }
         if (candidates.isEmpty()) return
-        val desiredActive = (existing.size + requested).coerceAtMost(candidates.size).coerceAtMost(MAX_ACTIVE_DROUGHT_BEDS)
+        val desiredActive = (existing.size + minOf(requested, candidates.size)).coerceAtMost(MAX_ACTIVE_DROUGHT_BEDS)
         val selected = FarmIncidentPlanner.growDroughtPatches(
             candidates = candidates + existing,
             existing = existing,
             targetSize = desiredActive,
             patchCount = runtime.settings.droughtPatches,
             selectionIndex = runtime.state.placementSequence * 37L,
+            previouslyDry = runtime.state.droughtDamagedPlots,
         )
         val targets = selected - existing
         val targetSoils = targets.mapNotNull(::positionBlock)
@@ -140,7 +152,6 @@ internal class FarmDroughtIncident(
             droughtPlots = existing + targets,
             droughtDamagedPlots = runtime.state.droughtDamagedPlots + targets,
         )
-        runtimeGrowth.spawned += targets.size
         state.persistAsync()
         debug.event(
             "farm_drought_patch_grown",
@@ -148,8 +159,8 @@ internal class FarmDroughtIncident(
             "sequence" to runtime.state.sequence,
             "added" to targets.size,
             "active" to runtime.state.droughtPlots.size,
-            "spawned" to runtimeGrowth.spawned,
-            "limit" to spawnLimit,
+            "spawned" to spawned + targets.size,
+            "limit" to limit,
         )
         if (targets.size < requested && access.allowInteraction("farm-care-missing:${runtime.settings.id}", 10_000L)) {
             debug.event(
@@ -173,16 +184,16 @@ internal class FarmDroughtIncident(
             else -> null
         }
         val player = event.player
-        val source = if (player.inventory.itemInMainHand.type == Material.WATER_BUCKET) {
-            findSource(runtime, clicked, event.blockFace)
-        } else null
+        val bucket = player.inventory.itemInMainHand.type == Material.WATER_BUCKET
+        val loaded = if (bucket) runtime.state.droughtPlots.filter { positionBlock(it) != null } else emptyList()
+        val source = if (loaded.isNotEmpty()) findSource(runtime, clicked, event.blockFace, loaded) else null
         if (source != null) {
             event.isCancelled = true
             if (!access.hasAccess(player, runtime.settings.permission)) {
                 audience.sendChat(player, MessageKey.ZONE_LOCKED)
                 return true
             }
-            pour(runtime, source, player)
+            pour(runtime, source, player, loaded)
             return true
         }
         if (player.inventory.itemInMainHand.type == Material.WATER_BUCKET) {
@@ -281,19 +292,22 @@ internal class FarmDroughtIncident(
         }
     }
 
-    private fun findSource(runtime: FarmRuntime, clicked: Block, face: org.bukkit.block.BlockFace): Block? = listOf(
+    private fun findSource(
+        runtime: FarmRuntime, clicked: Block, face: org.bukkit.block.BlockFace, loaded: List<FarmPlotPosition>,
+    ): Block? = listOf(
         clicked,
         clicked.getRelative(face),
         clicked.getRelative(org.bukkit.block.BlockFace.UP),
         clicked.getRelative(face).getRelative(org.bukkit.block.BlockFace.UP),
     ).distinctBy { Triple(it.x, it.y, it.z) }.firstOrNull { source ->
-        runtime.region.contains(source.location) && source.isReplaceable && source.type != Material.WATER &&
+        source.world.isChunkLoaded(source.x shr 4, source.z shr 4) &&
+            runtime.region.contains(source.location) && source.isReplaceable && source.type != Material.WATER &&
             FarmWaterPlanner.canPlace(
-                source.toFarmPlotPosition(), runtime.state.droughtPlots, runtime.settings.droughtWaterRadius,
+                source.toFarmPlotPosition(), loaded, runtime.settings.droughtWaterRadius,
             )
     }
 
-    private fun pour(runtime: FarmRuntime, source: Block, player: Player) {
+    private fun pour(runtime: FarmRuntime, source: Block, player: Player, loaded: List<FarmPlotPosition>) {
         val waterRadius = runtime.settings.droughtWaterRadius
         val settleTicks = runtime.settings.droughtWaterSettleTicks
         val flowId = nextFlowId++
@@ -347,7 +361,7 @@ internal class FarmDroughtIncident(
         }
         source.setType(Material.WATER, true)
         val droughtBefore = runtime.state.droughtPlots
-        val reached = FarmWaterPlanner.reachedPlotsWithinRadius(sourcePosition, droughtBefore, waterRadius)
+        val reached = FarmWaterPlanner.reachedPlotsWithinRadius(sourcePosition, loaded, waterRadius)
         reached.forEach { position -> positionBlock(position)?.let(::wet) }
         val completedPatches = FarmWaterPlanner.completedPatchCount(droughtBefore, reached)
         if (runtime.state.orderId in runtime.orders && reached.isNotEmpty()) {
@@ -414,8 +428,9 @@ internal class FarmDroughtIncident(
 
     private inline fun forBlocksAround(source: Block, radius: Int, action: (Block) -> Unit) {
         for (x in source.x - radius..source.x + radius) {
-            for (y in source.y - 1..source.y + 2) {
-                for (z in source.z - radius..source.z + radius) action(source.world.getBlockAt(x, y, z))
+            for (z in source.z - radius..source.z + radius) {
+                if (!source.world.isChunkLoaded(x shr 4, z shr 4)) continue
+                for (y in source.y - 1..source.y + 2) action(source.world.getBlockAt(x, y, z))
             }
         }
     }

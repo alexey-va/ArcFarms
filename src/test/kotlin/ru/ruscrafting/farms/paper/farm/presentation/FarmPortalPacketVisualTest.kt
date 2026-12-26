@@ -50,7 +50,7 @@ class FarmPortalPacketVisualTest : FunSpec({
 
     test("threshold follows the actual square hitbox and leaves a clear opening on all sides") {
         for ((width, height) in listOf(1f to 1f, 3.6f to 3.2f, 8f to 8f)) {
-            val parts = FarmPortalRenderer.frame(width, height)
+            val parts = FarmPortalRenderer.raidFrame(width, height)
             val floor = parts.filter { it.billboard == Display.Billboard.FIXED }
             val arch = parts.filter { it.billboard == Display.Billboard.VERTICAL }
             floor.size shouldBe 4
@@ -67,6 +67,26 @@ class FarmPortalPacketVisualTest : FunSpec({
                     if (facing == Display.Billboard.VERTICAL && corner.y < height * .6f) {
                         (kotlin.math.abs(corner.x) > width / 3) shouldBe true
                     }
+                }
+            }
+        }
+    }
+
+    test("delivery traces the entry square with low walls and a free-standing arrow below the caption") {
+        for ((width, height) in listOf(1f to 1f, 3.6f to 3.2f, 8f to 8f)) {
+            val parts = FarmPortalRenderer.deliveryFrame(width, height)
+            val walls = parts.filter { it.billboard == Display.Billboard.FIXED }
+            walls.size shouldBe 4
+            walls.count { it.pose.scale.z == width } shouldBe 2
+            walls.count { it.pose.scale.x == width - .2f } shouldBe 2
+            (parts.size - walls.size) shouldBe 3
+            for ((pose, facing) in parts) {
+                for (x in 0..1) for (y in 0..1) for (z in 0..1) {
+                    val point = Vector3f(x.toFloat(), y.toFloat(), z.toFloat()).mul(pose.scale)
+                        .rotate(pose.leftRotation).add(pose.translation)
+                    (kotlin.math.abs(point.x) <= width / 2 + .0001f && kotlin.math.abs(point.z) <= width / 2 + .0001f) shouldBe true
+                    if (facing == Display.Billboard.FIXED) (point.y in 0f..0.4f) shouldBe true
+                    else (point.y > .39f && point.y < height) shouldBe true
                 }
             }
         }
@@ -111,7 +131,7 @@ class FarmPortalPacketVisualTest : FunSpec({
                 fixture.world.entities.single(owner::owns).uniqueId shouldBe portal.uniqueId
                 portal.interactionWidth shouldBe style.width
                 portal.interactionHeight shouldBe style.height
-                parts.size shouldBe before + 9
+                parts.size shouldBe before + (if (runtime.state.incidentType == FarmIncidentType.FOOD_DELIVERY) 7 else 9)
                 parts.drop(before).forEach { part ->
                     part.location shouldBe Location(fixture.world, 12.5, 65.0, 12.5)
                     verify(exactly = 1) {

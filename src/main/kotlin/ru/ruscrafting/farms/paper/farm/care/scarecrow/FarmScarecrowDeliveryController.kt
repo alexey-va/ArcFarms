@@ -73,6 +73,12 @@ internal class FarmScarecrowDeliveryController(
 
     fun owns(entity: Entity): Boolean = entity.persistentDataContainer.has(zoneKey, PersistentDataType.STRING)
 
+    fun carrying(runtime: FarmRuntime, player: Player) =
+        carriers.any { (key, owner) -> key.zoneId == runtime.settings.id && owner == player.uniqueId }
+
+    fun available(runtime: FarmRuntime, targetId: Int, player: Player) =
+        carriers[ScarecrowKey(runtime.settings.id, targetId)]?.let { it == player.uniqueId } ?: true
+
     fun interact(player: Player, entity: Entity): Boolean {
         if (!owns(entity)) return false
         val zoneId = entity.persistentDataContainer.get(zoneKey, PersistentDataType.STRING) ?: return true

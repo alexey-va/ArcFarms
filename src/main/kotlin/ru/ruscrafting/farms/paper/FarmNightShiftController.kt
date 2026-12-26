@@ -89,10 +89,10 @@ internal class FarmNightShiftController(
         particles: Boolean,
     ): FarmNightShiftSyncResult {
         reconcileLifecycle(zoneId, sequence, region)
+        syncPlayerTime(zoneId, players, playerTime, settings.nightTimeTransitionSeconds)
         if (players.isEmpty() || anchors.isEmpty()) {
             return FarmNightShiftSyncResult(0, 0, clearPatrols(zoneId))
         }
-        syncPlayerTime(zoneId, players, playerTime, settings.nightTimeTransitionSeconds)
         val safeZone = ReceivingSafeZone(
             receiving.world,
             receiving.x,
@@ -348,6 +348,7 @@ internal class FarmNightShiftController(
         playerTimes.filterValues { it.zoneId == zoneId }.filterKeys { it !in expected }.values.forEach {
             it.returning = true
         }
+        if (players.isEmpty()) return
         val maximumStep = FarmPlayerTimeTransition.maximumStep(transitionSeconds, updatesPerSecond = 20)
         players.forEach { player ->
             val existing = playerTimes[player.uniqueId]

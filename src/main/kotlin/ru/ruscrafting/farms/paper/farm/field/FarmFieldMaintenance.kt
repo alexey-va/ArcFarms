@@ -8,6 +8,7 @@ import org.bukkit.block.data.type.Farmland
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmChannelOwnership
+import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmShiftState
@@ -19,6 +20,7 @@ import ru.ruscrafting.farms.paper.ManagedFarmBlockRecord
 import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.block
 import ru.ruscrafting.farms.paper.farm.care.FarmDitchLayout
+import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
 import ru.ruscrafting.farms.paper.restoreTemporaryBlocksAsync
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
@@ -27,6 +29,12 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.logging.Level
+
+/** Flowing water can temporarily cover an owned drought bed. Never clear a replacement block. */
+internal fun Block.isDroughtBed(crops: Set<String>): Boolean {
+    val above = getRelative(BlockFace.UP).type
+    return type in FARM_SOIL_TYPES && (above == Material.WATER || FarmBlockPolicy.isOpenBedContent(above, crops))
+}
 
 /** Coalesces periodic hydration/crop repair and keeps each native pass within the shared queue. */
 internal class FarmFieldMaintenance(
@@ -42,7 +50,8 @@ internal class FarmFieldMaintenance(
         val pests = state.pestDamagedCrops.mapTo(hashSetOf()) { it.position }
         val special = state.specialDamagedCrops.mapTo(hashSetOf()) { it.position }
         val flowed = FarmChannelOwnership.flowedPlots(state)
-        val dug = FarmChannelOwnership.dugPlots(state)
+        val channel = if (state.phase == FarmPhase.INCIDENT && state.incidentType == FarmIncidentType.CHANNELS)
+            state.specialIncident?.points.orEmpty().mapTo(hashSetOf()) { it.channelSoil() } else emptySet()
         val moles = targets(FarmCareType.MOLES, FarmCareRole.MOLE_MOUND, -1)
         val ditches = if (state.phase == FarmPhase.CARE && state.careType == FarmCareType.DITCH_RESCUE)
             FarmDitchLayout.surfacePositions(state) else emptySet()
@@ -178,17 +187,24 @@ internal class FarmFieldMaintenance(
                 ledger.restoreTemporaryRemovals(listOf(soil), record.temporaryMutation)
             return false
         }
-        if (position in view.flowed) { if (soil.type != Material.WATER) soil.setType(Material.WATER, false); return false }
-        if (position in view.dug || position in view.moles) return false
+        if (position in view.flowed) {
+            if (position in view.special && soil.type != Material.WATER && soil.isChannelBed()) {
+                soil.setType(Material.WATER, false)
+            }
+            return false
+        }
+        // Keep intact plugs dry and leave unresolved damage to the recovery owner, even after the phase changes.
+        if (position in view.channel || position in view.special || position in view.moles) return false
         if (!view.controlled(position) && !FarmBlockPolicy.isRecoverableIndexedBed(
                 soil.type, soil.getRelative(BlockFace.UP).type, crops)) return true
         if (position in source.droughtPlots) {
+            if (!soil.isDroughtBed(crops) || !FarmSurfacePolicy.isOutdoorBed(soil)) return false
             if (soil.type != Material.DIRT) soil.setType(Material.DIRT, false)
             val above = soil.getRelative(BlockFace.UP)
             if (!above.type.isAir && (above.type != Material.WATER || !activeWater)) above.setType(Material.AIR, false)
             return false
         }
-        if (position in irrigationDry || position in view.disease) return false
+        if (position in source.droughtDamagedPlots || position in irrigationDry || position in view.disease) return false
         if (record?.indexed == true && !view.controlled(position)) {
             wet(soil)
             val above = soil.getRelative(BlockFace.UP)

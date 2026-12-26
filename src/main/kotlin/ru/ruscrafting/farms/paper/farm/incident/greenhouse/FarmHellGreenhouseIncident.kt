@@ -247,7 +247,20 @@ internal class FarmHellGreenhouseIncident(
             location.blockZ in center.blockZ - FarmHellRiftRoom.HALF_LENGTH..center.blockZ + FarmHellRiftRoom.HALF_LENGTH && location.blockY in center.blockY - 1..center.blockY + FarmHellRiftRoom.CEILING
     }
 
-    /** Called by the existing supervised per-tick visual loop; no scheduler is owned here. */
+    /** Saved plantations must release every explorer before their room or shift state is reclaimed. */
+    fun retireLegacy(runtime: FarmRuntime) {
+        if (!active(runtime)) {
+            // A returning explorer can still have a receipt after the shift has moved on.
+            expedition.evacuate(runtime.settings.id)
+            return
+        }
+        activeRuntimes[runtime.settings.id] = runtime
+        val saved = runtime.state
+        if (!clear(runtime) || runtime.state !== saved) return
+        transitions.apply(runtime, FarmShiftEngine.skipUnavailableIncident(saved, FarmIncidentType.HELL_GREENHOUSE), null)
+        state.persistAsync()
+    }
+
     fun update(runtime: FarmRuntime) {
         if (!active(runtime)) { clear(runtime); reportedPauses.remove(runtime.settings.id); return }
         activeRuntimes[runtime.settings.id] = runtime
@@ -409,11 +422,15 @@ internal class FarmHellGreenhouseIncident(
     }
     fun reconcileLoaded(runtimes: Collection<FarmRuntime>) {
         runtimes.forEach { activeRuntimes[it.settings.id] = it }
-        rooms.reconcileLoaded { zone, sequence -> runtimes.any { it.settings.id == zone && it.state.sequence == sequence && active(it) && it.state.hellGreenhouse?.layoutVersion == FarmHellRiftRoom.LAYOUT_VERSION } }
+        rooms.reconcileLoaded { zone, sequence -> ownsRoom(runtimes, zone, sequence) }
     }
     fun onChunkLoad(chunk: Chunk, runtimes: Collection<FarmRuntime>) = rooms.onChunkLoad(chunk) { zone, sequence ->
-        runtimes.any { it.settings.id == zone && it.state.sequence == sequence && active(it) && it.state.hellGreenhouse?.layoutVersion == FarmHellRiftRoom.LAYOUT_VERSION }
+        ownsRoom(runtimes, zone, sequence)
     }
+
+    // Even an obsolete layout must keep its journal until evacuation succeeds.
+    private fun ownsRoom(runtimes: Collection<FarmRuntime>, zone: String, sequence: Long) =
+        runtimes.any { it.settings.id == zone && it.state.sequence == sequence && active(it) }
 
     private fun updateInstructions(runtime: FarmRuntime, participants: List<Player>) {
         val plantation = runtime.state.hellGreenhouse ?: return
@@ -429,7 +446,9 @@ internal class FarmHellGreenhouseIncident(
     }
 
     private fun evacuate(runtime: FarmRuntime): Boolean {
-        var safe = expedition.evacuate(runtime.settings.id)
+        // Do not immediately teleport the same player a second time via the coordinate fallback.
+        if (!expedition.evacuate(runtime.settings.id)) return false
+        var safe = true
         val entrance = runtime.state.hellGreenhouse?.entrance
         if (entrance != null) runtime.region.world.players.filter { inside(runtime, it) }.forEach {
             if (!expedition.returnToSurface(it, runtime, entrance)) safe = false
@@ -437,17 +456,20 @@ internal class FarmHellGreenhouseIncident(
         return safe
     }
 
-    fun clear(runtime: FarmRuntime) {
-        pendingInitializations.remove(runtime.settings.id)?.complete(false)
+    fun clear(runtime: FarmRuntime): Boolean {
         val sequence = clocks[runtime.settings.id]?.sequence ?: runtime.state.sequence
-        if (!evacuate(runtime)) return
+        if (!evacuate(runtime)) return false
+        pendingInitializations.remove(runtime.settings.id)?.complete(false)
         clocks.remove(runtime.settings.id)
         entrances.remove(runtime.settings.id)?.forEach(Entity::remove)
         scene.clear(runtime.settings.id)
-        if (restoreRequested.put(runtime.settings.id, sequence) != sequence) {
+        if (restoreRequested[runtime.settings.id] != sequence) {
             rooms.beginRestore(runtime.region.world, runtime.settings.id, sequence)
+            restoreRequested[runtime.settings.id] = sequence
         }
+        return true
     }
+
     fun cleanup() {
         // A lifecycle boundary is not a failed placement: do not advance the saved incident.
         pendingInitializations.values.forEach { it.cancel(false) }

@@ -139,6 +139,59 @@ class FarmSupplyControllerMockBukkitTest : FunSpec({
         } shouldBe 2
     }
 
+    test("water cannon is selected on issue only and a player can switch away in Creative or Survival") {
+        val controller = controller(plugin)
+        val runtime = runtime(world)
+        runtime.state = runtime.state.copy(phase = FarmPhase.INCIDENT, incidentType = FarmIncidentType.BARN_FIRE)
+        val supplies = runtime.settings.supplies
+        every { supplies.fireEquipmentMaterial } returns "PAPER"
+        every { supplies.fireEquipmentCustomModelData } returns 2_100_007
+        val model = "arc:event_sights/vepr_12_hip"
+        every { supplies.fireEquipmentItemModel } returns model
+        for (mode in listOf(org.bukkit.GameMode.CREATIVE, org.bukkit.GameMode.SURVIVAL)) {
+            player.gameMode = mode
+            player.inventory.heldItemSlot = 4
+            player.inventory.setItem(4, ItemStack(Material.DIAMOND, 3))
+            controller.ensureRequired(runtime, player) shouldBe true
+            val cannon = player.inventory.itemInMainHand
+            controller.isServiceItem(cannon, FarmSupplyKind.FIRE) shouldBe true
+            cannon.itemMeta.customModelData shouldBe 2_100_007
+            cannon.itemMeta.itemModel.toString() shouldBe model
+            player.inventory.getItem(4) shouldBe ItemStack(Material.DIAMOND, 3)
+            player.inventory.heldItemSlot = 4
+            controller.ensureRequired(runtime, player) shouldBe true
+            player.inventory.heldItemSlot shouldBe 4
+            cannon.editMeta { it.setCustomModelData(2_100_009) }
+            player.inventory.setItem(0, cannon)
+            controller.ensureRequired(runtime, player) shouldBe true
+            player.inventory.itemInMainHand.itemMeta.customModelData shouldBe 2_100_007
+            player.inventory.storageContents.count { controller.isServiceItem(it) } shouldBe 1
+            controller.removeServiceItems(player, runtime.settings.id, "left_zone")
+            player.inventory.storageContents.none { controller.isServiceItem(it) } shouldBe true
+            player.inventory.getItem(4) shouldBe ItemStack(Material.DIAMOND, 3)
+        }
+    }
+
+    test("a full bag retries the cannon when one storage slot opens without deleting personal gear") {
+        val controller = controller(plugin)
+        val runtime = runtime(world)
+        runtime.state = runtime.state.copy(phase = FarmPhase.INCIDENT, incidentType = FarmIncidentType.BARN_FIRE)
+        player.inventory.heldItemSlot = 4
+        repeat(player.inventory.storageContents.size) { player.inventory.setItem(it, ItemStack(Material.STONE, it + 1)) }
+        val before = player.inventory.storageContents.map { it?.clone() }
+        controller.ensureRequired(runtime, player) shouldBe false
+        player.inventory.storageContents.toList() shouldBe before
+        player.inventory.setItem(13, null)
+        controller.ensureRequired(runtime, player) shouldBe true
+        controller.isServiceItem(player.inventory.itemInMainHand, FarmSupplyKind.FIRE) shouldBe true
+        player.inventory.getItem(13) shouldBe before[4]
+        runtime.state = runtime.state.copy(phase = FarmPhase.HARVESTING, incidentType = null)
+        controller.ensureRequired(runtime, player) shouldBe true
+        player.inventory.itemInMainHand.type shouldBe Material.AIR
+        player.inventory.storageContents.filterNotNull().map { it.amount }.sorted() shouldBe
+            before.filterIndexed { index, _ -> index != 13 }.map { it!!.amount }
+    }
+
     test("reconcile removes obsolete farm equipment from storage, offhand, cursor, and open top inventory") {
         val controller = controller(plugin)
         val runtime = runtime(world)

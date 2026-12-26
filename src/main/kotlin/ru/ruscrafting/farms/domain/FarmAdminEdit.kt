@@ -63,10 +63,12 @@ object FarmAdminEdit {
 
         val tilled = state.tilledPlots - plots
         val planted = state.plantedPlots - plots
-        val careTargets = state.careTargets.filterNot { it.id in targetIds }
-        val careAvailable = careTargets.sumOf(FarmCareTarget::required)
+        val remaining = state.careTargets.filterNot { it.id in targetIds }
+        val removedHive = state.careTargets.any { it.role == FarmCareRole.HIVE && it.id in targetIds }
+        val careTargets = if (removedHive) FarmCarePlanner.preserveProgress(state.careTargets, remaining) else remaining
+        val careAvailable = FarmCarePlanner.required(careTargets)
         val careGoal = state.careGoal?.coerceAtMost(careAvailable)?.takeIf { it > 0 }
-        val careComplete = careTargets.isEmpty() ||
+        val careComplete = careTargets.isEmpty() || (removedHive && careTargets.none { it.role == FarmCareRole.HIVE }) ||
             careTargets.sumOf(FarmCareTarget::progress) >= (careGoal ?: careAvailable)
         val specialPlots = state.specialIncident?.plots.orEmpty().filterNot(plots::contains)
         val specialDamage = state.specialDamagedCrops.filterNot { it.position in plots }

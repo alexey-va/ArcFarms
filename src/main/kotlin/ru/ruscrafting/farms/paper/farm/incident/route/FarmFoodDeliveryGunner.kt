@@ -29,7 +29,7 @@ import java.util.UUID
 /** Cooperative cart seat, temporary rifle and bounded hitscan visuals. */
 internal class FarmFoodDeliveryGunner(
     plugin: Plugin,
-    locale: ArcFarmsLocale,
+    private val locale: ArcFarmsLocale,
     private val settings: () -> ArcFarmsConfig,
     private val debug: ArcFarmsDebug,
     private val audience: WorksiteAudiencePort,
@@ -37,7 +37,6 @@ internal class FarmFoodDeliveryGunner(
     private val entityRayTrace: FarmEntityRayTrace,
 ) {
     private val gear = FarmFoodDeliveryGear(plugin, locale, debug)
-    private val shotAt = mutableMapOf<UUID, Long>()
     private val inventoryWarningAt = mutableMapOf<UUID, Long>()
     private val pendingRemounts = mutableSetOf<UUID>()
 
@@ -157,7 +156,13 @@ internal class FarmFoodDeliveryGunner(
     }
 
     fun render(runtime: FarmRuntime, session: FarmFoodDeliverySession, cart: Location) {
-        if (!settings().particles || cart.world.gameTime % TRAIL_INTERVAL_TICKS != 0L) return
+        val tick = cart.world.gameTime
+        for ((id, rifle) in session.rifles) {
+            if (!rifle.animating) continue
+            val player = Bukkit.getPlayer(id) ?: continue
+            if (player.world === cart.world) present(player, runtime, session, rifle, tick)
+        }
+        if (!settings().particles || tick % TRAIL_INTERVAL_TICKS != 0L) return
         val gunner = session.gunnerId?.let(Bukkit::getPlayer)
         if (gunner == null || !gear.isHolding(gunner, runtime.settings.id, session.sequence)) {
             session.gunnerTrail.clear()
@@ -239,17 +244,18 @@ internal class FarmFoodDeliveryGunner(
         session.escortIds.clear()
         session.ambushCrewIds.clear()
         session.gunnerTrail.clear()
+        session.rifles.clear()
     }
 
     fun cleanup(reason: String) {
         Bukkit.getOnlinePlayers().forEach { gear.remove(it, reason = reason) }
-        shotAt.clear()
         inventoryWarningAt.clear()
         pendingRemounts.clear()
     }
 
     private fun equip(player: Player, runtime: FarmRuntime, session: FarmFoodDeliverySession): Boolean {
-        if (gear.give(player, runtime.settings.id, session.sequence, runtime.settings.routeDelivery)) {
+        val pose = session.rifles[player.uniqueId]?.model ?: FarmDeliveryRifle.HIP
+        if (gear.give(player, runtime.settings.id, session.sequence, runtime.settings.routeDelivery, pose)) {
             inventoryWarningAt.remove(player.uniqueId)
             return true
         }
@@ -263,7 +269,6 @@ internal class FarmFoodDeliveryGunner(
     }
 
     private fun clearTracking(playerId: UUID) {
-        shotAt.remove(playerId)
         inventoryWarningAt.remove(playerId)
         pendingRemounts.remove(playerId)
     }
@@ -271,39 +276,53 @@ internal class FarmFoodDeliveryGunner(
     private fun fire(player: Player, runtime: FarmRuntime, session: FarmFoodDeliverySession) {
         val config = runtime.settings.routeDelivery
         val nowTick = player.world.gameTime
-        val previous = shotAt[player.uniqueId] ?: Long.MIN_VALUE / 2
-        if (nowTick - previous < config.rifleCooldownTicks) return
-        shotAt[player.uniqueId] = nowTick
+        val rifle = session.rifles.getOrPut(player.uniqueId, ::FarmDeliveryRifle)
+        if (!rifle.shoot(nowTick, config.rifleCooldownTicks)) return
+        present(player, runtime, session, rifle, nowTick)
         val start = player.eyeLocation.clone().add(player.eyeLocation.direction.multiply(0.55))
         val direction = player.eyeLocation.direction.normalize()
         val hit = entityRayTrace.trace(start, direction, config.rifleRange, config.rifleRaySize) { entity ->
             entity.uniqueId in session.monsterIds && entity.isValid && !entity.isDead
         }
         val end = hit?.hitPosition?.toLocation(player.world) ?: start.clone().add(direction.clone().multiply(config.rifleRange))
-        renderShot(start, end)
-        player.world.playSound(start, Sound.ENTITY_FIREWORK_ROCKET_BLAST, 0.85f, 0.65f)
+        val effects = settings()
+        FarmDeliveryRifleEffects.shot(player, end, effects)
         val target = hit?.hitEntity as? Mob ?: return
+        val before = target.health + target.absorptionAmount
         target.damage(config.rifleDamage, player)
-        target.world.spawnParticle(Particle.CRIT, target.location.add(0.0, target.height * 0.55, 0.0), 12, 0.25, 0.25, 0.25, 0.08)
-        player.playSound(player.location, Sound.ENTITY_ARROW_HIT_PLAYER, 0.75f, 1.25f)
+        if (!target.isDead && target.health + target.absorptionAmount >= before) return
+        if (effects.particles) target.world.spawnParticle(Particle.CRIT, end, 6, .08, .08, .08, .08)
+        if (effects.sounds) player.playSound(player.location, Sound.ENTITY_ARROW_HIT_PLAYER, .75f, 1.25f)
     }
 
-    private fun renderShot(start: Location, end: Location) {
-        val delta = end.toVector().subtract(start.toVector())
-        val length = delta.length()
-        if (length <= 0.01) return
-        val step = delta.normalize().multiply(PARTICLE_SPACING)
-        val cursor = start.clone()
-        repeat((length / PARTICLE_SPACING).toInt().coerceAtMost(MAX_PARTICLES)) {
-            cursor.world.spawnParticle(Particle.ELECTRIC_SPARK, cursor, 1, 0.0, 0.0, 0.0, 0.0)
-            cursor.add(step)
+    private fun present(
+        player: Player,
+        runtime: FarmRuntime,
+        session: FarmFoodDeliverySession,
+        rifle: FarmDeliveryRifle,
+        tick: Long,
+    ) {
+        val frame = rifle.sample(tick) ?: return
+        val zoneId = runtime.settings.id
+        if (!gear.isHolding(player, zoneId, session.sequence)) return
+        if (runtime.settings.routeDelivery.rifleItemModel == FarmDeliveryRifle.HIP) {
+            gear.pose(player, zoneId, session.sequence, frame.model)
+        }
+        if (frame.accent != null && settings().sounds) FarmDeliveryRifleEffects.accent(player, frame.accent)
+        if (frame.showCount) {
+            audience.sendActionBar(player, MessageKey.FARM_ROUTE_RIFLE_AMMO, mapOf(
+                "done" to locale.text(rifle.loaded), "total" to locale.text(FarmDeliveryRifle.CAPACITY),
+            ))
+        } else if (frame.reloadStep != null) {
+            audience.sendActionBar(player, MessageKey.FARM_ROUTE_RIFLE_RELOADING, mapOf(
+                "progress" to locale.text("■".repeat(frame.reloadStep)),
+                "remaining" to locale.text("■".repeat(FarmDeliveryRifle.CAPACITY - frame.reloadStep)),
+            ))
         }
     }
 
     private companion object {
         const val INVENTORY_WARNING_INTERVAL_TICKS = 60L
-        const val PARTICLE_SPACING = 1.2
-        const val MAX_PARTICLES = 72
         const val TRAIL_POINT_DISTANCE_SQUARED = 0.16
         const val TRAIL_INTERVAL_TICKS = 2L
     }

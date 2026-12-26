@@ -370,7 +370,7 @@ admin:
     travel: '<gray>точная точка межсерверного телепорта при выборе фермы в меню</gray>'
     hive: '<gray>улей, где берут пыльцу; без точки используется найденный или временный улей</gray>'
     irrigation: '<gray>ориентир зоны полива; вентили распределяются по грядкам</gray>'
-    covers: '<gray>ориентир начальной стороны; крепления остаются по углам поля</gray>'
+    covers: '<gray>ориентир начальной стороны; колышки остаются по краям поля</gray>'
     scarecrows: '<gray>ориентир начальной стороны; пугала распределяются по полю</gray>'
     pen: '<gray>хлев для животных; если не задан, используется приёмка</gray>'
     perk_vendor: '<gray>фермер, у которого тратятся недельные очки на временные усиления</gray>'
@@ -399,7 +399,7 @@ admin:
     weeds: '<white>корневые сорняки</white>'
     irrigation: '<white>ремонт полива</white>'
     pollination: '<white>опыление</white>'
-    covers: '<white>штормовые укрытия</white>'
+    covers: '<white>штормовой тент</white>'
     scarecrows: '<white>ремонт пугал</white>'
     animals: '<white>возвращение животных в амбар</white>'
     ditch-animals: '<white>спасение животных из канавы</white>'
@@ -432,7 +432,7 @@ admin:
     weeds: '<gray>размещает корневые сорняки для обработки мотыгой</gray>'
     irrigation: '<gray>размещает ремонтируемые вентили на грядках</gray>'
     pollination: '<gray>запускает перенос пыльцы от улья к цветам</gray>'
-    covers: '<gray>размещает крепления штормовых укрытий</gray>'
+    covers: '<gray>размещает колышки для общего тента</gray>'
     scarecrows: '<gray>размещает несколько сломанных пугал</gray>'
     animals: '<gray>выпускает животных по полю; подведите их к зелёной метке у амбара</gray>'
     ditch-animals: '<gray>выпускает животных в заданной канаве; вытащите их служебной удочкой</gray>'
@@ -445,14 +445,14 @@ admin:
     food-delivery: '<gray>ставит лошадь с телегой на заданный маршрут и выпускает дорожную засаду</gray>'
     giant-crop: '<gray>выращивает один гигантский плод, который игроки разбирают ударами</gray>'
     channels: '<gray>отмечает канал: выкопайте русло служебной лопатой</gray>'
-    night-shift: '<gray>дозор с фонарями</gray>'
+    night-shift: '<gray>светлячки и ночной дозор</gray>'
     market: '<gray>привозит покупателя со срочной поставкой на время и денежной надбавкой</gray>'
     processing: '<gray>загружает сырьё, запускает механизм и складывает готовую продукцию</gray>'
-    barn-fire: '<gray>разжигает настоящие очаги у амбара, но блокирует распространение огня и урон постройке</gray>'
+    barn-fire: '<gray>поджигает стены и запасы в амбаре без урона постройке</gray>'
     frost: '<gray>размещает костры на поле; носите к ним дрова и удерживайте температуру</gray>'
     boar-breakout: '<gray>защита поля щитом</gray>'
     rival-raid: '<gray>сажает отряд на автономного гаста и отправляет к заданной соседней ферме</gray>'
-    tornado: '<gray>запускает сбор урожая во время торнадо: работайте и держитесь подальше от воронки</gray>'
+    tornado: '<gray>запускает сбор урожая во время торнадо</gray>'
     hell-greenhouse: "<color:#b8c8c0>Спуститесь по фиолетовой метке; управляйте жаром и собирайте нарост</color>"
     delivery: '<gray>закрывает сбор культур и создаёт ящики для доставки</gray>'
     complete: '<gray>мгновенно проводит доставку, восстановление и награды</gray>'
@@ -464,14 +464,14 @@ admin:
     food-delivery: '<gray>довезите телегу по заданному маршруту, не уходя из безопасного коридора</gray>'
     giant-crop: '<gray>появится один огромный плод; разбивайте его блоки ударами</gray>'
     channels: '<gray>выкопайте отмеченный канал — вода заполнит русло</gray>'
-    night-shift: '<gray>обходите свет фонарей</gray>'
+    night-shift: '<gray>подкрадитесь к светлячкам, обходя дозор</gray>'
     market: '<gray>решите, взяться ли за срочную поставку на время ради денежной надбавки</gray>'
     processing: '<gray>запустит переработку на настроенных местах сырья, механизма и готовой продукции</gray>'
-    barn-fire: '<gray>разожжёт защищённые очаги у амбара; возьмите водомёт и погасите их</gray>'
+    barn-fire: '<gray>в амбаре загорятся стены и запасы. Погасите их водомётом</gray>'
     frost: '<gray>мороз охватит поле; берите дрова в отмеченной точке и поддерживайте костры</gray>'
     boar-breakout: '<gray>отбейте рывки щитом</gray>'
     rival-raid: '<gray>встаньте в фиолетовый портал, дождитесь посадки и стреляйте с гаста по отмеченным работникам</gray>'
-    tornado: '<gray>собирайте заказ, двигаясь по полю и избегая воронки</gray>'
+    tornado: '<gray>собирайте урожай вдали от торнадо</gray>'
     hell-greenhouse: "<color:#b8c8c0>Спуститесь по фиолетовой метке; управляйте жаром и собирайте нарост</color>"
 generic-error: "<prefix> <red>Не удалось выполнить действие. Попробуйте позже.</red>"
 zone-unavailable: '<prefix> <red>Эта рабочая зона сейчас недоступна.</red>'
@@ -703,22 +703,22 @@ farm:
   entry-preparation: '<color:#f2fff7>Возьмите мотыгу и вспашите отмеченную землю</color>'
   entry-planting: '<color:#f2fff7>Возьмите семена и посадите <crop></color>'
   entry-harvesting: '<color:#f2fff7>Собирайте культуры, указанные в боссбаре</color>'
-  entry-pests: '<color:#f2fff7>Уничтожьте вредителей на поле</color>'
+  entry-pests: '<color:#f2fff7>Бейте вредителей мечом</color>'
   entry-drought: '<color:#f2fff7>Возьмите воду и залейте сухие пятна</color>'
   entry-birds: '<color:#f2fff7>Возьмите лук и сбейте птиц над полем</color>'
   entry-route: '<color:#f2fff7>Встаньте в портал, чтобы догнать телегу</color>'
   entry-giant-crop: '<color:#f2fff7>Разбейте все блоки гиганта ЛКМ или ПКМ</color>'
   entry-channels: '<color:#f2fff7>Возьмите лопату и выкопайте русло по светящимся меткам</color>'
-  entry-night-shift: '<color:#f2fff7>Ищите урожай вдали от фонарей</color>'
-  entry-market: '<color:#f2fff7>Найдите светящегося покупателя у телеги и нажмите ПКМ</color>'
-  entry-market-pending: '<color:#f2fff7>Найдите светящегося покупателя у телеги и нажмите ПКМ</color>'
+  entry-night-shift: "<white><lang_or:arc.ui.control.shift:Shift:'<white></white>'></white> <color:#f2fff7>Подкрадитесь к светлячкам</color>"
+  entry-market: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>по покупателю у телеги</color>"
+  entry-market-pending: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>по покупателю у телеги</color>"
   entry-market-active: '<color:#f2fff7>Соберите заказ за <time> — <crop> <done>/<total></color>'
   entry-processing: '<color:#f2fff7>Идите в мельницу и найдите перерабатывающий цех</color>'
-  entry-barn-fire: '<color:#f2fff7>Выданным водомётом погасите все очаги</color>'
+  entry-barn-fire: '<color:#f2fff7>Потушите водомётом стены и запасы в амбаре</color>'
   entry-frost: '<color:#f2fff7>Берите поленья в дровнице и разжигайте костры на поле</color>'
   entry-boar-breakout: '<color:#f2fff7>Встретьте кабана щитом</color>'
   entry-rival-raid: '<color:#f2fff7>Встаньте в фиолетовый портал и дождитесь посадки на гаста</color>'
-  entry-tornado: '<color:#f2fff7>Собирайте заказ, двигаясь по полю и избегая воронки</color>'
+  entry-tornado: '<color:#f2fff7>Собирайте урожай вдали от торнадо</color>'
   entry-hell-greenhouse: "<color:#f2fff7>Нажмите на вход у фиолетовой метки</color>"
   entry-delivery: '<color:#f2fff7>Перенесите ящики к приёмке</color>'
   started: '<color:#55d98b>Новый заказ</color> <color:#707a76>•</color> <order> <color:#707a76>•</color> <color:#f2fff7>вспашите участок: <total> грядок</color>'
@@ -742,7 +742,7 @@ farm:
   care-resolved-subtitle: '<color:#f2fff7>Теперь собирайте урожай по заказу</color>'
   care-tool: '<color:#ffad42>Для этой работы нужна мотыга.</color>'
   care-order: '<color:#ffad42>Открывайте любой подсвеченный вентиль.</color>'
-  care-pollen-required: '<color:#ffad42>Сначала возьмите пыльцу у улья.</color>'
+  care-pollen-required: '<color:#ffad42>Сначала возьмите пыльцу из любого улья.</color>'
   care-pollen-taken: '<color:#ffc857>Пыльца набрана. Опыляйте отмеченные цветы.</color>'
   care-animal-following: '<color:#55d98b>Животное на поводке. Ведите его к подсвеченному хлеву.</color>'
   care-animal-pen: '<color:#55d98b>Сюда нужно привести всех животных.</color>'
@@ -795,6 +795,7 @@ farm:
   customer-explanation: '<prefix> <customer><gray>:</gray> <color:#f2fff7><reason></color><newline><color:#707a76>Заказ:</color> <order><newline><color:#707a76>Нужно:</color> <color:#f2fff7><requirements></color><newline><color:#707a76>Осталось:</color> <color:#ffc857><remaining></color>'
   pests-required: '<color:#ffad42>Разбейте гнёзда и добейте всех вредителей.</color>'
   pest-name: '<color:#ff5f6d>Вредитель</color>'
+  pest-sword: '<color:#ffc857>Меч фермера</color>'
   pest-nest-name: '<color:#ff7a45>Гнездо вредителей</color>'
   pest-nest-damaged: '<color:#ffad42>Гнездо трещит</color> <color:#707a76>•</color> <color:#f2fff7>прочность <health></color>'
   pest-nest-destroyed: '<color:#55d98b>Гнездо уничтожено.</color>'
@@ -819,7 +820,7 @@ farm:
   route-required: '<color:#ffad42>Нажмите на коня или телегу: сначала займётся место водителя, затем стрелка.</color>'
   route-occupied: '<color:#ffad42>Телегой уже управляет другой фермер.</color>'
   route-mounted: '<color:#55d98b><bold>Телега готова</bold></color>'
-  route-mounted-subtitle: '<color:#f2fff7>Следуйте по маршруту и отбивайтесь из винтовки</color>'
+  route-mounted-subtitle: "<color:#f2fff7>Следуйте по маршруту</color>  <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <color:#ffc857>Стрелять</color>"
   route-corridor: '<color:#ffad42>Держитесь заданного маршрута.</color>'
   route-returned: '<color:#ff5f6d>Вы слишком далеко ушли от маршрута. Телега возвращена к последней точке.</color>'
   route-stalled: '<color:#ffad42><bold>Телега остановилась</bold></color>'
@@ -829,13 +830,15 @@ farm:
   route-attack: '<color:#ff7a45>Засада! Защитите телегу и продолжайте путь.</color>'
   route-broken: '<color:#ff7a45>Засада повредила телегу. Отбейте нападающих.</color>'
   route-repaired: '<color:#55d98b>Путь свободен. Садитесь и продолжайте доставку.</color>'
-  route-gunner-mounted: '<color:#55d98b>Вы заняли место стрелка. ПКМ из винтовки — выстрел.</color>'
+  route-gunner-mounted: "<color:#55d98b>Вы на месте стрелка</color>  <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <color:#f2fff7>Стрелять</color>"
   route-gunner-occupied: '<color:#ffad42>Место стрелка уже занято.</color>'
   route-gunner-needs-driver: '<color:#ffad42>Сначала один фермер должен сесть на коня.</color>'
   route-gunner-inventory-full: '<color:#ffad42>Освободите ячейку — винтовка выдастся автоматически.</color>'
-  route-rifle-name: '<color:#ffc857>Дорожная винтовка</color>'
-  route-rifle-lore: '<color:#b8c8c0>Временное оружие экипажа телеги</color>'
-  route-portal-label: '<color:#45c8f5><bold>Доставка уже в пути</bold></color><newline><color:#f2fff7>Стойте внутри <seconds> сек., чтобы догнать телегу</color>'
+  route-rifle-name: "<color:#ffc857>M1 Garand</color>"
+  route-rifle-lore: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <color:#f2fff7>Стрелять</color> <dark_gray>·</dark_gray> <color:#b8c8c0>Автоперезарядка</color>"
+  route-rifle-ammo: '<color:#f2fff7>Патроны</color> <color:#ffc857><done></color><gray>/<total></gray>'
+  route-rifle-reloading: '<color:#f2fff7>Перезарядка</color> <color:#ffc857><progress></color><color:#61778b><remaining></color>'
+  route-portal-label: "<color:#45c8f5><bold>Доставка</bold></color><newline><color:#f2fff7>Зайдите внутрь</color>"
   route-portal-charging: '<color:#45c8f5>Телепортация через <seconds> сек.</color> <color:#b8c8c0>Не выходите из портала.</color>'
   route-portal-joined: '<color:#45c8f5><bold>Вы догнали обоз</bold></color>'
   route-portal-joined-subtitle: '<color:#f2fff7>Помогите экипажу отбиться и довезти провизию</color>'
@@ -862,13 +865,13 @@ farm:
     machine-waiting-label: '<color:#b8c8c0>Механизм ждёт загрузки</color>'
     machine-active-label: '<color:#45c8f5>Жернов</color><newline><color:#f2fff7>Идите вокруг него по кругу</color>'
     machine-done-label: '<color:#55d98b>Партия готова</color>'
-    output-label: '<color:#55d98b>Готовая продукция</color><newline><color:#f2fff7>Сложите её сюда</color>'
+    output-label: "<color:#55d98b>Поддон <done>/<total></color><newline><color:#f2fff7>Ставьте упаковки сюда</color>"
     bossbar: '<color:#ffc857>Переработка <done>/<total></color> <color:#707a76>—</color> <instruction>'
   barn-fire:
     started: '<color:#ff7a45><bold>Пожар в амбаре</bold></color>'
-    started-subtitle: '<color:#f2fff7>Выданным водомётом погасите <total> очагов</color>'
+    started-subtitle: '<color:#f2fff7>Горят стены и запасы · до <total> очагов</color>'
     progress: '<color:#45c8f5>Пожар</color> <color:#707a76>•</color> <color:#f2fff7>погашено <done>/<total></color>'
-    aim-hint: '<color:#ffad42>Цельтесь в огонь и жмите ПКМ · Вода ∞</color>'
+    aim-hint: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <color:#ffad42>Цельтесь в огонь внутри амбара</color>"
     bossbar: '<color:#ff7a45>Пожар в амбаре</color> <color:#707a76>•</color> <color:#45c8f5>погашено <done>/<total></color>'
   frost:
     started: '<color:#8bd3ff><bold>Поле сковал иней</bold></color>'
@@ -932,9 +935,9 @@ farm:
     portal-countdown-subtitle: '<color:#f2fff7>Не выходите из портала</color>'
   tornado:
     started: '<color:#8bd3ff><bold>Торнадо на поле</bold></color>'
-    started-subtitle: '<color:#f2fff7>Собирайте заказ и избегайте воронки</color>'
+    started-subtitle: '<color:#f2fff7>Собирайте урожай вдали от торнадо</color>'
     progress: '<color:#8bd3ff>Собирайте урожай, обходя торнадо</color> <color:#707a76>•</color> <color:#f2fff7><remaining> сек.</color>'
-    required: '<color:#ffad42>Двигайтесь по полю, собирайте заказ и держитесь подальше от воронки.</color>'
+    required: '<color:#ffad42>Слышите сильный ветер? Отбегите от торнадо и продолжайте сбор.</color>'
     bossbar: '<color:#8bd3ff>Торнадо</color> <color:#707a76>•</color> <color:#f2fff7>собрано <done>/<total></color>'
     resolved: '<color:#55d98b>Торнадо стих. Продолжайте сбор урожая.</color>'
   hell-greenhouse:
@@ -976,33 +979,42 @@ farm:
     scorched: "<color:#ff7a45>Грядка <point> перегрелась. Жар отключён, посадка обновлена.</color>"
     guide: "<color:#ffc857><bold>Адская плантация</bold></color><newline><white>1. Включите жар рычагом</white><newline><white>2. Созрело — перекройте жар</white><newline><color:#55d98b>3. Остыло — ПКМ по наросту</color>"
   night-shift-started: '<color:#8bd3ff><bold>Ночная смена</bold></color>'
-  night-shift-started-subtitle: '<color:#f2fff7>Урожай ×<total> · Обходите фонари</color>'
+  night-shift-started-subtitle: "<white><lang_or:arc.ui.control.shift:Shift:'<white></white>'></white> <color:#f2fff7>Подкрадитесь к светлячкам ×<total></color>"
   night-patrol-avoid: '<color:#ffad42>Ночной дозор не победить — обходите его.</color>'
   market-started: '<color:#ffc857><bold>Покупатель приехал</bold></color>'
-  market-started-subtitle: '<color:#f2fff7>Найдите светящегося покупателя у телеги и нажмите ПКМ</color>'
-  market-required: '<color:#ffad42>Сначала найдите светящегося покупателя у телеги и нажмите ПКМ.</color>'
+  market-started-subtitle: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>по покупателю у телеги</color>"
+  market-required: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>по покупателю у телеги</color>"
   market-active: '<crop> <color:#f2fff7><done>/<total></color> <color:#707a76>•</color> <color:#ffc857><time></color>'
   market-accepted: '<color:#55d98b><bold>Срочная поставка принята</bold></color>'
   market-accepted-subtitle: '<crop> <color:#f2fff7>×<total> за <time></color>'
   market-declined: '<color:#b8c8c0>Покупатель уехал. Обычный сбор продолжается.</color>'
   market-expired: '<color:#ff7a45><bold>Время вышло</bold></color>'
-  market-expired-subtitle: '<color:#f2fff7>Покупатель уехал — обычный сбор продолжается</color>'
+  market-expired-subtitle: "<color:#f2fff7>Поставка пропущена. Продолжайте сбор урожая</color>"
   market-changed: '<color:#ffad42>Эта поставка уже изменилась. Актуальная задача показана справа.</color>'
   market-progress: '<crop> <color:#f2fff7><done>/<total></color> <color:#707a76>•</color> <color:#ffc857><time></color>'
-  market-pending-bossbar: '<color:#ffc857>Покупатель ждёт решения</color> <color:#707a76>•</color> <color:#f2fff7>ПКМ у телеги</color>'
+  market-pending-bossbar: "<color:#f2fff7>Покупатель у телеги</color> <color:#707a76>•</color> <color:#ffc857>На ответ <time></color>"
   market-active-bossbar: '<crop> <color:#f2fff7><done>/<total></color> <color:#707a76>•</color> <color:#ffc857><time></color>'
-  market-buyer-name: '<color:#ffc857>Покупатель</color> <color:#707a76>•</color> <color:#f2fff7>ПКМ</color>'
+  market-buyer-name: "<color:#ffc857>Покупатель</color> <white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white>"
   market-menu:
     title: '<dark_gray>Срочная поставка</dark_gray>'
-    order: '<color:#ffc857><crop> ×<amount></color>'
-    bonus: '<gray>Денежная награда за смену:</gray> <color:#55d98b>+<bonus>%</color>'
-    progress: '<gray>Собрано:</gray> <color:#55d98b><done>/<total></color>'
-    time-limit: '<gray>На выполнение:</gray> <color:#ffc857><time></color>'
-    shared-timer: '<color:#b8b8b8>Принятие запустит <color:#ffc857>таймер для всей команды</color></color>'
-    time-remaining: '<gray>Осталось:</gray> <color:#ffc857><time></color>'
-    accept: '<color:#55d98b>Принять заказ</color>'
-    decline: '<color:#ff7a45>Отказаться</color>'
-    choose: "<color:#55d98b>[▶]</color> <color:#707a76>ЛКМ —</color> <color:#f2fff7>решить за всю команду</color>"
+    order: "<color:#f4d87a><crop> × <amount></color>"
+    bonus: "<color:#9bd48d>+<bonus>%</color>"
+    progress: "<color:#9bd48d><done> / <total></color>"
+    time-limit: "<color:#ffb277><time></color>"
+    time-remaining: "<color:#ffb277><time></color>"
+    shared-timer: "<color:#b8b8b8>Начать сбор для всей команды</color>"
+    skip: "<color:#b8b8b8>Продолжить обычный сбор без надбавки</color>"
+    accept: "<color:#9bd48d>Принять заказ</color>"
+    decline: "<white>Пропустить</white>"
+    choose: "<white><lang_or:arc.ui.control.lmb:ЛКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#f2fff7>Решить за всю команду</color>"
+    fields:
+      order: "<color:#b8b8b8>Собрать</color>"
+      crop: "<color:#b8b8b8>Культура</color>"
+      progress: "<color:#b8b8b8>Собрано</color>"
+      limit: "<color:#b8b8b8>Время на сбор</color>"
+      remaining: "<color:#b8b8b8>Осталось</color>"
+      answer: "<color:#b8b8b8>Время на ответ</color>"
+      bonus: "<color:#b8b8b8>К оплате за смену</color>"
     close: '<color:#b8c8c0>Закрыть</color>'
   completed: '<color:#55d98b><bold>Заказ доставлен</bold></color>'
   completed-subtitle: '<color:#ffc857>Награды рассчитаны для каждого участника</color>'
@@ -1032,7 +1044,7 @@ farm:
   supply-archery: '<color:#f2fff7>Взять лук и стрелы</color>'
   supply-fire: '<color:#f2fff7>Взять пожарный водомёт</color>'
   supply-fire-item-name: '<color:#45c8f5>Пожарный водомёт</color>'
-  supply-fire-item-lore: '<color:#b8c8c0>ПКМ — направленная струя воды</color>'
+  supply-fire-item-lore: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <color:#b8c8c0>Тушить огонь в амбаре</color>"
   cooldown-bossbar: '<color:#f2fff7>Новый заказ через </color><color:#ffc857><seconds> сек.</color>'
   preparation-bossbar: '<color:#55d98b>Вспашка <done>/<total></color> <color:#707a76>•</color> <color:#f2fff7>ПКМ мотыгой</color>'
   planting-bossbar: '<color:#55d98b>Посев <crop> <done>/<total></color> <color:#707a76>•</color> <color:#f2fff7>ПКМ семенами</color>'
@@ -1058,7 +1070,7 @@ incident:
   channels:
     name: '<color:#45c8f5>Прокладка канала</color>'
   night-shift:
-    name: '<color:#8bd3ff>Ночная смена</color>'
+    name: '<color:#8bd3ff>Светлячки</color>'
   market:
     name: '<color:#ffc857>Срочная поставка</color>'
   processing:
@@ -1149,7 +1161,7 @@ scoreboard:
     food-delivery: '<color:#ffc857>Доставка провизии</color>'
     giant-crop: '<color:#ffc857><crop>-гигант</color>'
     channels: '<color:#ffc857>Прокладка канала</color>'
-    night-shift: '<color:#ffc857>Ночная смена</color>'
+    night-shift: '<color:#ffc857>Светлячки</color>'
     market: '<color:#ffc857>Срочная поставка</color>'
     market-pending: '<color:#ffc857>Покупатель у телеги</color>'
     market-active: '<color:#ffc857>Срочная поставка:</color> <crop>'
@@ -1168,17 +1180,17 @@ scoreboard:
     cooldown: '<color:#ffc857>Смена завершена</color>'
   hint:
     idle: '<color:#b8c8c0>Заказ появится автоматически</color>'
-    preparation: '<color:#b8c8c0>Поле под <color:#ffad42>столбом</color></color>'
-    planting: '<color:#b8c8c0>Поле под <color:#c778ff>столбом</color></color>'
+    preparation: '<color:#b8c8c0>Поле под <color:#ffad42>стрелкой</color></color>'
+    planting: '<color:#b8c8c0>Поле под <color:#c778ff>стрелкой</color></color>'
     harvesting: '<color:#b8c8c0>Собирайте культуры из списка</color>'
-    pests: '<color:#b8c8c0>У </color><color:#ff5f6d>красных меток</color><color:#b8c8c0> ломайте гнёзда</color>'
+    pests: '<color:#f2fff7>Ломайте гнёзда любой кнопкой мыши</color>'
     drought: '<color:#b8c8c0>У </color><color:#ff7a45>меток</color><color:#b8c8c0> поливайте сухую землю</color>'
     birds: '<color:#b8c8c0>Возьмите лук и сбивайте птиц</color>'
     food-delivery: '<color:#b8c8c0>Сядьте на коня и держитесь маршрута</color>'
     giant-crop: '<color:#b8c8c0>ЛКМ или ПКМ по каждому блоку</color>'
     channels: '<color:#b8c8c0>Начните от полива</color>'
-    night-shift: '<color:#b8c8c0>Ищите подсветку</color>'
-    market: '<color:#b8c8c0>Найдите светящегося покупателя и нажмите ПКМ</color>'
+    night-shift: '<color:#b8c8c0>Подкрадитесь ближе</color>'
+    market: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#b8c8c0>по покупателю у телеги</color>"
     market-pending: '<color:#b8c8c0>Найдите светящегося покупателя</color>'
     market-active: '<color:#b8c8c0>Собирайте зрелую культуру:</color> <crop>'
     processing: '<color:#b8c8c0>Идите в цех</color>'
@@ -1189,7 +1201,7 @@ scoreboard:
     frost: '<color:#b8c8c0>Поленья → к кострам</color>'
     boar-breakout: '<color:#b8c8c0>Поднимите щит перед кабаном</color>'
     rival-raid: '<color:#b8c8c0>Войдите в портал</color>'
-    tornado: '<color:#b8c8c0>Убегайте от воронки и переживите бурю</color>'
+    tornado: '<color:#b8c8c0>Собирайте урожай вдали от торнадо</color>'
     hell-greenhouse: '<color:#b8c8c0>Рычаг — жар</color>'
     delivery: '<color:#b8c8c0>Подойдите к ящику на поле</color>'
     delivery-carrying: '<color:#b8c8c0>Несите ящик к </color><color:#c778ff>фиолетовой метке</color>'
@@ -1202,7 +1214,7 @@ scoreboard:
       weeds: '<color:#b8c8c0>Ищите подсвеченные корни</color>'
       irrigation: '<color:#b8c8c0>Открывайте любые подсвеченные вентили</color>'
       pollination: '<color:#b8c8c0>Пыльцу из улья несите к цветам</color>'
-      storm_covers: '<color:#b8c8c0>Закрепите укрытие во всех метках</color>'
+      storm_covers: '<color:#b8c8c0>Забейте колышки по краям поля</color>'
       scarecrows: '<color:#b8c8c0>Берите пугала в хлеву и несите к меткам</color>'
       animal_rescue: '<color:#b8c8c0>Ведите животных к </color><color:#55d98b>зелёной метке у амбара</color>'
       ditch_rescue: '<color:#b8c8c0>Зацепляйте животных в канаве </color><color:#55d98b>служебной удочкой</color>'
@@ -1216,12 +1228,12 @@ scoreboard:
     seeder-planting: '<color:#b8c8c0>Сеялка сзади</color>'
     channels: '<color:#ffc857>Копайте по меткам служебной лопатой</color>'
     night-shift: '<color:#b8c8c0>Обходите дозор с фонарями</color>'
-    market-pending: '<color:#b8c8c0>Нажмите ПКМ у телеги</color>'
+    market-pending: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#b8c8c0>у телеги</color>"
     rival-raid: '<color:#b8c8c0>Оружие: ЛКМ / ПКМ</color>'
-    tornado: '<color:#b8c8c0>Не подходите к воронке: ветер подхватит и отбросит</color>'
+    tornado: '<color:#b8c8c0>Если ветер усилился, отойдите от торнадо</color>'
     hell-greenhouse: '<color:#b8c8c0>Созрело: остудите → ПКМ</color>'
     processing: '<color:#b8c8c0>Подсказка у станка</color>'
-    barn-fire: '<color:#b8c8c0>ПКМ — выстрел</color>'
+    barn-fire: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white> <color:#b8c8c0>Струя воды</color>"
     frost: '<color:#b8c8c0>Голубой — костёр; золото — дровница</color>'
 mine:
   break-preparing: '<gray>Подготавливаем руду… Ударьте ещё раз.</gray>'
@@ -1690,12 +1702,12 @@ care:
     entry: '<color:#f2fff7>Открывайте подсвеченные вентили</color>'
   pollination:
     name: '<color:#ffc857>Опыление</color>'
-    instruction: '<color:#f2fff7>ПКМ по улью, затем по отмеченным цветам</color>'
-    entry: '<color:#f2fff7>Возьмите пыльцу у улья и обработайте отмеченные цветы</color>'
+    instruction: '<color:#f2fff7>ПКМ по любому улью, затем по отмеченным цветам</color>'
+    entry: '<color:#f2fff7>Возьмите пыльцу из любого улья и опылите отмеченные цветы</color>'
   storm_covers:
-    name: '<color:#9a8cff>Штормовые укрытия</color>'
-    instruction: '<color:#f2fff7>ПКМ закрепите укрытие во всех отмеченных точках</color>'
-    entry: '<color:#f2fff7>Закрепите укрытие в отмеченных точках поля</color>'
+    name: '<color:#9a8cff>Штормовой тент</color>'
+    instruction: '<color:#f2fff7>Забейте колышки, чтобы натянуть тент над полем</color>'
+    entry: '<color:#f2fff7>Забейте отмеченные колышки по краям поля</color>'
   scarecrows:
     name: '<color:#ffad42>Пугала</color>'
     instruction: '<color:#f2fff7>Берите пугала в хлеву и несите к отмеченным грядкам</color>'
@@ -1717,9 +1729,9 @@ care:
     name: '<color:#976948>Подземная охота</color>'
     instruction: '<color:#f2fff7>Войдите в нору и нажмите на логово</color>'
     entry: '<color:#f2fff7>Нажмите на вход в нору у коричневой метки</color>'
-    entrance-label: '<color:#d8a56d>Спуститься в нору</color><newline><color:#b8c8c0>Нажмите ПКМ</color>'
-    lair-label: '<color:#ffc857>Логово кротов</color><newline><color:#b8c8c0>Нажмите ПКМ</color>'
-    exit-label: '<color:#b8c8c0>Вернуться на поверхность</color>'
+    entrance-label: "<color:#d8a56d>Спуститься в нору</color><newline><white><lang_or:arc.ui.control.lmb:ЛКМ:'<white></white>'></white> <color:#b8c8c0>или</color> <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white>"
+    lair-label: "<color:#ffc857>Логово кротов</color><newline><white><lang_or:arc.ui.control.lmb:ЛКМ:'<white></white>'></white> <color:#b8c8c0>или</color> <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white>"
+    exit-label: "<color:#b8c8c0>Вернуться на поверхность</color><newline><white><lang_or:arc.ui.control.lmb:ЛКМ:'<white></white>'></white> <color:#b8c8c0>или</color> <white><lang_or:arc.ui.control.rmb:ПКМ:'<white></white>'></white>"
     distance:
       far: '<color:#b8c8c0>Логово далеко</color>'
       closer: '<color:#d8a56d>Логово уже ближе</color>'
@@ -1869,7 +1881,8 @@ dialog:
   back-participation: '<color:#969696>К выбору плана'
   intro:
     main: "<color:#e6fff3>Нажмите на занятие, чтобы отправиться к нему."
-    market: '<color:#e6fff3>Заказ принимают или отклоняют за всю команду.'
+    market: "<color:#f4d87a>Вы решаете за всю команду</color>"
+    market-active: "<color:#9bd48d>Заказ принят</color>"
     enterprise-overview: '<color:#e6fff3>Совместные промыслы: работа, развитие и участие в артели.'
     enterprise-farm: "<color:#e6fff3>Откройте свой счёт или выберите план. Отчёты и правила — в «Подробнее»."
     enterprise-shares: '<color:#e6fff3>Здесь можно купить доли, увидеть счёт и вывести доступные деньги.'

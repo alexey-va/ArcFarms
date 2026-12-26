@@ -25,9 +25,11 @@ internal class FarmUndergroundEntryMarker(
         visual: FarmCareVisualSettings,
         labelPath: String,
         glowing: Boolean,
+        groundHitbox: Boolean,
         mark: (Entity) -> Unit,
     ): List<Entity> {
         val viewRange = FarmFieldPoiVisibility.fullField(runtime.settings.displayViewRange)
-        return marker.spawn(location, visual, labelPath, glowing, viewRange, mark)
+        return if (groundHitbox) marker.spawn(location, visual, labelPath, glowing, viewRange, mark, interactionYOffset = 0.0)
+        else marker.spawn(location, visual, labelPath, glowing, viewRange, mark)
     }
 }

@@ -14,8 +14,6 @@ import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmShiftState
 
-internal enum class FarmMarketMode { PENDING, ACTIVE }
-
 internal enum class FarmMarketDecision { ACCEPT, DECLINE }
 
 internal data class FarmMarketOffer(val zoneId: String, val sequence: Long, val placement: Long) {
@@ -25,11 +23,10 @@ internal data class FarmMarketOffer(val zoneId: String, val sequence: Long, val 
 
 internal data class FarmMarketClick(
     val offer: FarmMarketOffer,
-    val mode: FarmMarketMode,
     val decision: FarmMarketDecision,
 )
 
-/** Urgent-market screen. Inventory Framework owns click isolation; this class owns domain decisions. */
+/** Pending and accepted orders share the same facts in the native dialog and the configured chest. */
 internal class FarmMarketMenu(
     private val locale: ArcFarmsLocale,
     private val menus: ArcFarmsMenuPlatform,
@@ -43,7 +40,8 @@ internal class FarmMarketMenu(
         required: Int,
         bonusPercent: Int,
         time: String,
-    ) = open(player, offer, crop, 0, required, bonusPercent, time, FarmMarketMode.PENDING)
+        decisionTime: String,
+    ) = open(player, offer, crop, null, required, bonusPercent, time, decisionTime)
 
     fun openActive(
         player: Player,
@@ -53,70 +51,80 @@ internal class FarmMarketMenu(
         required: Int,
         bonusPercent: Int,
         time: String,
-    ) = open(player, offer, crop, progress, required, bonusPercent, time, FarmMarketMode.ACTIVE)
+    ) = open(player, offer, crop, progress, required, bonusPercent, time, null)
 
     private fun open(
         player: Player,
         offer: FarmMarketOffer,
         crop: Material,
-        progress: Int,
+        progress: Int?,
         required: Int,
         bonusPercent: Int,
         time: String,
-        mode: FarmMarketMode,
+        decisionTime: String?,
     ) {
-        menus.open(player, MENU, { refreshView(player, offer) }) {
+        val session = menus.open(player, MENU, { refreshView(player, offer) }) {
+            fun label(field: String) = locale.renderPath("farm.market-menu.fields.$field", player)
+            fun value(key: MessageKey, vararg values: Pair<String, Any>) =
+                locale.render(key, player, values.associate { (name, value) -> name to locale.text(value) })
+
+            val cropName = locale.renderPath("crop.${crop.name.lowercase()}", player)
+            val order = locale.render(MessageKey.FARM_MARKET_MENU_ORDER, player,
+                mapOf("crop" to cropName, "amount" to locale.text(required)))
+            val facts = buildList {
+                if (progress == null) {
+                    add(label("order") to order)
+                    add(label("limit") to value(MessageKey.FARM_MARKET_MENU_TIME_LIMIT, "time" to time))
+                } else {
+                    add(label("crop") to cropName)
+                    add(label("progress") to value(MessageKey.FARM_MARKET_MENU_PROGRESS, "done" to progress, "total" to required))
+                    add(label("remaining") to value(MessageKey.FARM_MARKET_MENU_TIME_REMAINING, "time" to time))
+                }
+                add(label("bonus") to value(MessageKey.FARM_MARKET_MENU_BONUS, "bonus" to bonusPercent))
+                if (decisionTime != null) {
+                    add(label("answer") to value(MessageKey.FARM_MARKET_MENU_TIME_REMAINING, "time" to decisionTime))
+                }
+            }
+
             val elements = linkedMapOf<MenuElementId, FarmMenuEntry>()
-            elements[ORDER] = FarmMenuEntry(
-                item = item(
-                    MaterialRules.harvestItemForCrop(crop),
-                    locale.render(
-                        MessageKey.FARM_MARKET_MENU_ORDER,
-                        player,
-                        mapOf(
-                            "crop" to locale.renderPath("crop.${crop.name.lowercase()}", player),
-                            "amount" to locale.text(required),
-                        ),
-                    ),
-                    buildList {
-                        if (mode == FarmMarketMode.ACTIVE) {
-                            add(locale.render(
-                                MessageKey.FARM_MARKET_MENU_PROGRESS,
-                                player,
-                                mapOf("done" to locale.text(progress), "total" to locale.text(required)),
-                            ))
-                        }
-                        add(locale.render(MessageKey.FARM_MARKET_MENU_BONUS, player, mapOf("bonus" to locale.text(bonusPercent))))
-                        add(locale.render(
-                            if (mode == FarmMarketMode.ACTIVE) MessageKey.FARM_MARKET_MENU_TIME_REMAINING
-                            else MessageKey.FARM_MARKET_MENU_TIME_LIMIT,
-                            player,
-                            mapOf("time" to locale.text(time)),
-                        ))
-                        if (mode == FarmMarketMode.PENDING) {
-                            add(locale.render(MessageKey.FARM_MARKET_MENU_SHARED_TIMER, player))
-                        }
-                    },
-                ),
-                enabled = false,
-            )
-            if (mode == FarmMarketMode.PENDING) {
-                val lore = listOf(locale.render(MessageKey.FARM_MARKET_MENU_CHOOSE, player))
+            if (!menus.usesDialogs) {
+                val lore = listOf(Component.empty()) + facts.drop(1).map { (name, amount) ->
+                    name.append(Component.space()).append(amount)
+                }
+                elements[ORDER] = FarmMenuEntry(item(MaterialRules.harvestItemForCrop(crop), order, lore), enabled = false)
+            }
+            if (progress == null) {
+                fun hint(key: MessageKey) = buildList {
+                    if (!menus.usesDialogs) add(Component.empty())
+                    add(locale.render(key, player))
+                    if (!menus.usesDialogs) {
+                        add(Component.empty())
+                        add(locale.render(MessageKey.FARM_MARKET_MENU_CHOOSE, player))
+                    }
+                }
                 elements[ACCEPT] = decisionEntry(
-                    ACCEPT, player, locale.render(MessageKey.FARM_MARKET_MENU_ACCEPT, player), lore,
-                    FarmMarketClick(offer, mode, FarmMarketDecision.ACCEPT),
+                    ACCEPT, locale.render(MessageKey.FARM_MARKET_MENU_ACCEPT, player),
+                    hint(MessageKey.FARM_MARKET_MENU_SHARED_TIMER), FarmMarketClick(offer, FarmMarketDecision.ACCEPT),
                 )
                 elements[DECLINE] = decisionEntry(
-                    DECLINE, player, locale.render(MessageKey.FARM_MARKET_MENU_DECLINE, player), lore,
-                    FarmMarketClick(offer, mode, FarmMarketDecision.DECLINE),
+                    DECLINE, locale.render(MessageKey.FARM_MARKET_MENU_DECLINE, player),
+                    hint(MessageKey.FARM_MARKET_MENU_SKIP), FarmMarketClick(offer, FarmMarketDecision.DECLINE),
                 )
             }
             FarmMenuContent(
                 title = locale.render(MessageKey.FARM_MARKET_MENU_TITLE, player),
-                background = menus.background(MENU),
+                background = if (menus.usesDialogs) null else menus.background(MENU),
                 elements = elements,
+                summary = facts,
             )
         }
+        session.marketOffer = offer
+    }
+
+    /** Retire only this buyer's screen. An inventory close must wait until after the click event. */
+    fun close(player: Player, zoneId: String) {
+        val session = menus.session(player)?.takeIf { it.marketOffer?.zoneId == zoneId } ?: return
+        menus.transition(player, session) { session.close() }
     }
 
     fun handleClick(event: InventoryClickEvent): Boolean = menus.owns(event, setOf(MENU)).also { if (it) event.isCancelled = true }
@@ -125,7 +133,6 @@ internal class FarmMarketMenu(
 
     private fun decisionEntry(
         element: MenuElementId,
-        player: Player,
         name: Component,
         lore: List<Component>,
         decision: FarmMarketClick,

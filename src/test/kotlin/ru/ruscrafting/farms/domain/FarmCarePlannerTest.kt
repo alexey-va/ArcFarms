@@ -27,6 +27,21 @@ class FarmCarePlannerTest : FunSpec({
         FarmCarePlanner.targetCount(8, 15, 45, 12) shouldBe 12
     }
 
+    test("solo care quotas scale only the requested stages and preserve smaller farms") {
+        listOf(FarmCareType.IRRIGATION, FarmCareType.STORM_COVERS).forEach { type ->
+            listOf(0, 1, 2, 3, 5).map { FarmCarePlanner.targetCount(type, it, 15, 45, 99) } shouldBe
+                listOf(8, 8, 16, 23, 23)
+            FarmCarePlanner.targetCount(type, 2, 15, 45, 4) shouldBe 4
+        }
+        FarmCarePlanner.targetCount(FarmCareType.POLLINATION, 1, 15, 45, 99) shouldBe 7
+        FarmCarePlanner.targetCount(FarmCareType.POLLINATION, 2, 15, 45, 99) shouldBe 14
+        FarmCarePlanner.targetCount(FarmCareType.WEEDS, 1, 15, 45, 99) shouldBe 15
+        FarmCarePlanner.animals(0, 6) shouldBe 3
+        FarmCarePlanner.animals(1, 6) shouldBe 3
+        FarmCarePlanner.animals(1, 2) shouldBe 2
+        FarmCarePlanner.animals(2, 6) shouldBe 6
+    }
+
     test("scarecrow plans respect smaller profiles, group settings and available beds") {
         fun count(workers: Int, cap: Int, beds: List<FarmPlotPosition> = field) =
             FarmCarePlanner.scarecrows(beds, workers, cap, 4.0, 7L, null).size

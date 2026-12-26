@@ -27,42 +27,50 @@ object BalancedRingPlacementStrategy : WorksitePlacementStrategy {
         val geometry = geometry(available)
         val target = minOf(request.count, available.size)
         val selected = mutableListOf<WorksitePlacementPoint>()
-        val remaining = available.toMutableList()
+        val radii = DoubleArray(available.size) { normalizedRadius(available[it], geometry) }
+        val nearest = DoubleArray(available.size) { Double.POSITIVE_INFINITY }
         val minimumSpacingSquared = minimumSpacing * minimumSpacing
 
-        while (selected.size < target && remaining.isNotEmpty()) {
-            val targetPoint = targetPoint(selected.size, target, request.seed)
-            val spaced = remaining.filter { candidate ->
-                selected.all { existing -> horizontalDistanceSquared(candidate, existing) >= minimumSpacingSquared }
+        // Each candidate only needs to check the latest pick. Preserve the tier ordering and
+        // tie-breaks of the original ring search without rebuilding three lists for every slot.
+        while (selected.size < target) {
+            val aim = targetPoint(selected.size, target, request.seed)
+            var winner = -1
+            var bestTier = Int.MAX_VALUE
+            var bestDistance = Double.POSITIVE_INFINITY
+            for (index in available.indices) {
+                if (nearest[index] < 0.0) continue
+                val point = available[index]
+                if (selected.isNotEmpty()) {
+                    nearest[index] = minOf(nearest[index], horizontalDistanceSquared(point, selected.last()))
+                }
+                val tier = when {
+                    nearest[index] < minimumSpacingSquared -> RELAXED
+                    radii[index] in PREFERRED_RING || aim.explore && radii[index] in BROAD_RING -> 0
+                    radii[index] in BROAD_RING -> 1
+                    else -> 2
+                }
+                if (tier > bestTier) continue
+                val distance = targetDistanceSquared(point, geometry, aim)
+                val better = when {
+                    tier < bestTier -> true
+                    tier == RELAXED && nearest[index] != nearest[winner] -> nearest[index] > nearest[winner]
+                    distance != bestDistance -> distance < bestDistance
+                    nearest[index] != nearest[winner] -> nearest[index] > nearest[winner]
+                    tier == RELAXED -> tieRank(point, request.seed) >= tieRank(available[winner], request.seed)
+                    else -> {
+                        val seed = request.seed xor selected.size.toLong()
+                        tieRank(point, seed) < tieRank(available[winner], seed)
+                    }
+                }
+                if (better) {
+                    winner = index
+                    bestTier = tier
+                    bestDistance = distance
+                }
             }
-            val preferred = spaced.filter { candidate ->
-                val radius = normalizedRadius(candidate, geometry)
-                radius in if (targetPoint.explore) BROAD_RING else PREFERRED_RING
-            }
-            val broad = spaced.filter { normalizedRadius(it, geometry) in BROAD_RING }
-            val pool = when {
-                preferred.isNotEmpty() -> preferred
-                broad.isNotEmpty() -> broad
-                spaced.isNotEmpty() -> spaced
-                else -> remaining
-            }
-            val next = if (spaced.isNotEmpty() || selected.isEmpty()) {
-                pool.minWith(
-                    compareBy<WorksitePlacementPoint> { targetDistanceSquared(it, geometry, targetPoint) }
-                        .thenByDescending { candidate -> minimumDistanceSquared(candidate, selected) }
-                        .thenBy { tieRank(it, request.seed xor selected.size.toLong()) }
-                        .then(WorksitePlacementPlanner.POINT_ORDER),
-                )
-            } else {
-                pool.maxWith(
-                    compareBy<WorksitePlacementPoint> { minimumDistanceSquared(it, selected) }
-                        .thenByDescending { targetDistanceSquared(it, geometry, targetPoint) }
-                        .thenBy { tieRank(it, request.seed) }
-                        .then(WorksitePlacementPlanner.POINT_ORDER),
-                )
-            }
-            selected += next
-            remaining.remove(next)
+            selected += available[winner]
+            nearest[winner] = -1.0
         }
         return selected
     }
@@ -108,11 +116,6 @@ object BalancedRingPlacementStrategy : WorksitePlacementStrategy {
 
     private fun normalized(offset: Double, halfExtent: Double): Double = if (halfExtent == 0.0) 0.0 else offset / halfExtent
 
-    private fun minimumDistanceSquared(
-        candidate: WorksitePlacementPoint,
-        selected: List<WorksitePlacementPoint>,
-    ): Double = selected.minOfOrNull { horizontalDistanceSquared(candidate, it) } ?: Double.POSITIVE_INFINITY
-
     private fun horizontalDistanceSquared(first: WorksitePlacementPoint, second: WorksitePlacementPoint): Double {
         if (first.world != second.world) return Double.POSITIVE_INFINITY
         val dx = first.x - second.x
@@ -134,6 +137,7 @@ object BalancedRingPlacementStrategy : WorksitePlacementStrategy {
 
     private data class RingTarget(val x: Double, val z: Double, val explore: Boolean)
 
+    private const val RELAXED = 3
     private val PREFERRED_RING = 0.40..0.84
     private val BROAD_RING = 0.24..1.16
     private const val PREFERRED_TARGET_MIN = 0.52

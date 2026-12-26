@@ -12,6 +12,9 @@ import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import ru.ruscrafting.farms.paper.block
+import ru.ruscrafting.farms.paper.farm.field.activePlant
+import ru.ruscrafting.farms.paper.farm.field.isChannelBed
+import ru.ruscrafting.farms.paper.farm.field.isDroughtBed
 import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 
@@ -36,7 +39,7 @@ internal class FarmIncidentRecoveryController(
             restoreDrought = { position -> restoreDrought(runtime, position) },
             restorePest = { damage -> restoreCrop(runtime, damage) },
             restoreDisease = { damage -> restoreCrop(runtime, damage) },
-            restoreSpecial = { damage -> restoreCrop(runtime, damage) },
+            restoreSpecial = { damage -> restoreCrop(runtime, damage, special = true) },
             limit = limit,
         )
         if (runtime.state != before) state.persistAsync()
@@ -52,6 +55,8 @@ internal class FarmIncidentRecoveryController(
 
     private fun restoreDrought(runtime: FarmRuntime, position: FarmPlotPosition): Boolean {
         val soil = position.block() ?: return false
+        // A replacement is no longer a drought target. Leave both the build and its ledger record alone.
+        if (!soil.isDroughtBed(runtime.settings.crops)) return true
         return runCatching {
             wet(soil)
             val restored = ledger.restoreActiveCrop(soil)
@@ -63,18 +68,26 @@ internal class FarmIncidentRecoveryController(
         }
     }
 
-    private fun restoreCrop(runtime: FarmRuntime, damage: FarmCropDamage): Boolean {
+    private fun restoreCrop(runtime: FarmRuntime, damage: FarmCropDamage, special: Boolean = false): Boolean {
         val soil = damage.position.block() ?: return false
         return runCatching {
-            wet(soil)
             val crop = MaterialRules.material(damage.crop)
             val above = soil.getRelative(org.bukkit.block.BlockFace.UP)
+            val record = if (special) ledger.record(soil) else null
+            if (record != null && (record.zoneId != runtime.settings.id || record.temporaryMutation != null)) return false
+            if (special && !soil.isChannelBed(damage.crop)) {
+                val fire = above.type == Material.CAMPFIRE && soil.type == Material.FARMLAND &&
+                    runtime.state.frost?.campfires.orEmpty().any { it.position == damage.position }
+                if (!fire) return false
+            }
+            wet(soil)
             val restored = when {
                 above.type == crop -> true
                 above.type == Material.CAMPFIRE -> ledger.restoreActiveCrop(soil)
                 above.type.isAir || above.type == Material.WATER -> {
-                    above.setBlockData(crop.createBlockData(), false)
-                    ledger.captureActiveCrop(soil, runtime.settings.id)
+                    val saved = record?.activePlant()?.takeIf { it.material == crop }
+                    above.setBlockData(saved ?: crop.createBlockData(), false)
+                    if (saved == null) ledger.captureActiveCrop(soil, runtime.settings.id)
                     true
                 }
                 else -> false

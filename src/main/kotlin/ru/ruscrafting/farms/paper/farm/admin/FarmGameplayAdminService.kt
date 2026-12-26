@@ -750,7 +750,6 @@ internal class FarmGameplayAdminService(
             "boar-breakout" to FarmIncidentType.BOAR_BREAKOUT,
             "rival-raid" to FarmIncidentType.RIVAL_RAID,
             "tornado" to FarmIncidentType.TORNADO,
-            "hell-greenhouse" to FarmIncidentType.HELL_GREENHOUSE,
         )
         val STANDARD_STAGES = setOf("preparation", "planting", "harvesting", "delivery", "complete", "reset") + INCIDENT_STAGES.keys
         val BED_PATCH_CARE_TYPES = setOf(FarmCareType.SEEDER, FarmCareType.WEEDS, FarmCareType.DISEASE, FarmCareType.MOLES)

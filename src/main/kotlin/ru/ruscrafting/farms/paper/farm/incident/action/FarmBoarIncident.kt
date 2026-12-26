@@ -1,6 +1,7 @@
 package ru.ruscrafting.farms.paper.farm.incident.action
 
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.random.RandomGenerator
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
@@ -26,13 +27,11 @@ import ru.ruscrafting.farms.config.MessageKey
 import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.domain.FarmBoarShieldPolicy
 import ru.ruscrafting.farms.domain.FarmCropDamage
-import ru.ruscrafting.farms.domain.FarmIncidentPlanner
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.domain.FarmSpecialIncidentEngine
-import ru.ruscrafting.farms.domain.FarmSpecialIncidentState
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
 import ru.ruscrafting.farms.domain.worksite.WorksiteDeterministicSeed
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
@@ -42,6 +41,7 @@ import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.block
 import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
+import ru.ruscrafting.farms.paper.farm.field.FarmIncidentCropIndex
 import ru.ruscrafting.farms.paper.platform.FarmMobDespawnPolicy
 import ru.ruscrafting.farms.paper.platform.FarmMobNavigation
 import ru.ruscrafting.farms.paper.worksite.ServiceItemIdentity
@@ -50,6 +50,7 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
 import ru.ruscrafting.farms.paper.worksite.WorksitePlayerReleaseReason
 import ru.ruscrafting.farms.paper.worksite.WorksiteServiceItems
 import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
+import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 
 /** The persisted incident owns its quota and crop journal. A live herd owns its animals and temporary shield identity. */
 internal class FarmBoarIncident(
@@ -60,6 +61,7 @@ internal class FarmBoarIncident(
     private val access: WorksiteAccessPort,
     private val audience: WorksiteAudiencePort,
     private val state: WorksiteStatePort,
+    private val tasks: WorksiteTaskPort,
     private val serviceItems: WorksiteServiceItems,
     private val ledger: FarmBlockLedger,
     private val beds: FarmIncidentBedProvider,
@@ -75,8 +77,9 @@ internal class FarmBoarIncident(
     private val targetKey = NamespacedKey(plugin, "farm_action_target")
     private val herds = mutableMapOf<String, Herd>()
 
-    private class Herd(val shield: ServiceItemIdentity) {
+    private class Herd(val shield: ServiceItemIdentity, var field: FarmIncidentCropIndex? = null) {
         val animals = linkedMapOf<UUID, FarmBoarTracks>()
+        var loadingField = false
 
         fun current(runtime: FarmRuntime) = runtime.state.sequence == shield.sequence &&
             runtime.state.placementSequence == shield.objectiveNonce && runtime.state.phase == FarmPhase.INCIDENT &&
@@ -158,37 +161,51 @@ internal class FarmBoarIncident(
         Bukkit.getWorlds().asSequence().flatMap { it.entities.asSequence() }.filter(::owns).forEach(Entity::remove)
     }
 
-    fun plan(runtime: FarmRuntime): FarmActionIncidentPlanAttempt {
-        val candidates = beds.discover(runtime).filter { plot ->
-            val soil = plot.block() ?: return@filter false
-            val crop = soil.getRelative(org.bukkit.block.BlockFace.UP)
-            runtime.region.contains(soil.location) && crop.type.name in runtime.settings.crops && !crop.type.isAir
+    fun planAsync(runtime: FarmRuntime, current: () -> Boolean): CompletableFuture<FarmActionIncidentPlanAttempt> {
+        val seed = WorksiteDeterministicSeed.derive(runtime.state.placementSequence, random.nextLong())
+        return beds.cropIndexAsync(runtime, current).thenCompose { field ->
+            FarmBoarField.plan(runtime, field, seed, tasks, current).thenApply { attempt ->
+                debug.event(
+                    "farm_boar_candidates",
+                    "zone" to runtime.settings.id,
+                    "indexed" to field.positions.size,
+                    "candidates" to attempt.candidates,
+                    "selected" to (attempt.plan?.plots?.size ?: 0),
+                )
+                attempt
+            }
         }
-        val wanted = (runtime.settings.boarBreakout.activeBoars * 16).coerceIn(16, 64).coerceAtMost(candidates.size)
-        if (wanted == 0) return FarmActionIncidentPlanAttempt(null, 0, "no_eligible_crops")
-        val selected = FarmIncidentPlanner.centralDispersedCenters(
-            candidates,
-            wanted,
-            minimumSpacing = 6.0,
-            selectionIndex = WorksiteDeterministicSeed.derive(runtime.state.placementSequence, random.nextLong()),
-        )
-        debug.event(
-            "farm_boar_candidates",
-            "zone" to runtime.settings.id,
-            "candidates" to candidates.size,
-            "requested" to wanted,
-            "selected" to selected.size,
-        )
-        if (selected.size < runtime.settings.boarBreakout.activeBoars) {
-            return FarmActionIncidentPlanAttempt(null, candidates.size, "insufficient_spaced_plots")
+    }
+
+    fun start(runtime: FarmRuntime, field: FarmIncidentCropIndex) {
+        clear(runtime.settings.id)
+        herds[runtime.settings.id] = Herd(shieldIdentity(runtime), field)
+    }
+
+    fun invalidateFields() {
+        herds.values.forEach { herd ->
+            herd.loadingField = false
+            herd.field = null
         }
-        return FarmActionIncidentPlanAttempt(
-            FarmSpecialIncidentState(
-                points = selected.map { FarmPointPosition(it.world, it.x + 0.5, it.y + 1.0, it.z + 0.5) },
-                plots = selected,
-            ),
-            candidates.size,
-        )
+    }
+
+    /** Persisted routes can respawn immediately. Restore their field index once, before the next trample. */
+    private fun restoreField(runtime: FarmRuntime, herd: Herd) {
+        if (herd.field != null || herd.loadingField) return
+        val zone = runtime.settings.id
+        val token = tasks.lifecycleToken()
+        fun current() = herds[zone] === herd && herd.current(runtime)
+        herd.loadingField = true
+        beds.cropIndexAsync(runtime, ::current).whenComplete { field, failure ->
+            tasks.callSync(token) {
+                if (!current()) return@callSync
+                herd.loadingField = false
+                if (failure == null) herd.field = field
+                else if (access.allowInteraction("farm-boar-field:$zone", 10_000L)) {
+                    state.log(java.util.logging.Level.WARNING, "Could not restore boar trample field: zone=$zone", failure)
+                }
+            }
+        }
     }
 
     private fun participants(runtime: FarmRuntime) = audience.players(runtime.region).filter { eligible(it, runtime) }
@@ -201,6 +218,7 @@ internal class FarmBoarIncident(
             clear(zone)
             Herd(shieldIdentity(runtime)).also { herds[zone] = it }
         }
+        restoreField(runtime, herd)
         players.forEach { player ->
             issueTool(
                 player,
@@ -242,7 +260,6 @@ internal class FarmBoarIncident(
         val special = runtime.state.specialIncident ?: return
         val config = runtime.settings.boarBreakout
         val aggroSquared = config.aggroRadius * config.aggroRadius
-        val fieldBeds = if (runtime.state.specialDamagedCrops.size < config.cropDamageMaximum) beds.discover(runtime) else emptySet()
         var cropsChanged = false
         for (id in herd.animals.keys.toList()) {
             if (!herd.current(runtime)) break
@@ -286,7 +303,9 @@ internal class FarmBoarIncident(
                 if (targetLocation == null || !runtime.region.contains(targetLocation)) {
                     boar.persistentDataContainer.set(targetKey, PersistentDataType.INTEGER, nextBoarTarget(runtime, index))
                 } else if (at.distanceSquared(targetLocation) <= config.cropReachRadius * config.cropReachRadius) {
-                    cropsChanged = damageCrop(runtime, target) || cropsChanged
+                    if (herd.field?.planted(runtime, target) == true) {
+                        cropsChanged = damageCrop(runtime, target) || cropsChanged
+                    }
                     boar.persistentDataContainer.set(targetKey, PersistentDataType.INTEGER, nextBoarTarget(runtime, index))
                 } else {
                     boar.target = null
@@ -294,7 +313,7 @@ internal class FarmBoarIncident(
                 }
             }
             emitBoarChargeParticles(runtime, boar)
-            cropsChanged = trampleAround(runtime, boar, fieldBeds) || cropsChanged
+            herd.field?.let { cropsChanged = trampleAround(runtime, boar, it) || cropsChanged }
             trail.step(boar, runtime, players)
         }
         if (cropsChanged) state.persistAsync()
@@ -305,24 +324,13 @@ internal class FarmBoarIncident(
         return Math.floorMod(current + 1 + runtime.state.incidentProgress, size)
     }
 
-    private fun trampleAround(runtime: FarmRuntime, boar: Hoglin, fieldBeds: Set<FarmPlotPosition>): Boolean {
-        if (runtime.state.specialDamagedCrops.size >= runtime.settings.boarBreakout.cropDamageMaximum) return false
-        val radiusSquared = runtime.settings.boarBreakout.trampleRadius * runtime.settings.boarBreakout.trampleRadius
-        val at = boar.location
+    private fun trampleAround(runtime: FarmRuntime, boar: Hoglin, field: FarmIncidentCropIndex): Boolean {
+        val config = runtime.settings.boarBreakout
+        if (runtime.state.specialDamagedCrops.size >= config.cropDamageMaximum) return false
         var changed = false
-        fieldBeds.asSequence()
-            .filter { plot ->
-                if (plot.world != boar.world.name) return@filter false
-                val dx = plot.x + 0.5 - at.x
-                val dz = plot.z + 0.5 - at.z
-                dx * dx + dz * dz <= radiusSquared
-            }
-            .sortedBy { plot ->
-                val dx = plot.x + 0.5 - at.x
-                val dz = plot.z + 0.5 - at.z
-                dx * dx + dz * dz
-            }
-            .take(runtime.settings.boarBreakout.trampleCropsPerUpdate)
+        FarmBoarField.nearby(boar.location, config.trampleRadius, field.positions).asSequence()
+            .filter { field.available(runtime, it, plantedOnly = false) }
+            .take(config.trampleCropsPerUpdate)
             .forEach { plot -> changed = damageCrop(runtime, plot) || changed }
         return changed
     }

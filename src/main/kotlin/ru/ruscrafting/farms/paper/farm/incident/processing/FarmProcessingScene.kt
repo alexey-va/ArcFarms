@@ -15,6 +15,7 @@ import org.bukkit.plugin.Plugin
 import org.bukkit.util.Transformation
 import org.joml.AxisAngle4f
 import org.joml.Vector3f
+import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PacketDisplay
 import ru.arc.paper.display.PacketItemDisplay
 import ru.arc.paper.display.PacketTextDisplay
@@ -64,6 +65,7 @@ internal data class FarmProcessingSceneObject(
     val interactionHeight: Float = 1.2f,
     val billboard: Display.Billboard = Display.Billboard.VERTICAL,
     val pitchOffset: Float = 0f,
+    val board: FarmProcessingPallet.Board? = null,
 )
 
 internal data class FarmProcessingSceneSpec(
@@ -117,6 +119,10 @@ internal class FarmProcessingScene(
     private val tracked = mutableMapOf<FarmProcessingSceneIdentity, UUID>()
     private val visuals = mutableMapOf<FarmProcessingSceneIdentity, PacketDisplay>()
     private val reconciled = mutableMapOf<String, Long>()
+    private data class ResultPallet(val until: Long, val parts: List<PacketDisplay>) {
+        fun remove() = parts.forEach { it.remove() }
+    }
+    private val results = mutableMapOf<String, ResultPallet>()
 
     fun owns(entity: Entity): Boolean = entity.persistentDataContainer.has(zoneKey, PersistentDataType.STRING)
 
@@ -125,6 +131,7 @@ internal class FarmProcessingScene(
     fun hasZone(zoneId: String): Boolean = desired.containsKey(zoneId) || tracked.keys.any { it.zoneId == zoneId } || visuals.keys.any { it.zoneId == zoneId }
 
     fun ensure(spec: FarmProcessingSceneSpec) {
+        results.remove(spec.zoneId)?.remove()
         val previous = desired[spec.zoneId]
         val changed = previous != spec
         val activeSpec = if (changed) spec else requireNotNull(previous)
@@ -174,7 +181,28 @@ internal class FarmProcessingScene(
         }
     }
 
+    /** Keep only the finished, non-interactive stack while the shift resumes immediately. */
+    fun finishPallet(zoneId: String, last: FarmProcessingSceneObject, tick: Long) {
+        val spec = desired[zoneId] ?: return
+        if (!chunkLoaded(last.location)) return
+        spawn(spec, last, identity(spec, last))
+        val parts = visuals.keys.filter { it.zoneId == zoneId &&
+            (it.role == FarmProcessingSceneRole.OUTPUT_PALLET || it.role == FarmProcessingSceneRole.DELIVERED_PACKAGE)
+        }.mapNotNull { visuals.remove(it) }
+        results.put(zoneId, ResultPallet(tick + 20L, parts))?.remove()
+        parts.forEach { it.isGlowing = false }
+    }
+
+    fun retireResults(tick: Long) {
+        results.values.removeIf { result ->
+            if (tick < result.until) return@removeIf false
+            result.remove()
+            true
+        }
+    }
+
     fun clear(zoneId: String, reason: String) {
+        if (reason != "incident_resolved" && reason != "inactive") results.remove(zoneId)?.remove()
         desired.remove(zoneId)
         desiredTargets.remove(zoneId)
         reconciled.remove(zoneId)
@@ -190,6 +218,8 @@ internal class FarmProcessingScene(
         entities.forEach(Entity::remove)
         visuals.values.forEach { it.remove() }
         visuals.clear()
+        results.values.forEach { it.remove() }
+        results.clear()
         desired.clear()
         desiredTargets.clear()
         tracked.clear()
@@ -234,6 +264,8 @@ internal class FarmProcessingScene(
             tracked[identity] = entity.uniqueId
         } else {
             val display = when (target.role) {
+                FarmProcessingSceneRole.OUTPUT_PALLET ->
+                    displays.spawnBlock(target.location, requireNotNull(target.board).material.createBlockData())
                 FarmProcessingSceneRole.LABEL, FarmProcessingSceneRole.CRANK_TRACK ->
                     displays.spawnText(target.location, requireNotNull(target.text))
                 else -> displays.spawnItem(target.location, requireNotNull(target.item))
@@ -272,6 +304,13 @@ internal class FarmProcessingScene(
             entity.teleport(target.location)
         }
         when (entity) {
+            is PacketBlockDisplay -> {
+                val board = requireNotNull(target.board)
+                entity.block = board.material.createBlockData()
+                entity.transformation = board.pose
+                entity.viewRange = spec.viewRange
+                entity.isGlowing = target.glowing
+            }
             is PacketItemDisplay -> {
                 entity.itemStack = requireNotNull(target.item).clone()
                 entity.itemDisplayTransform = target.transform.bukkit
@@ -301,7 +340,6 @@ internal class FarmProcessingScene(
                     AxisAngle4f(),
                 )
             }
-            else -> error("Unexpected processing display type")
         }
     }
 

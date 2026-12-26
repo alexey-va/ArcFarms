@@ -38,6 +38,9 @@ import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.domain.FarmShiftState
+import ru.ruscrafting.farms.domain.placement.WorksitePlacementPlanner
+import ru.ruscrafting.farms.domain.toWorksitePlacementPoint
+import ru.ruscrafting.farms.domain.worksite.WorksiteDeterministicSeed
 import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.MessageKey
 import ru.ruscrafting.farms.paper.FarmBlockLedger
@@ -68,16 +71,58 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
                 random = java.util.Random(73L),
             )
 
-            controller.initialize(runtime, FarmIncidentType.BOAR_BREAKOUT) shouldBe FarmIncidentType.BOAR_BREAKOUT
+            controller.initializeAsync(runtime, FarmIncidentType.BOAR_BREAKOUT).getNow(null) shouldBe FarmIncidentType.BOAR_BREAKOUT
             bedEnumerations shouldBe 1 // A successful boar plan must not scan the unused raid fallback.
+            controller.ensure(runtime)
+            repeat(8) { controller.update(runtime) }
+            bedEnumerations shouldBe 1 // Trampling only probes cells under hooves.
             val first = requireNotNull(runtime.state.specialIncident).plots.toSet()
             controller.clear(runtime, "repeat_test")
             runtime.state = initial
-            controller.initialize(runtime, FarmIncidentType.BOAR_BREAKOUT) shouldBe FarmIncidentType.BOAR_BREAKOUT
+            controller.initializeAsync(runtime, FarmIncidentType.BOAR_BREAKOUT).getNow(null) shouldBe FarmIncidentType.BOAR_BREAKOUT
             bedEnumerations shouldBe 2
             val second = requireNotNull(runtime.state.specialIncident).plots.toSet()
 
             (first != second) shouldBe true
+        } }
+    }
+
+    test("boar sampling keeps searching after 128 empty beds and accepts the last three eligible plots") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val runtime = fixture.runtime(actionState(FarmIncidentType.BOAR_BREAKOUT, 82))
+            val beds = (6..25).flatMapTo(linkedSetOf()) { x -> (8..24).map { z ->
+                FarmPlotPosition(fixture.world.name, x, 64, z)
+            } }
+            val seed = WorksiteDeterministicSeed.derive(runtime.state.placementSequence, java.util.Random(73L).nextLong())
+            val planted = WorksitePlacementPlanner.seededOrder(beds, seed, FarmPlotPosition::toWorksitePlacementPoint).takeLast(3)
+            planted.forEach { plot ->
+                fixture.world.getBlockAt(plot.x, plot.y, plot.z).type = Material.FARMLAND
+                fixture.world.getBlockAt(plot.x, plot.y + 1, plot.z).type = Material.WHEAT
+            }
+            val point = FarmPointPosition(fixture.world.name, 8.5, 65.0, 20.5)
+            val controller = fixture.actions(runtime, beds, point, point, random = java.util.Random(73L))
+            controller.initializeAsync(runtime, FarmIncidentType.BOAR_BREAKOUT).getNow(null) shouldBe FarmIncidentType.BOAR_BREAKOUT
+            runtime.state.specialIncident?.plots?.toSet() shouldBe planted.toSet()
+        } }
+    }
+
+    test("a replaced asynchronous boar plan cannot spawn, equip or fall back into the next objective") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val runtime = fixture.runtime(actionState(FarmIncidentType.BOAR_BREAKOUT, 84))
+            val point = FarmPointPosition(fixture.world.name, 8.5, 65.0, 20.5)
+            val controller = fixture.actions(runtime, plantedField(fixture, 6..25, 8..24), point, point)
+            val deferred = fixture.deferCompute()
+            val result = controller.initializeAsync(runtime, FarmIncidentType.BOAR_BREAKOUT)
+            repeat(3) { controller.ensure(runtime) }
+            result.isDone shouldBe false
+            deferred.size shouldBe 1
+            controller.clear(runtime, "admin_stage")
+            runtime.state = actionState(FarmIncidentType.RIVAL_RAID, 85)
+            deferred.removeFirst().invoke()
+            result.isCancelled shouldBe true
+            runtime.state.specialIncident shouldBe null
+            fixture.world.entities.none(controller::owns) shouldBe true
+            fixture.transitions.size shouldBe 0
         } }
     }
 
@@ -95,7 +140,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
                 FarmPointPosition(fixture.world.name, 42.5, 65.0, 42.5),
                 random = boarRandom,
             )
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             verify(exactly = 0) { boarRandom.nextLong() }
             controller.ensure(runtime)
             fixture.world.fullTime = 1L
@@ -120,7 +165,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
                 FarmPointPosition(fixture.world.name, 8.5, 65.0, 20.5),
                 FarmPointPosition("other_world", 45.5, 65.0, 45.5))
 
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.BOAR_BREAKOUT
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.BOAR_BREAKOUT
 
             runtime.state.incidentType shouldBe FarmIncidentType.BOAR_BREAKOUT
             runtime.state.specialIncident?.plots?.isNotEmpty() shouldBe true
@@ -134,7 +179,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
                 FarmPointPosition(fixture.world.name, 8.5, 65.0, 20.5),
                 FarmPointPosition("other_world", 45.5, 65.0, 45.5))
 
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe null
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe null
 
             verify(exactly = 1) {
                 fixture.port.log(java.util.logging.Level.WARNING, match {
@@ -156,7 +201,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
                 FarmPointPosition(fixture.world.name, 45.5, 65.0, 45.5),
             )
             val defender = fixture.paper.addPlayer("BoarGuard")
-            controller.initialize(runtime, FarmIncidentType.BOAR_BREAKOUT) shouldBe FarmIncidentType.BOAR_BREAKOUT
+            controller.initializeAsync(runtime, FarmIncidentType.BOAR_BREAKOUT).getNow(null) shouldBe FarmIncidentType.BOAR_BREAKOUT
             (requireNotNull(runtime.state.specialIncident).plots.size > 16) shouldBe true
             controller.ensure(runtime)
             val boar = fixture.world.entities.filterIsInstance<Hoglin>().first(controller::owns)
@@ -195,7 +240,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
                 packed.inventory.setItem(slot, org.bukkit.inventory.ItemStack(Material.COBBLESTONE, 64))
             }
 
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             controller.ensure(runtime)
             val ghast = fixture.world.entities.filterIsInstance<Ghast>().single(controller::owns)
             fixture.world.entities.filterIsInstance<Mob>().filter { it !is Ghast && controller.owns(it) } shouldHaveSize 0
@@ -412,7 +457,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
             }
             val controller = fixture.actions(runtime, beds, receiving, rival, flightSpace = clearFlight)
             val rider = fixture.paper.addPlayer("FastTransitGunner")
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             controller.ensure(runtime)
             val ghast = fixture.world.entities.filterIsInstance<Ghast>().single(controller::owns)
             ghast.location.y shouldBe receiving.y + fixture.zone.rivalRaid.travelHeight
@@ -448,7 +493,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
             }
             val controller = fixture.actions(runtime, beds, receiving, rival, flightSpace = blockedFlight)
             val rider = fixture.paper.addPlayer("RecoveryGunner")
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             controller.ensure(runtime)
             val ghast = fixture.world.entities.filterIsInstance<Ghast>().single(controller::owns)
             controller.interact(PlayerInteractEntityEvent(rider, ghast, EquipmentSlot.HAND)) shouldBe true
@@ -482,7 +527,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
             val controller = fixture.actions(runtime, beds, receiving, rival)
             val rider = fixture.paper.addPlayer("MovingFocusGunner")
 
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             controller.ensure(runtime)
             val ghast = fixture.world.entities.filterIsInstance<Ghast>().single(controller::owns)
             controller.interact(PlayerInteractEntityEvent(rider, ghast, EquipmentSlot.HAND)) shouldBe true
@@ -518,7 +563,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
             val rider = fixture.paper.addPlayer("PortalGunner")
             val cancelled = fixture.paper.addPlayer("PortalCancelled")
 
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             controller.ensure(runtime)
             val portal = fixture.world.entities.filterIsInstance<Interaction>().single(controller::owns)
             portal.location.x shouldBe portalPoint.x
@@ -593,7 +638,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
             val rival = FarmPointPosition(fixture.world.name, 42.5, 65.0, 42.5)
             val controller = fixture.actions(runtime, beds, receiving, rival)
             val gunner = fixture.paper.addPlayer("OutboundGunner")
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             controller.ensure(runtime)
             val ghast = fixture.world.entities.filterIsInstance<Ghast>().single(controller::owns)
             controller.interact(PlayerInteractEntityEvent(gunner, ghast, EquipmentSlot.HAND)) shouldBe true
@@ -627,7 +672,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
             val rival = FarmPointPosition(fixture.world.name, 42.5, 65.0, 42.5)
             val controller = fixture.actions(runtime, beds, receiving, rival)
             val gunner = fixture.paper.addPlayer("BoundaryGunner")
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             controller.ensure(runtime)
             val ghast = fixture.world.entities.filterIsInstance<Ghast>().single(controller::owns)
             controller.interact(PlayerInteractEntityEvent(gunner, ghast, EquipmentSlot.HAND)) shouldBe true
@@ -723,7 +768,7 @@ class FarmActionIncidentMockBukkitIntegrationTest : FunSpec({
             val controller = fixture.actions(runtime, beds, receiving, rival)
             val gunner = fixture.paper.addPlayer("FinalBlastGunner")
 
-            controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+            controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
             controller.ensure(runtime)
             val ghast = fixture.world.entities.filterIsInstance<Ghast>().single(controller::owns)
             controller.interact(PlayerInteractEntityEvent(gunner, ghast, EquipmentSlot.HAND)) shouldBe true

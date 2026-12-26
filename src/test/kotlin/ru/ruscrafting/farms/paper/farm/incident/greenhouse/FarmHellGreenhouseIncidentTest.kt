@@ -25,9 +25,13 @@ import ru.ruscrafting.farms.paper.FarmBlockLedger
 import ru.ruscrafting.farms.paper.RuntimeTaskSupervisor
 import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
+import ru.ruscrafting.farms.paper.farm.care.mole.FarmMoleBurrowJournalCodec
+import ru.ruscrafting.farms.paper.farm.care.mole.FarmMoleBurrowJournalRecord
+import ru.ruscrafting.farms.paper.farm.care.mole.FarmMoleBurrowMarker
 import ru.ruscrafting.farms.paper.farm.care.mole.FarmMoleBurrowWorld
 import ru.ruscrafting.farms.paper.farm.expedition.FarmUndergroundVariant
 import ru.ruscrafting.farms.paper.fixtures.*
+import ru.ruscrafting.farms.persistence.FarmBurrowReturn
 import ru.ruscrafting.farms.persistence.FarmBurrowReturnRepository
 import java.util.concurrent.CompletableFuture
 
@@ -61,6 +65,109 @@ class FarmHellGreenhouseIncidentTest : FunSpec({
             val inactive = shouldThrow<IllegalStateException> { supervisor.token() }
             every { f.port.lifecycleToken() } throws inactive
             (shouldThrow<IllegalStateException> { owner.clear(runtime) } === inactive) shouldBe true
+        } }
+    }
+
+    fun retirementOwner(f: FarmIncidentScenarioFixture): FarmHellGreenhouseIncident {
+        val token = RuntimeTaskSupervisor(TestTaskScheduler()).apply { activate() }.token()
+        every { f.port.lifecycleToken() } returns token
+        every { f.port.runSync(any(), any()) } answers { secondArg<() -> Unit>()(); true }
+        val rooms = FarmMoleBurrowWorld(f.plugin, ArcFarmsDebug({ false }) {},
+            MockBukkitMoleBurrowChunkRetention(), MockBukkitFarmBlockDataDecoder, "farm_greenhouse")
+        return FarmHellGreenhouseIncident(f.plugin, { f.settings }, f.locale, f.port, f.port, f.port,
+            mockk<FarmIncidentBedProvider>(), FarmTransitionSink { target, result, actor ->
+                f.transitions += FarmIncidentScenarioFixture.AppliedTransition(actor, result)
+                target.state = result.state
+            }, FarmBlockLedger(f.plugin), MockBukkitFarmTextDisplays, rooms, f.port,
+            displays = f.displays, viewerParticles = mockk(relaxed = true))
+    }
+
+    test("saved old room stays intact until a cancelled evacuation succeeds and late returns still work") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { f ->
+            val owner = retirementOwner(f)
+            val player = f.paper.addPlayer("SavedExplorer")
+            val entrance = FarmPointPosition(f.world.name, 24.5, 65.0, 24.5)
+            val room = FarmHellGreenhouseState(
+                points = (23..26).map { FarmPointPosition(f.world.name, it + .5, 55.0, 24.5) },
+                entrance = entrance, layoutVersion = 1,
+            )
+            val saved = FarmShiftState(phase = FarmPhase.INCIDENT, sequence = 4, orderId = "bakery_supply",
+                incidentType = FarmIncidentType.HELL_GREENHOUSE, incidentCrop = "WHEAT", incidentRequired = 4,
+                hellGreenhouse = room, contributors = mapOf(player.uniqueId to 2))
+            val runtime = f.persistAndReload(f.runtime(saved))
+            val runtimes = listOf(runtime)
+            val block = f.world.getBlockAt(24, 55, 24)
+            block.type = Material.AIR
+            val record = FarmMoleBurrowJournalRecord(f.world.name, runtime.settings.id, saved.sequence,
+                FarmHellRiftRoom.BURROW_ID, block.x, block.y, block.z, "minecraft:stone", block.blockData.asString,
+                FarmMoleBurrowMarker.START, 1)
+            val key = NamespacedKey(f.plugin, "farm_greenhouse_v1")
+            val journal = FarmMoleBurrowJournalCodec.encode(listOf(record), f.world.name, block.chunk.x,
+                block.chunk.z, f.world.minHeight, f.world.maxHeight)
+            val data = block.chunk.persistentDataContainer
+            data.set(key, PersistentDataType.BYTE_ARRAY, journal)
+            player.teleport(Location(f.world, 24.5, 55.0, 24.5)) shouldBe true
+            var attempts = 0
+            f.paper.server.pluginManager.registerEvents(object : Listener {
+                @EventHandler
+                fun onTeleport(event: PlayerTeleportEvent) {
+                    if (event.player == player && ++attempts == 1) event.isCancelled = true
+                }
+            }, f.plugin)
+
+            owner.reconcileLoaded(runtimes)
+            owner.onChunkLoad(block.chunk, runtimes)
+            owner.retireLegacy(runtime)
+            owner.processBlocks(runtimes, 8)
+            attempts shouldBe 1
+            player.location.y shouldBe 55.0
+            runtime.state shouldBe saved
+            f.transitions.size shouldBe 0
+            verify(exactly = 0) { f.port.persistAsync() }
+            block.type shouldBe Material.AIR
+            requireNotNull(data.get(key, PersistentDataType.BYTE_ARRAY)).contentEquals(journal) shouldBe true
+
+            repeat(2) { owner.retireLegacy(runtime) }
+            attempts shouldBe 2
+            player.location.y shouldBe entrance.y
+            runtime.state.phase shouldBe FarmPhase.HARVESTING
+            runtime.state.hellGreenhouse shouldBe null
+            runtime.state.contributors shouldBe saved.contributors
+            runtime.state.incidentsResolved shouldBe 1
+            f.transitions.single().result.contribution shouldBe 0
+            f.transitions.single().result.events.isEmpty() shouldBe true
+            verify(exactly = 1) { f.port.persistAsync() }
+            owner.processBlocks(runtimes, 8)
+            block.type shouldBe Material.STONE
+            data.has(key, PersistentDataType.BYTE_ARRAY) shouldBe false
+
+            val late = f.paper.addPlayer("LateExplorer")
+            val returns = FarmBurrowReturnRepository(f.plugin.dataFolder.toPath(), FarmUndergroundVariant.HELL_RIFT.returnDirectory)
+            returns.commit(FarmBurrowReturn(late.uniqueId, runtime.settings.id, saved.sequence, f.world.name,
+                26.5, 65.0, 23.5, 0f, 0f, 1L))
+            owner.quit(late)
+            late.teleport(Location(f.world, 25.5, 55.0, 24.5)) shouldBe true
+            owner.recoverPlayer(late)
+            late.location.y shouldBe 65.0
+            late.location.x shouldBe 26.5
+            returns.load(late.uniqueId) shouldBe null
+            owner.cleanup()
+        } }
+    }
+
+    test("a legacy incident with no room skips once without discovering beds or building an entrance") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { f ->
+            val owner = retirementOwner(f)
+            val runtime = f.runtime(FarmShiftState(phase = FarmPhase.INCIDENT, sequence = 7,
+                incidentType = FarmIncidentType.HELL_GREENHOUSE, orderId = "bakery_supply"))
+            repeat(2) { owner.retireLegacy(runtime) }
+            runtime.state.phase shouldBe FarmPhase.HARVESTING
+            runtime.state.incidentType shouldBe null
+            runtime.state.contributors.isEmpty() shouldBe true
+            f.transitions.single().result.contribution shouldBe 0
+            verify(exactly = 1) { f.port.persistAsync() }
+            f.world.entities.none(owner::owns) shouldBe true
+            owner.cleanup()
         } }
     }
 

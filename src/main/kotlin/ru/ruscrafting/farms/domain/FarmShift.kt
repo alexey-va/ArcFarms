@@ -229,6 +229,8 @@ data class FarmSpecialIncidentState(
     val active: Set<Int> = emptySet(),
     val marketAccepted: Boolean = false,
     val marketDeadlineAt: Long = 0,
+    // Older readers require a zero harvest deadline until the buyer gets an answer.
+    val marketOfferDeadlineAt: Long = 0,
 ) {
     init {
         require(points.size <= 256) { "Farm special incident has too many points" }
@@ -237,7 +239,7 @@ data class FarmSpecialIncidentState(
         }
         crop?.let { require(DomainIdentifiers.isContent(it)) { "Invalid special incident crop: $it" } }
         routeName?.let { require(DomainIdentifiers.isOrder(it)) { "Invalid special incident route: $it" } }
-        require(marketDeadlineAt >= 0) { "Farm market deadline is invalid" }
+        require(marketDeadlineAt >= 0 && marketOfferDeadlineAt >= 0) { "Farm market deadline is invalid" }
         val gateRange = points.indices
         require(solution.all(gateRange::contains) && active.all(gateRange::contains)) {
             "Farm channel state references an unknown segment"
@@ -414,7 +416,7 @@ data class FarmShiftState(
 
     fun careProgress(): Int = careTargets.sumOf(FarmCareTarget::progress).coerceAtMost(careRequired())
 
-    fun careRequired(): Int = careGoal ?: careTargets.sumOf(FarmCareTarget::required)
+    fun careRequired(): Int = careGoal ?: FarmCarePlanner.required(careTargets)
 }
 
 fun FarmShiftState.seederStage(): FarmSeederStage? {
@@ -631,7 +633,7 @@ object FarmShiftEngine {
         current: FarmShiftState,
         type: FarmCareType,
         targets: List<FarmCareTarget>,
-        goal: Int = targets.sumOf(FarmCareTarget::required),
+        goal: Int = FarmCarePlanner.required(targets),
         resumeSeeder: Boolean = false,
     ): EngineResult<FarmShiftState, FarmShiftEvent> {
         val validSource = if (type == FarmCareType.SEEDER) {
@@ -646,7 +648,7 @@ object FarmShiftEngine {
         require(targets.isNotEmpty() && targets.size <= 512) { "Farm care scene must contain 1..512 targets" }
         require(targets.map(FarmCareTarget::id).distinct().size == targets.size) { "Farm care scene contains duplicate target ids" }
         require(targets.map { it.position.world }.distinct().size == 1) { "Farm care scene crosses worlds" }
-        require(goal in 1..targets.sumOf(FarmCareTarget::required)) {
+        require(goal in 1..FarmCarePlanner.required(targets)) {
             "Farm care goal must fit the available target progress"
         }
         if (type == FarmCareType.SEEDER) {
@@ -773,6 +775,9 @@ object FarmShiftEngine {
     ): EngineResult<FarmShiftState, FarmShiftEvent> {
         if (current.phase != FarmPhase.CARE) return EngineResult(current, false)
         val target = current.careTargets.firstOrNull { it.id == targetId } ?: return EngineResult(current, false)
+        if (target.role == FarmCareRole.HIVE && current.careTargets.any { it.role == FarmCareRole.HIVE && it.complete }) {
+            return EngineResult(current, false)
+        }
         if (target.complete) return EngineResult(current, false)
         val targets = current.careTargets.map { candidate ->
             if (candidate.id == targetId) candidate.copy(progress = candidate.progress + 1) else candidate

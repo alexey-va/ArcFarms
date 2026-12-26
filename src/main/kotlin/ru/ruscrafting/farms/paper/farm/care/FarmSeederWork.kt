@@ -58,11 +58,13 @@ internal class FarmSeederWork(
         val result = if (processed.isEmpty()) null else
             FarmShiftEngine.workSeeder(runtime.state, processed, participants.mapTo(linkedSetOf(), Player::getUniqueId))
         val gain = result?.contribution ?: 0
-        if (rig.guidance.sample(runtime, actor.uniqueId, rig.horse.location, now, gain, candidates)) {
+        if (result != null && result.accepted && gain > 0) transitions.apply(runtime, result, actor)
+        // Reconcile after credit so a finished row never survives as the next route.
+        if (runtime.state.seederStage() != stage) rig.guidance.reset()
+        else if (rig.guidance.sample(runtime, actor.uniqueId, rig.horse.location, now, gain, candidates, processed)) {
             audience.sendActionBar(actor, MessageKey.FARM_CARE_SEEDER_BLOCKED)
         }
         if (result == null || !result.accepted || gain <= 0) return
-        transitions.apply(runtime, result, actor)
         // The last physical batch can be larger than the outstanding quota. Never count automatic repairs.
         presentation.machineSwath(runtime, processed.take(gain), stage)
         val values = mapOf("count" to locale.text(gain))

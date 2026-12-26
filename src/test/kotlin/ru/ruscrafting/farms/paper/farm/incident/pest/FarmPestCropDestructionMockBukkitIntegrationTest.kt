@@ -36,6 +36,8 @@ import ru.ruscrafting.farms.paper.WorksiteRuntimePort
 import ru.ruscrafting.farms.paper.block
 import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
+import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmBlockPassability
+import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmMobDespawns
 import java.util.Random
 
 class FarmPestCropDestructionMockBukkitIntegrationTest : FunSpec({
@@ -136,6 +138,7 @@ private fun pestCropFixture(world: WorldMock, plugin: Plugin, paper: MockBukkitT
         every { pestSpawnRadius } returns 0
         every { pestNestCount } returns 1
         every { pestNestHealth } returns 1
+        every { pestNestDisplayScale } returns 2f
         every { pestSpawnsPerNest } returns 1
         every { pestMaxAlive } returns 1
         every { pestSpawnIntervalSeconds } returns 1
@@ -201,6 +204,9 @@ private fun pestCropFixture(world: WorldMock, plugin: Plugin, paper: MockBukkitT
         beds = FarmIncidentBedProvider { emptySet() },
         transitions = transitions,
         random = Random(1L),
+        serviceItems = mockk(relaxed = true),
+        mobDespawns = MockBukkitFarmMobDespawns,
+        blockPassability = MockBukkitFarmBlockPassability,
     )
     return PestCropFixture(runtime, controller, ledger, cropBeds, pending)
 }

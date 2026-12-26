@@ -1,6 +1,8 @@
 package ru.ruscrafting.farms.paper.farm.incident.action
 
 import java.util.UUID
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 import java.util.logging.Level
 import java.util.random.RandomGenerator
 import org.bukkit.Location
@@ -28,9 +30,11 @@ import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.FarmBlockLedger
 import ru.ruscrafting.farms.paper.FarmNightShiftController
 import ru.ruscrafting.farms.paper.FarmRuntime
+import ru.ruscrafting.farms.paper.preparationChunksLoaded
 import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
+import ru.ruscrafting.farms.paper.farm.field.FarmIncidentCropIndex
 import ru.ruscrafting.farms.paper.platform.FarmBlastDebrisVisuals
 import ru.ruscrafting.farms.paper.platform.FarmEntityRayTrace
 import ru.ruscrafting.farms.paper.platform.FarmMobDespawnPolicy
@@ -56,6 +60,7 @@ internal data class FarmActionIncidentPlanAttempt(
     val plan: FarmSpecialIncidentState?,
     val candidates: Int,
     val rejection: String? = null,
+    val boarField: FarmIncidentCropIndex? = null,
 )
 
 /** Routes both field incidents through the same quota and transition owners. */
@@ -67,13 +72,13 @@ internal class FarmActionIncidentController(
     access: WorksiteAccessPort,
     private val audience: WorksiteAudiencePort,
     private val state: WorksiteStatePort,
-    tasks: WorksiteTaskPort,
+    private val tasks: WorksiteTaskPort,
     serviceItems: WorksiteServiceItems,
     ledger: FarmBlockLedger,
     beds: FarmIncidentBedProvider,
     points: FarmPointProvider,
-    transitions: FarmTransitionSink,
-    runtimes: () -> Collection<FarmRuntime>,
+    private val transitions: FarmTransitionSink,
+    private val runtimes: () -> Collection<FarmRuntime>,
     entityRayTrace: FarmEntityRayTrace,
     mobDespawns: FarmMobDespawnPolicy,
     mobNavigation: FarmMobNavigation,
@@ -88,8 +93,9 @@ internal class FarmActionIncidentController(
     displays: PaperPacketDisplays,
     viewerParticles: PaperViewerParticles,
 ) {
+    private val pending = mutableMapOf<String, CompletableFuture<FarmIncidentType?>>()
     private val boars = FarmBoarIncident(
-        plugin, settings, locale, debug, access, audience, state, serviceItems, ledger, beds,
+        plugin, settings, locale, debug, access, audience, state, tasks, serviceItems, ledger, beds,
         transitions, runtimes, mobDespawns, mobNavigation, random, displays,
     )
     private val raid = FarmRivalRaidController(
@@ -120,10 +126,23 @@ internal class FarmActionIncidentController(
         viewerParticles = viewerParticles,
     )
 
-    fun initialize(runtime: FarmRuntime, type: FarmIncidentType): FarmIncidentType? {
+    fun initializeAsync(runtime: FarmRuntime, type: FarmIncidentType): CompletableFuture<FarmIncidentType?> {
         if (runtime.state.phase != FarmPhase.INCIDENT || runtime.state.incidentType != type ||
             runtime.state.specialIncident != null || type !in ACTION_FARM_INCIDENT_TYPES
-        ) return null
+        ) return CompletableFuture.completedFuture(null)
+        val zone = runtime.settings.id
+        pending[zone]?.let { return it }
+        val rules = runtime.settings
+        val source = runtime.state
+        val readyAtStart = runtime.preparationChunksLoaded()
+        val token = tasks.lifecycleToken()
+        val result = CompletableFuture<FarmIncidentType?>()
+        fun current() = pending[zone] === result && runtime.settings === rules &&
+            runtime.state.sequence == source.sequence && runtime.state.placementSequence == source.placementSequence &&
+            runtime.state.phase == FarmPhase.INCIDENT && runtime.state.incidentType == type && runtime.state.specialIncident == null
+        fun checkCurrent() {
+            if (!current() || runtimes().none { it === runtime }) throw CancellationException("Action incident changed")
+        }
         val order = runtime.state.orderId?.let(runtime.orders::get)
         val configuredTypes = order?.incidentTypes.orEmpty().filter(ACTION_FARM_INCIDENT_TYPES::contains)
         val scheduledTypes = order?.let { configured ->
@@ -136,25 +155,57 @@ internal class FarmActionIncidentController(
         }.orEmpty()
         val candidates = (listOf(type) + configuredTypes.filterNot(scheduledTypes::contains) + configuredTypes).distinct()
         val attempts = mutableListOf<Pair<FarmIncidentType, FarmActionIncidentPlanAttempt>>()
-        val selected = candidates.firstNotNullOfOrNull { candidate ->
-            val attempt = when (candidate) {
-                FarmIncidentType.BOAR_BREAKOUT -> boars.plan(runtime)
-                FarmIncidentType.RIVAL_RAID -> raid.plan(runtime)
-                else -> FarmActionIncidentPlanAttempt(null, 0, "unsupported_type")
+        fun select(index: Int): CompletableFuture<FarmIncidentType?> {
+            checkCurrent()
+            val candidate = candidates.getOrNull(index) ?: run {
+                // A failed sample taken while chunks were missing cannot rule out a plan after they load.
+                if (!readyAtStart || !runtime.preparationChunksLoaded()) return CompletableFuture.completedFuture(null)
+                val skipped = FarmSpecialIncidentEngine.skipUnavailable(runtime.state)
+                if (!skipped.accepted) return CompletableFuture.completedFuture(null)
+                state.log(
+                    Level.WARNING,
+                    "Could not plan farm action incident: zone=$zone sequence=${source.sequence} " +
+                        "requested=$type attempts=${attempts.joinToString { (candidate, attempt) ->
+                            "$candidate:${attempt.rejection ?: "unknown"}(candidates=${attempt.candidates})"
+                        }}",
+                )
+                transitions.apply(runtime, skipped, null)
+                state.persistAsync()
+                return CompletableFuture.completedFuture(null)
             }
-            attempts += candidate to attempt
-            attempt.plan?.let { candidate to it }
-        } ?: run {
-            state.log(
-                Level.WARNING,
-                "Could not plan farm action incident: zone=${runtime.settings.id} sequence=${runtime.state.sequence} " +
-                    "requested=$type attempts=${attempts.joinToString { (candidate, attempt) ->
-                        "$candidate:${attempt.rejection ?: "unknown"}(candidates=${attempt.candidates})"
-                    }}",
-            )
-            return null
+            val plan = when (candidate) {
+                FarmIncidentType.BOAR_BREAKOUT -> boars.planAsync(runtime, ::current)
+                FarmIncidentType.RIVAL_RAID -> CompletableFuture.completedFuture(raid.plan(runtime))
+                else -> error("Unsupported action incident $candidate")
+            }
+            return plan.thenCompose { attempt ->
+                checkCurrent()
+                attempts += candidate to attempt
+                if (attempt.plan == null) select(index + 1)
+                else CompletableFuture.completedFuture(start(runtime, type, candidate, attempt))
+            }
         }
-        val (activeType, plan) = selected
+        pending[zone] = result
+        CompletableFuture.completedFuture(Unit).thenCompose { select(0) }.whenComplete { selected, failure ->
+            if (failure == null) {
+                pending.remove(zone, result)
+                result.complete(selected)
+            } else {
+                tasks.callSync(token) {
+                    if (pending.remove(zone, result) && failure !is CancellationException && failure.cause !is CancellationException) {
+                        state.log(Level.WARNING, "Could not prepare farm action: zone=$zone type=$type", failure)
+                    }
+                    result.completeExceptionally(failure)
+                }.whenComplete { _, stopped -> if (stopped != null) result.completeExceptionally(stopped) }
+            }
+        }
+        return result
+    }
+
+    private fun start(
+        runtime: FarmRuntime, type: FarmIncidentType, activeType: FarmIncidentType, attempt: FarmActionIncidentPlanAttempt,
+    ): FarmIncidentType? {
+        val plan = requireNotNull(attempt.plan)
         if (activeType != type) {
             val retargeted = FarmSpecialIncidentEngine.retargetUninitialized(runtime.state, activeType)
             if (!retargeted.accepted) return null
@@ -174,9 +225,8 @@ internal class FarmActionIncidentController(
         val initialized = FarmSpecialIncidentEngine.initialize(runtime.state, activeType, plan, required)
         if (!initialized.accepted) return null
         runtime.state = initialized.state
-        if (activeType == FarmIncidentType.RIVAL_RAID) {
-            raid.start(runtime, plan)
-        }
+        if (activeType == FarmIncidentType.RIVAL_RAID) raid.start(runtime, plan)
+        else boars.start(runtime, requireNotNull(attempt.boarField))
         debug.event(
             "farm_action_incident_initialized",
             "zone" to runtime.settings.id,
@@ -196,9 +246,13 @@ internal class FarmActionIncidentController(
             clearZone(runtime.settings.id, "inactive")
             return
         }
-        val activeType = if (runtime.state.specialIncident == null) initialize(runtime, requireNotNull(type)) else type
-            ?: return
-        when (activeType) {
+        if (runtime.state.specialIncident == null) {
+            if (runtime.settings.id !in pending) initializeAsync(runtime, requireNotNull(type)).thenAccept { selected ->
+                if (selected != null) ensure(runtime)
+            }
+            return
+        }
+        when (type) {
             FarmIncidentType.BOAR_BREAKOUT -> boars.ensure(runtime)
             FarmIncidentType.RIVAL_RAID -> raid.ensure(runtime)
             else -> Unit
@@ -272,12 +326,20 @@ internal class FarmActionIncidentController(
     fun clear(runtime: FarmRuntime, reason: String) = clearZone(runtime.settings.id, reason)
 
     private fun clearZone(zoneId: String, reason: String) {
+        pending.remove(zoneId)?.cancel(false)
         boars.clear(zoneId)
         raid.clear(zoneId, reason)
         debug.event("farm_action_incident_cleared", "zone" to zoneId, "reason" to reason)
     }
 
+    fun beforeReload() {
+        pending.values.toList().forEach { it.cancel(false) }
+        pending.clear()
+        boars.invalidateFields()
+    }
+
     fun cleanup(reason: String) {
+        beforeReload()
         boars.cleanup()
         raid.cleanup(reason)
     }

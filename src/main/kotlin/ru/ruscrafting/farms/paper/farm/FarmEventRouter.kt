@@ -66,6 +66,7 @@ import ru.ruscrafting.farms.paper.farm.protection.protectsFarmTerrain
 import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
 import ru.ruscrafting.farms.paper.farm.enterprise.FarmEnterprisePort
 import ru.ruscrafting.farms.paper.farm.field.FarmFieldController
+import ru.ruscrafting.farms.paper.farm.field.intersectsChannel
 import ru.ruscrafting.farms.paper.farm.harvest.FarmHarvestController
 import ru.ruscrafting.farms.paper.farm.incident.drought.FarmDroughtIncident
 import ru.ruscrafting.farms.paper.farm.incident.bird.FarmBirdIncident
@@ -347,6 +348,7 @@ internal class FarmEventRouter(
             care.releasePlayer(player, "left_zone")
             special.leaveZone(player, from)
             actionIncidents.leaveZone(player, from)
+            pests.leaveZone(player, from)
             if (routeRuntime == null) hud.removePlayer(player, "left_zone")
         }
         if (to != null && from !== to) hud.enter(player, to)
@@ -413,6 +415,11 @@ internal class FarmEventRouter(
             return
         }
         if (worldAdmin.isEditing(event.player) || event.hand != EquipmentSlot.HAND) return
+        if (pests.ownsNest(event.rightClicked)) {
+            event.isCancelled = true
+            pests.hitNest(event.rightClicked, event.player, runtimes())
+            return
+        }
         if (greenhouse.interact(event, runtimes())) return
         if (foodDelivery.interact(event, runtimes())) return
         if (actionIncidents.interact(event)) return
@@ -469,6 +476,20 @@ internal class FarmEventRouter(
     fun onSeederAttack(event: io.papermc.paper.event.player.PrePlayerAttackEntityEvent): Boolean {
         if (event.isCancelled && event.willAttack()) return false
         val target = event.attacked
+        if (pests.ownsNest(target)) {
+            event.isCancelled = true
+            if (!worldAdmin.isInspecting(event.player) && !worldAdmin.isEditing(event.player)) {
+                pests.hitNest(target, event.player, runtimes())
+            }
+            return true
+        }
+        if (target is org.bukkit.entity.Interaction && care.ownsMoleMarker(target)) {
+            event.isCancelled = true
+            if (!worldAdmin.isInspecting(event.player) && !worldAdmin.isEditing(event.player)) {
+                care.clickMoleMarker(event.player, target)
+            }
+            return true
+        }
         if (target !is org.bukkit.entity.Horse && target !is org.bukkit.entity.Interaction) return false
         if (care.identity(target)?.role != ru.ruscrafting.farms.domain.FarmCareRole.SEEDER_HORSE) return false
         event.isCancelled = true
@@ -515,11 +536,8 @@ internal class FarmEventRouter(
             return
         }
         if (care.onDamage(event)) return
-        pests.nestZoneId(event.entity)?.let { zoneId ->
+        if (pests.ownsNest(event.entity)) {
             event.isCancelled = true
-            val attacker = (event as? EntityDamageByEntityEvent)?.playerDamager() ?: return
-            val runtime = runtimes().firstOrNull { it.settings.id == zoneId } ?: return
-            pests.damageNest(runtime, event.entity, attacker)
             return
         }
         if (delivery.owns(event.entity) || supplies.owns(event.entity) || scene.owns(event.entity)) {
@@ -754,6 +772,10 @@ internal class FarmEventRouter(
         event.isCancelled = true
         val position = soil.toFarmPlotPosition()
         val previous = runtime.state
+        if (previous.intersectsChannel { it == position }) {
+            audience.sendActionBar(event.player, MessageKey.ADMIN_EDIT_ACTIVE_SHIFT)
+            return
+        }
         val removal = FarmAdminEdit.removePlot(previous, position, runtime.settings.fieldCompletionPercent)
         if (previous.careType == FarmCareType.DITCH_RESCUE &&
             (removal.shiftRetired || removal.state.careTargets != previous.careTargets) &&

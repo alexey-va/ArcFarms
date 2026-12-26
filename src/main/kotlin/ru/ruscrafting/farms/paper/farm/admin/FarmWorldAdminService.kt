@@ -28,6 +28,7 @@ import ru.ruscrafting.farms.paper.FarmBlockLedger
 import ru.ruscrafting.farms.paper.FarmBlockRegistry
 import ru.ruscrafting.farms.paper.FarmFixedCropPosition
 import ru.ruscrafting.farms.paper.FarmRuntime
+import ru.ruscrafting.farms.paper.FarmWorldEditSelection
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
 import ru.ruscrafting.farms.paper.WorldEditSelectionReader
@@ -36,6 +37,7 @@ import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
 import ru.ruscrafting.farms.paper.farm.care.FarmCareController
 import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
 import ru.ruscrafting.farms.paper.farm.enterprise.FarmEnterprisePort
+import ru.ruscrafting.farms.paper.farm.field.intersectsChannel
 import ru.ruscrafting.farms.paper.farm.incident.pest.FarmPestIncident
 import ru.ruscrafting.farms.paper.farm.incident.special.FarmSpecialIncidentController
 import ru.ruscrafting.farms.paper.farm.recovery.FarmFixedCropRecoveryController
@@ -353,12 +355,20 @@ internal class FarmWorldAdminService(
             }
             is WorldEditSelectionResult.Available -> result.selection
         }
+        return unmanageSelection(player, runtime, selection)
+    }
+
+    fun unmanageSelection(player: Player, runtime: FarmRuntime, selection: FarmWorldEditSelection): Boolean {
         if (selection.world != runtime.region.world.name) {
             port.sendChat(
                 player,
                 MessageKey.ADMIN_UNMANAGE_WRONG_WORLD,
                 mapOf("world" to locale.text(selection.world), "expected" to locale.text(runtime.region.world.name)),
             )
+            return false
+        }
+        if (runtime.state.intersectsChannel(selection::contains)) {
+            port.sendChat(player, MessageKey.ADMIN_EDIT_ACTIVE_SHIFT)
             return false
         }
         val tracked = linkedSetOf<FarmPlotPosition>().apply {

@@ -85,14 +85,28 @@ internal object WorksitePlayerItems {
         player: Player,
         items: List<ItemStack>,
         scope: WorksitePlayerItemScope = WorksitePlayerItemScope.OWNED,
+        equipFirst: Boolean = false,
         remove: (ItemStack?) -> Boolean,
     ): List<Int>? {
         val snapshot = Snapshot.capture(player, scope)
         removeAll(player, scope, remove)
-        return placeSelectedFirst(player, items) ?: run {
+        val slots = placeSelectedFirst(player, items) ?: run {
             snapshot.restore(player)
-            null
+            return null
         }
+        if (!equipFirst) return slots
+        val inventory = player.inventory
+        val first = slots.first()
+        if (first < 9) {
+            inventory.heldItemSlot = first
+            return slots
+        }
+        // Every hotbar slot is occupied. Swap only after the loadout has secured storage.
+        val selected = inventory.heldItemSlot
+        val personal = inventory.getItem(selected)?.clone()
+        inventory.setItem(selected, inventory.getItem(first)?.clone())
+        inventory.setItem(first, personal)
+        return listOf(selected) + slots.drop(1)
     }
 
     fun transform(

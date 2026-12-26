@@ -6,8 +6,21 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import io.papermc.paper.event.player.PrePlayerAttackEntityEvent
+import org.bukkit.GameMode
+import org.bukkit.entity.Interaction
+import org.bukkit.event.player.PlayerInteractEntityEvent
+import org.bukkit.inventory.EquipmentSlot
+import ru.ruscrafting.farms.domain.FarmShiftState
+import ru.ruscrafting.farms.paper.farm.admin.FarmWorldAdminService
+import ru.ruscrafting.farms.paper.farm.care.FarmCareController
+import ru.ruscrafting.farms.paper.farm.incident.farmEventRouter
+import ru.ruscrafting.farms.paper.fixtures.FarmIncidentScenarioFixture
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Location
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.Player
 import org.bukkit.entity.Rabbit
@@ -20,14 +33,47 @@ import java.util.concurrent.CompletableFuture
 import java.util.UUID
 
 class FarmMoleLifecycleMockBukkitIntegrationTest : FunSpec({
+    test("the same burrow marker receives a main-hand use or a non-attackable hit in both game modes") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val care = mockk<FarmCareController>(relaxed = true)
+            val admin = mockk<FarmWorldAdminService>(relaxed = true)
+            val router = farmEventRouter(fixture, fixture.runtime(FarmShiftState()), care = care, worldAdmin = admin)
+            val player = fixture.paper.addPlayer("MoleClicker")
+            player.teleport(Location(fixture.world, 8.5, 65.0, 8.5))
+            val marker = fixture.world.spawn(player.location, Interaction::class.java)
+            every { care.ownsMoleMarker(marker) } returns true
+            every { care.owns(marker) } returns true
+            for (mode in listOf(GameMode.CREATIVE, GameMode.SURVIVAL)) {
+                player.gameMode = mode
+                val hit = PrePlayerAttackEntityEvent(player, marker, false)
+                router.onSeederAttack(hit) shouldBe true
+                hit.isCancelled shouldBe true
+                val use = PlayerInteractEntityEvent(player, marker, EquipmentSlot.HAND)
+                router.onInteractEntityLowest(use)
+                router.onInteractEntity(use)
+                use.isCancelled shouldBe true
+                router.onInteractEntity(PlayerInteractEntityEvent(player, marker, EquipmentSlot.OFF_HAND))
+            }
+            every { admin.isEditing(player) } returns true
+            router.onSeederAttack(PrePlayerAttackEntityEvent(player, marker, false)) shouldBe true
+            router.onInteractEntity(PlayerInteractEntityEvent(player, marker, EquipmentSlot.HAND))
+            verify(exactly = 2) { care.clickMoleMarker(player, marker) }
+            verify(exactly = 2) { care.interact(player, marker) }
+        } }
+    }
+
     test("surface burrow entrances are visible across the full field") {
         requiredMockBukkitScenario { FarmMoleScenarioFixture.open(burrowCount = 1).use { fixture ->
             fixture.executeComputeTasks()
-            fixture.prepareAndBuild()
+            val scene = fixture.prepareAndBuild().single()
 
             val entrance = fixture.world.entities.filterIsInstance<ItemDisplay>()
                 .single { fixture.role(it) == "ENTRANCE" }
             entrance.viewRange shouldBe 3.0f
+            val hitbox = fixture.interaction("ENTRANCE", scene.burrowId)
+            hitbox.location.y shouldBe scene.surface.y
+            (entrance.location.y in hitbox.location.y..hitbox.location.y + hitbox.interactionHeight) shouldBe true
+            fixture.interaction("LAIR", scene.burrowId).location.y shouldBe scene.lair.y + .55
 
             fixture.restoreWorld()
         } }
@@ -85,6 +131,55 @@ class FarmMoleLifecycleMockBukkitIntegrationTest : FunSpec({
             fixture.controller.cleanup("reload")
             update() shouldBe emptySet()
             titles shouldBe emptyMap()
+            fixture.restoreWorld()
+        } }
+    }
+
+    test("the first bearing follows the tunnel to its bend and survives jumps and mud height") {
+        requiredMockBukkitScenario { FarmMoleScenarioFixture.open(burrowCount = 1).use { fixture ->
+            val world = fixture.world
+            val passage = listOf(0 to 0, 1 to 0, 2 to 0, 3 to 0, 3 to 1, 3 to 2, 3 to 3)
+            val records = passage.flatMap { (x, z) ->
+                listOf(49, 50, 51).map { y ->
+                    FarmMoleBurrowJournalRecord(world.name, "test", 1, x = x, y = y, z = z,
+                        originalData = "minecraft:stone", burrowData = if (y == 49) "minecraft:mud" else "minecraft:air",
+                        marker = FarmMoleBurrowMarker.NONE, totalRecords = passage.size * 3)
+                }
+            }
+            val start = Location(world, .5, 50.0, .5)
+            val corner = Location(world, 3.5, 50.0, .5)
+            val lair = Location(world, 3.5, 50.0, 3.5)
+            val scene = FarmMoleBurrowScene(world, "test", 1, 0, start, start, lair, records)
+            for (offset in listOf(-.125, .0, 1.25)) {
+                val at = start.clone().add(0.0, offset, 0.0)
+                val distance = scene.pathDistanceToLair(at)
+                distance shouldBe 6
+                scene.waypointToLair(at, requireNotNull(distance)) shouldBe corner
+            }
+            scene.waypointToLair(corner, 3) shouldBe lair
+            scene.pathDistanceToLair(Location(world, .5, 65.0, .5)) shouldBe null
+        } }
+    }
+
+    test("crossing the surface boundary on entry keeps a live compass and a committed way back") {
+        requiredMockBukkitScenario { FarmMoleScenarioFixture.open(burrowCount = 1).use { fixture ->
+            fixture.executeComputeTasks()
+            val scene = fixture.prepareAndBuild().single()
+            val player = fixture.paper.addPlayer("MoleReturn")
+            val updates = mutableListOf<String>()
+            every { fixture.port.updateBar(any(), any(), any(), any(), any(), any()) } answers {
+                updates += secondArg<String>()
+                Unit
+            }
+            fixture.enter(player, scene)
+            updates shouldBe listOf("farm-compass:${fixture.runtime.settings.id}")
+            fixture.controller.releasePlayer(player, "left_zone")
+            fixture.controller.inside(player) shouldBe true
+            fixture.pendingReturn(player) shouldBe true
+            fixture.controller.onMove(org.bukkit.event.player.PlayerMoveEvent(player, player.location, scene.surface))
+            fixture.controller.inside(player) shouldBe false
+            fixture.pendingReturn(player) shouldBe false
+            player.teleport(scene.surface)
             fixture.restoreWorld()
         } }
     }

@@ -16,6 +16,22 @@ object FarmCarePlanner {
             .coerceAtMost(maximum.toLong()).coerceAtMost(available.toLong()).toInt()
     }
 
+    /** Count the work once at stage selection, before any late arrivals or departures. */
+    fun targetCount(type: FarmCareType, activePlayers: Int, perPlayer: Int, maximum: Int, available: Int): Int {
+        val perWorker = when (type) {
+            FarmCareType.IRRIGATION, FarmCareType.STORM_COVERS -> (perPlayer + 1) / 2
+            // The first pollen pickup is one additional shared action.
+            FarmCareType.POLLINATION -> (perPlayer / 2).coerceAtLeast(1)
+            else -> perPlayer
+        }
+        val cap = if (type == FarmCareType.IRRIGATION || type == FarmCareType.STORM_COVERS ||
+            type == FarmCareType.POLLINATION) (maximum + 1) / 2 else maximum
+        return targetCount(activePlayers, perWorker, cap, available)
+    }
+
+    fun animals(activePlayers: Int, configured: Int): Int =
+        if (activePlayers <= 1) minOf(3, configured) else configured
+
     internal fun scarecrows(
         beds: List<FarmPlotPosition>,
         activePlayers: Int,
@@ -55,13 +71,25 @@ object FarmCarePlanner {
         return ordered.mapIndexed { index, target -> target.copy(id = index) }
     }
 
+    /** Collecting pollen is one shared step, regardless of which hive is used. */
+    fun required(targets: List<FarmCareTarget>): Int {
+        val hives = targets.count { it.role == FarmCareRole.HIVE }
+        return targets.sumOf(FarmCareTarget::required) - (hives - 1).coerceAtLeast(0)
+    }
+
     fun preserveProgress(
         previous: List<FarmCareTarget>,
         rebuilt: List<FarmCareTarget>,
     ): List<FarmCareTarget> {
         val previousByPosition = previous.associateBy { target -> target.role to target.position }
         val previousByRole = previous.groupBy(FarmCareTarget::role)
+        val collected = previous.firstOrNull { it.role == FarmCareRole.HIVE && it.complete }
+        val creditedHive = collected?.let { old ->
+            rebuilt.firstOrNull { it.role == FarmCareRole.HIVE && it.position == old.position }
+                ?: rebuilt.firstOrNull { it.role == FarmCareRole.HIVE }
+        }
         return rebuilt.map { target ->
+            if (target.role == FarmCareRole.HIVE) return@map target.copy(progress = if (target == creditedHive) 1 else 0)
             val old = previousByPosition[target.role to target.position]
                 ?: previousByRole[target.role]?.singleOrNull()
             target.copy(progress = (old?.progress ?: 0).coerceAtMost(target.required))

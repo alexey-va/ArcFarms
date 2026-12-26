@@ -32,6 +32,8 @@ import ru.ruscrafting.farms.paper.preparationChunksLoaded
 import ru.ruscrafting.farms.paper.WorksiteRuntimePort
 import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
+import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmBlockPassability
+import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmMobDespawns
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import java.util.Random
 
@@ -65,7 +67,7 @@ class FarmPestIncidentMockBukkitTest : FunSpec({
         world.entities.filter(restarted::ownsNest).map { it.uniqueId }.distinct() shouldHaveSize 4
     }
 
-    test("pest nests are twice normal size and visible across the full field") {
+    test("pest nests cover two blocks across and are visible across the full field") {
         val fixture = pestFixture(world, plugin)
 
         fixture.controller.ensure(fixture.runtime)
@@ -73,7 +75,7 @@ class FarmPestIncidentMockBukkitTest : FunSpec({
         val displays = world.entities.filterIsInstance<ItemDisplay>().filter(fixture.controller::ownsNest)
         displays shouldHaveSize 2
         displays.all { it.viewRange == 3.0f } shouldBe true
-        displays.all { it.transformation.scale.x == 2.0f && it.transformation.scale.y == 2.0f && it.transformation.scale.z == 2.0f } shouldBe true
+        displays.all { it.transformation.scale.x == 2f && it.transformation.scale.y == 1.5f && it.transformation.scale.z == 2f } shouldBe true
     }
 
     test("sequence change replaces stale nest entities instead of retaining orphans") {
@@ -120,6 +122,7 @@ class FarmPestIncidentMockBukkitTest : FunSpec({
             every { crops } returns setOf("WHEAT")
             every { pestNestCount } returns 2
             every { pestNestHealth } returns 3
+            every { pestNestDisplayScale } returns 2f
             every { pestNestMinSpacing } returns 1.0
             every { pestSpawnsPerNest } returns 1
             every { pestMaxAlive } returns 2
@@ -145,6 +148,7 @@ class FarmPestIncidentMockBukkitTest : FunSpec({
         val controller = FarmPestIncident(
             plugin, { config }, mockk(relaxed = true), ArcFarmsDebug({ false }) {}, port, port, port, port,
             mockk(relaxed = true), registry, FarmIncidentBedProvider { available }, sink, Random(1L),
+            mockk(relaxed = true), MockBukkitFarmMobDespawns, MockBukkitFarmBlockPassability,
         )
 
         runtime.preparationChunksLoaded() shouldBe false
@@ -182,6 +186,7 @@ private fun pestFixture(world: WorldMock, plugin: Plugin): PestFixture {
         every { id } returns "communal_farm"
         every { displayViewRange } returns 1.0f
         every { pestNestDisplayScale } returns 2.0f
+        every { pestNestHealth } returns 3
     }
     val nests = listOf(
         FarmPestNest(FarmPlotPosition(world.name, 4, 64, 4), health = 3),
@@ -219,6 +224,9 @@ private fun pestFixture(world: WorldMock, plugin: Plugin): PestFixture {
         beds = FarmIncidentBedProvider { emptySet() },
         transitions = sink,
         random = Random(1L),
+        serviceItems = mockk(relaxed = true),
+        mobDespawns = MockBukkitFarmMobDespawns,
+        blockPassability = MockBukkitFarmBlockPassability,
         entityLookup = entityLookup,
     )
     return PestFixture(runtime, create(), ::create, entityLookup)

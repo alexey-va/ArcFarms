@@ -29,6 +29,7 @@ import ru.ruscrafting.farms.paper.farm.care.mole.PaperMoleBurrowChunkRetention
 import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
 import ru.ruscrafting.farms.paper.farm.enterprise.FarmEnterprisePort
 import ru.ruscrafting.farms.paper.farm.field.FarmFieldController
+import ru.ruscrafting.farms.paper.farm.harvest.FarmCreativeFruitPreview
 import ru.ruscrafting.farms.paper.farm.harvest.FarmHarvestController
 import ru.ruscrafting.farms.paper.farm.incident.drought.FarmDroughtIncident
 import ru.ruscrafting.farms.paper.farm.incident.bird.FarmBirdIncident
@@ -37,7 +38,9 @@ import ru.ruscrafting.farms.paper.farm.incident.special.FarmSpecialIncidentContr
 import ru.ruscrafting.farms.paper.farm.incident.route.FarmFoodDeliveryIncident
 import ru.ruscrafting.farms.paper.farm.incident.processing.FarmProcessingIncident
 import ru.ruscrafting.farms.paper.farm.incident.fire.FarmBarnFireIncident
+import ru.ruscrafting.farms.paper.farm.incident.frost.FarmCarriedFirewood
 import ru.ruscrafting.farms.paper.farm.incident.frost.FarmFrostIncident
+import ru.ruscrafting.farms.paper.farm.incident.frost.PaperFarmCarrierHeading
 import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
 import ru.ruscrafting.farms.paper.farm.placement.FarmPlacementService
 import ru.ruscrafting.farms.paper.farm.point.FarmPointService
@@ -150,6 +153,7 @@ internal class FarmComponentGraph(
     private val taskHints = FarmTaskHintRouter()
     private val fixedCrops = FarmFixedCropRecoveryController(
         journal = fixedCropJournal,
+        preview = FarmCreativeFruitPreview.create(),
         ledger = ledger,
         locale = locale,
         debug = debug,
@@ -212,6 +216,7 @@ internal class FarmComponentGraph(
     private val incidentBeds = object : FarmIncidentBedProvider {
         override fun discover(runtime: FarmRuntime) = field.incidentBeds(runtime)
         override fun discoverAsync(runtime: FarmRuntime, isCurrent: () -> Boolean) = field.incidentBedsAsync(runtime, isCurrent)
+        override fun cropIndexAsync(runtime: FarmRuntime, isCurrent: () -> Boolean) = field.incidentCropIndexAsync(runtime, isCurrent)
     }
     private val nightShift = FarmNightShiftController(plugin)
     private val tornado = ru.ruscrafting.farms.paper.farm.incident.tornado.FarmTornadoIncident(
@@ -241,6 +246,7 @@ internal class FarmComponentGraph(
         transitions = transitions,
         runtimes = runtimes::snapshot,
         clock = clock,
+        carriedWood = FarmCarriedFirewood(displays, PaperFarmCarrierHeading),
         night = nightShift,
     )
     private val birds = FarmBirdIncident(
@@ -426,9 +432,10 @@ internal class FarmComponentGraph(
         points = points,
         transitions = transitions,
         blockPassability = blockPassability,
+        displays = displays,
     )
     private val workers = ru.ruscrafting.farms.paper.farm.harvest.workers.FarmHarvestWorkers(
-        plugin, blockRegistry, basePoints, mobNavigation, mobDespawns, blockPassability, settings, debug,
+        plugin, blockRegistry, mobNavigation, mobDespawns, blockPassability, settings, debug,
     )
     val workerProtection = ru.ruscrafting.farms.paper.farm.harvest.workers.FarmHarvestWorkerProtection(workers)
     private val scene = FarmContractSceneController(
@@ -462,6 +469,9 @@ internal class FarmComponentGraph(
         beds = incidentBeds,
         transitions = transitions,
         random = random,
+        serviceItems = serviceItems,
+        mobDespawns = mobDespawns,
+        blockPassability = blockPassability,
     )
     fun seederDiagnostics(runtime: FarmRuntime) = care.seederDiagnostics(runtime)
     fun workerDiagnostics(runtime: FarmRuntime) = workers.diagnostics(runtime.settings.id)
@@ -484,13 +494,15 @@ internal class FarmComponentGraph(
         clock = clock,
     )
     private val guidance = FarmGuidanceController(
+        displays = displays,
+        frost = frost,
+        pests = pests,
         special = special,
         settings = settings,
         access = ports.access,
         audience = ports.audience,
         tasks = ports.tasks,
         care = care,
-        carePlans = carePlans,
         delivery = delivery,
         harvest = FarmHarvestGuidance(blockRegistry),
         points = points,

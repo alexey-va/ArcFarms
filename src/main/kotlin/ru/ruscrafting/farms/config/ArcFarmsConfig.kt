@@ -7,6 +7,7 @@ import ru.arc.network.BackendServerId
 import ru.arc.redis.RedisModuleConfig
 import ru.ruscrafting.farms.domain.ActivityKind
 import ru.ruscrafting.farms.domain.FarmIncidentType
+import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.domain.FarmHellGreenhouseRules
 import ru.ruscrafting.farms.domain.FarmContractRarity
 import ru.ruscrafting.farms.domain.FarmCustomerType
@@ -246,6 +247,7 @@ data class FarmZoneSettings(
     val scarecrowPickupRadius: Double = 1.75,
     val boarBreakout: FarmBoarBreakoutSettings = FarmBoarBreakoutSettings(),
     val rivalRaid: FarmRivalRaidSettings = FarmRivalRaidSettings(),
+    val seederStart: FarmPointPosition? = null,
 ) {
     init {
         require(careTargetsPerPlayer <= careTargetsMax) {
@@ -636,8 +638,14 @@ data class FarmBarnFireSettings(
     val flameParticleIntervalTicks: Int,
     val particleHotspotLimit: Int,
     val waterSideStreams: Int = 4,
+    val interior: CuboidBounds? = null,
 ) {
     init {
+        interior?.let {
+            require(it.maxX.toLong() - it.minX < 64 && it.maxZ.toLong() - it.minZ < 64 &&
+                it.maxY.toLong() - it.minY < 12 && it.volume in 1..1024
+            ) { "barn-fire.interior must cover at most 64 × 12 × 64 and 1024 support blocks" }
+        }
         require(initialHotspotCount <= hotspotCount) {
             "barn fire initial hotspot count must not exceed its total hotspot cap"
         }
@@ -1319,7 +1327,7 @@ class ArcFarmsConfig private constructor(
                         runCatching { FarmIncidentType.valueOf(value.trim().uppercase()) }
                             .getOrElse { error("Farm zone $id has unknown incident type: $value") }
                     }
-                    .distinct()
+                    .distinct().filterNot { it == FarmIncidentType.HELL_GREENHOUSE }
                 require(incidentTypes.isNotEmpty()) { "Farm zone $id has no incident types" }
                 val careTypes = section.stringList("care-types")
                     .ifEmpty { FarmCareType.entries.filterNot { it == FarmCareType.SEEDER }.map(FarmCareType::name) }
@@ -1352,7 +1360,7 @@ class ArcFarmsConfig private constructor(
                     val orderIncidentTypes = section.stringList("$path.incident-types").map { value ->
                         runCatching { FarmIncidentType.valueOf(value.trim().uppercase()) }
                             .getOrElse { error("Farm order $orderId has unknown incident type: $value") }
-                    }.distinct()
+                    }.distinct().filterNot { it == FarmIncidentType.HELL_GREENHOUSE }
                     require(orderIncidentTypes.isNotEmpty() && orderIncidentTypes.all(incidentTypes::contains)) {
                         "Farm order $orderId must use incident types enabled in farm-zones.$id.incident-types"
                     }
@@ -1385,7 +1393,7 @@ class ArcFarmsConfig private constructor(
                     FarmCareRole.SEEDER_HORSE to "SADDLE",
                     FarmCareRole.SEEDER_WAYPOINT to "WHEAT_SEEDS",
                     FarmCareRole.VALVE to "TRIPWIRE_HOOK",
-                    FarmCareRole.HIVE to "BEE_NEST",
+                    FarmCareRole.HIVE to "BEEHIVE",
                     FarmCareRole.FLOWER_PATCH to "SUNFLOWER",
                     FarmCareRole.APPLE to "APPLE",
                     FarmCareRole.COVER_ANCHOR to "WHITE_CARPET",
@@ -1424,7 +1432,7 @@ class ArcFarmsConfig private constructor(
                     FarmProcessingVisualRole.MACHINE to "CRAFTING_TABLE",
                     FarmProcessingVisualRole.WHEEL to "GRINDSTONE",
                     FarmProcessingVisualRole.INPUT_RACK to "BARREL",
-                    FarmProcessingVisualRole.OUTPUT_PALLET to "BARREL",
+                    FarmProcessingVisualRole.OUTPUT_PALLET to "OAK_PLANKS",
                     FarmProcessingVisualRole.RAW_PACKAGE to "WHEAT",
                     FarmProcessingVisualRole.PRODUCT_PACKAGE to "BREAD",
                 )
@@ -1503,6 +1511,7 @@ class ArcFarmsConfig private constructor(
                         .checked("barn-fire.particle-hotspot-limit", 0, 64),
                     waterSideStreams = section.int("barn-fire.spray.side-streams", 4)
                         .checked("barn-fire.spray.side-streams", 1, 8),
+                    interior = section.parseBounds("barn-fire.interior", "Farm zone $id barn interior"),
                 )
                 val supplies = parseFarmSupplies(section, reference.world, id)
                 val routeDelivery = FarmRouteDeliverySettings(
@@ -1614,9 +1623,9 @@ class ArcFarmsConfig private constructor(
                         "route-delivery.gunner.interaction-height", 0.7f, 0.4f, 4.0f,
                     ),
                     rifleMaterial = materialName(section.string("route-delivery.gunner.material", "PAPER")),
-                    rifleCustomModelData = section.int("route-delivery.gunner.custom-model-data", 12_374)
+                    rifleCustomModelData = section.int("route-delivery.gunner.custom-model-data", 0)
                         .checked("route-delivery.gunner.custom-model-data", 0, MAX_CUSTOM_MODEL_DATA),
-                    rifleItemModel = section.string("route-delivery.gunner.item-model", "").trim().ifEmpty { null }
+                    rifleItemModel = section.string("route-delivery.gunner.item-model", "arc:event_sights/m1_garand_hip").trim().ifEmpty { null }
                         ?.also { model ->
                             require(model.matches(Regex("[a-z0-9._-]+:[a-z0-9/._-]+"))) {
                                 "route-delivery.gunner.item-model must be a namespaced item model"
@@ -1847,10 +1856,10 @@ class ArcFarmsConfig private constructor(
                         .checked("special-incidents.channels.segments", 4, 128),
                     channelMarkerColumnStride = section.int("special-incidents.channels.marker-column-stride", 10)
                         .checked("special-incidents.channels.marker-column-stride", 1, 32),
-                    channelFlowIntervalTicks = section.int("special-incidents.channels.flow-interval-ticks", 6)
+                    channelFlowIntervalTicks = section.int("special-incidents.channels.flow-interval-ticks", 1)
                         .checked("special-incidents.channels.flow-interval-ticks", 1, 40),
-                    channelCompletionDelayTicks = section.int("special-incidents.channels.completion-delay-ticks", 40)
-                        .checked("special-incidents.channels.completion-delay-ticks", 10, 200),
+                    channelCompletionDelayTicks = section.int("special-incidents.channels.completion-delay-ticks", 1)
+                        .checked("special-incidents.channels.completion-delay-ticks", 1, 200),
                     nightCropPlacementCount = section.int("special-incidents.night-shift.placement-count", 90)
                         .checked("special-incidents.night-shift.placement-count", 6, 128),
                     nightCropTargetCount = section.int("special-incidents.night-shift.target-count", 24)
@@ -1864,7 +1873,7 @@ class ArcFarmsConfig private constructor(
                     nightPlayerTime = section.string("special-incidents.night-shift.player-time", "18000")
                         .toLongOrNull()?.also { require(it in 0..24_000) { "night-shift.player-time must be in 0..24000" } }
                         ?: error("night-shift.player-time must be an integer"),
-                    nightTimeTransitionSeconds = section.int("special-incidents.night-shift.transition-seconds", 12)
+                    nightTimeTransitionSeconds = section.int("special-incidents.night-shift.transition-seconds", 2)
                         .checked("special-incidents.night-shift.transition-seconds", 1, 30),
                     giantCropParticleStride = section.int("special-incidents.giant-crop.block-particle-stride", 4)
                         .checked("special-incidents.giant-crop.block-particle-stride", 1, 16),
@@ -2018,9 +2027,9 @@ class ArcFarmsConfig private constructor(
                         woodpileYawOffset = section.finiteFloat("special-incidents.frost.woodpile.yaw-offset", 0.0f, -360.0f, 360.0f),
                         woodpileViewRange = section.finiteFloat("special-incidents.frost.woodpile.view-range", 3.0f, 0.5f, 16.0f),
                         carriedScale = section.finiteFloat("special-incidents.frost.carried.scale", 1.5f, 0.1f, 8.0f),
-                        carriedYOffset = section.finiteDouble("special-incidents.frost.carried.y-offset", 0.65, -1.0, 3.0),
+                        carriedYOffset = section.finiteDouble("special-incidents.frost.carried.y-offset", 1.0, -1.0, 3.0),
                         carriedForwardOffset = section.finiteDouble(
-                            "special-incidents.frost.carried.forward-offset", 0.65, 0.0, 2.0,
+                            "special-incidents.frost.carried.forward-offset", 0.36, 0.0, 2.0,
                         ),
                         carriedViewRange = section.finiteFloat(
                             "special-incidents.frost.carried.view-range", 2.0f, 0.5f, 16.0f,
@@ -2060,6 +2069,13 @@ class ArcFarmsConfig private constructor(
                 FarmZoneSettings(
                     id = id,
                     protectWorld = section.boolean("protect-world", false),
+                    seederStart = section.keys("seeder-start").takeIf { it.isNotEmpty() }?.let {
+                        fun coordinate(axis: String) = section.string("seeder-start.$axis").toDouble()
+                        FarmPointPosition(
+                            reference.world, coordinate("x"), coordinate("y"), coordinate("z"),
+                            section.finiteFloat("seeder-start.yaw", 0f, -360f, 360f),
+                        )
+                    },
                     reference = reference,
                     permission = permission(section.string("permission", "arcfarms.farm")),
                     preparationPatchSize = preparationPatchSize,
@@ -2742,15 +2758,18 @@ class ArcFarmsConfig private constructor(
             val world = section.stringOrNull("${prefix}world") ?: defaultWorld
                 ?: error("$label is missing ${prefix}world")
             val region = section.stringOrNull("${prefix}region")?.takeIf(String::isNotBlank)
-            val min = section.stringListOrNull("${prefix}bounds.min")
-            val max = section.stringListOrNull("${prefix}bounds.max")
-            val bounds = if (min != null || max != null) {
+            return ZoneReference(world, region, section.parseBounds("${prefix}bounds", label))
+        }
+
+        private fun ConfigSection.parseBounds(path: String, label: String): CuboidBounds? {
+            val min = stringListOrNull("$path.min")
+            val max = stringListOrNull("$path.max")
+            return if (min != null || max != null) {
                 require(min?.size == 3 && max?.size == 3) { "$label bounds require three min and max coordinates" }
                 val a = min.map { it.toIntOrNull() ?: error("$label has a non-integer bound") }
                 val b = max.map { it.toIntOrNull() ?: error("$label has a non-integer bound") }
                 CuboidBounds(a[0], a[1], a[2], b[0], b[1], b[2])
             } else null
-            return ZoneReference(world, region, bounds)
         }
 
         private fun ru.arc.config.ConfigSection.finiteFloat(

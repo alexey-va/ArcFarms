@@ -23,7 +23,6 @@ import ru.ruscrafting.farms.domain.FarmSeederStage
 import ru.ruscrafting.farms.domain.FarmProcessingStage
 import ru.ruscrafting.farms.domain.FarmShiftState
 import ru.ruscrafting.farms.domain.FarmShiftEngine
-import ru.ruscrafting.farms.domain.FarmSpecialIncidentEngine
 import ru.ruscrafting.farms.domain.FarmShiftEvent
 import ru.ruscrafting.farms.domain.FarmHarvestBatch
 import ru.ruscrafting.farms.network.NetworkSignal
@@ -427,17 +426,7 @@ internal class FarmShiftCoordinator(
                 }
                 barnFire.ensure(runtime)
             }
-            FarmIncidentType.HELL_GREENHOUSE -> {
-                val sequence = runtime.state.sequence
-                val placement = runtime.state.placementSequence
-                greenhouse.initializeAsync(runtime, actor).thenAccept { initialized ->
-                    if (runtime.state.sequence != sequence || runtime.state.placementSequence != placement ||
-                        runtime.state.phase != FarmPhase.INCIDENT || runtime.state.incidentType != type) return@thenAccept
-                    if (initialized) announceIncident(runtime, type, actor)
-                    else if (runtime.preparationChunksLoaded()) apply(runtime, FarmShiftEngine.skipUnavailableIncident(runtime.state, type), null)
-                }
-                return
-            }
+            FarmIncidentType.HELL_GREENHOUSE -> return greenhouse.retireLegacy(runtime)
             FarmIncidentType.TORNADO -> { tornadoStarted(runtime); return }
             FarmIncidentType.FROST -> {
                 if (!frost.initialize(runtime)) {
@@ -457,12 +446,16 @@ internal class FarmShiftCoordinator(
                 frost.ensure(runtime)
             }
             FarmIncidentType.BOAR_BREAKOUT, FarmIncidentType.RIVAL_RAID -> {
-                if (actionIncidents.initialize(runtime, type) == null) {
-                    if (!runtime.preparationChunksLoaded()) return
-                    apply(runtime, FarmSpecialIncidentEngine.skipUnavailable(runtime.state), null)
-                    return
+                val source = runtime.state
+                actionIncidents.initializeAsync(runtime, type).thenAccept { selected ->
+                    if (selected == null || runtime.state.sequence != source.sequence ||
+                        runtime.state.placementSequence != source.placementSequence ||
+                        runtime.state.phase != FarmPhase.INCIDENT || runtime.state.incidentType != selected
+                    ) return@thenAccept
+                    actionIncidents.ensure(runtime)
+                    announceIncident(runtime, selected, actor)
                 }
-                actionIncidents.ensure(runtime)
+                return
             }
             else -> {
                 announcedType = special.initialize(runtime, type) ?: return

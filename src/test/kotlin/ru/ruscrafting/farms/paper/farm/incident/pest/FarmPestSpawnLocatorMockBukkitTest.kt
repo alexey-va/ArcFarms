@@ -9,6 +9,7 @@ import org.mockbukkit.mockbukkit.world.WorldMock
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.paper.CuboidActivityRegion
+import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmBlockPassability
 import java.util.Random
 
 class FarmPestSpawnLocatorMockBukkitTest : FunSpec({
@@ -26,7 +27,7 @@ class FarmPestSpawnLocatorMockBukkitTest : FunSpec({
 
     test("pest spawn accepts the outdoor surface and rejects a cave floor") {
         val region = CuboidActivityRegion(world, "farm", CuboidBounds(0, 0, 0, 15, 128, 15))
-        val locator = FarmPestSpawnLocator(Random(1L), maximumAttempts = 1)
+        val locator = FarmPestSpawnLocator(Random(1L), MockBukkitFarmBlockPassability, maximumAttempts = 1)
         val anchor = Location(world, 0.5, 65.0, 0.5)
 
         locator.find(region, anchor, 0) shouldNotBe null

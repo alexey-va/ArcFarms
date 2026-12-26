@@ -45,10 +45,18 @@ class FarmNightShiftEffectsTest : FunSpec({
             world.isChunkLoaded(6, 0) shouldBe false
             world.getBlockAt(6, 65, 8).type = Material.AIR
             FarmNightShiftEffects.targets(runtime, event).size shouldBe 0
+
+            // The incident planner can also choose a mature berry bush on ordinary soil.
+            world.getBlockAt(6, 64, 8).type = Material.DIRT
+            val bush = world.getBlockAt(6, 65, 8)
+            bush.type = Material.SWEET_BERRY_BUSH
+            bush.blockData = (bush.blockData as Ageable).apply { age = maximumAge }
+            FarmNightShiftEffects.targets(runtime, event.copy(crop = "SWEET_BERRY_BUSH")) shouldBe
+                listOf(Location(world, 6.5, 65.5, 8.5))
         } }
     }
 
-    test("two short private glints follow one near plant while long-lived fireflies stay sparse above the crop") {
+    test("short glints converge on the catchable model and do not leave wandering fireflies") {
         requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { f ->
             val world = f.world
             val player = mockk<Player>(relaxUnitFun = true) {
@@ -64,10 +72,10 @@ class FarmNightShiftEffectsTest : FunSpec({
             FarmNightShiftEffects.fireflies(player, emptyList())
             verify(exactly = 2) {
                 player.spawnParticle(Particle.TRAIL, any<Location>(), 1, match<Particle.Trail> {
-                    it.duration < 10 && it.target.x == near.x && it.target.y > near.y + 0.5
+                    it.duration < 10 && it.target.x == near.x && it.target.y == near.y + FarmNightShiftEffects.GLOW_HEIGHT
                 })
             }
-            verify(exactly = 1) {
+            verify(exactly = 0) {
                 player.spawnParticle(Particle.FIREFLY, near.x, near.y + 1.0, near.z, 1, 0.25, 0.1, 0.25, 0.0)
             }
             verify(exactly = 0) {

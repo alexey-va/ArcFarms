@@ -31,7 +31,8 @@ data class FarmProcessingLayout(
             // Finished packages are staged on the floor beside the machine instead of
             // inheriting the old raised chute position inside the model volume.
             val outputChute = offset(anchor, 1.65, -1.1, 0.0)
-            val outputPallet = outputPalletOverride ?: offset(anchor, 3.0, 0.0, 0.25)
+            // Keep the empty platform on the floor, clear of the packages waiting at the chute.
+            val outputPallet = outputPalletOverride ?: offset(anchor, 3.0, 1.25, 0.0)
             return FarmProcessingLayout(
                 anchor = anchor,
                 machine = machine,
@@ -41,8 +42,6 @@ data class FarmProcessingLayout(
                 outputChute = outputChute,
                 outputPallet = outputPallet,
                 machineLabel = offset(machine, 0.0, 0.0, 2.35),
-                // The grounded barrel stack reaches 0.93 blocks above its saved point.
-                // Keep the label centered on that point with a small readable gap.
                 outputLabel = outputPallet.copy(y = outputPallet.y + 1.25, pitch = 0f),
                 footprint = (-4..4).flatMap { right ->
                     (-2..2).map { forward -> offset(anchor, right.toDouble(), forward.toDouble(), 0.0) }
@@ -53,19 +52,18 @@ data class FarmProcessingLayout(
         fun packagePosition(
             bases: List<FarmPointPosition>,
             index: Int,
-            delivered: Boolean = false,
         ): FarmPointPosition {
             require(bases.isNotEmpty()) { "Processing package bases are empty" }
-            return packagePosition(bases[index % bases.size], index / bases.size, delivered)
+            return packagePosition(bases[index % bases.size], index / bases.size)
         }
 
-        fun packagePosition(base: FarmPointPosition, index: Int, delivered: Boolean = false): FarmPointPosition {
+        fun packagePosition(base: FarmPointPosition, index: Int): FarmPointPosition {
             require(index in 0..15) { "Processing package index is invalid" }
             val column = index % 2
             val row = (index / 2) % 2
             val layer = index / 4
-            val right = (column - 0.5) * if (delivered) 0.72 else 0.86
-            val forward = (row - 0.5) * if (delivered) 0.58 else 0.74
+            val right = (column - 0.5) * 0.86
+            val forward = (row - 0.5) * 0.74
             return offset(base, right, forward, layer * 0.52)
         }
 

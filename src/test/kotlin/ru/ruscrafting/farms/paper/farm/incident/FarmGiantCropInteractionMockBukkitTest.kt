@@ -234,6 +234,7 @@ internal fun farmEventRouter(
     worldAdmin: FarmWorldAdminService = mockk(relaxed = true),
     care: FarmCareController = mockk(relaxed = true),
     actionIncidents: FarmActionIncidentController = mockk(relaxed = true),
+    pests: FarmPestIncident = mockk(relaxed = true),
 ): FarmEventRouter = FarmEventRouter(
     locale = fixture.locale,
     debug = ArcFarmsDebug({ false }) {},
@@ -248,7 +249,7 @@ internal fun farmEventRouter(
     field = mockk<FarmFieldController>(relaxed = true),
     care = care,
     drought = mockk<FarmDroughtIncident>(relaxed = true),
-    pests = mockk<FarmPestIncident>(relaxed = true),
+    pests = pests,
     birds = mockk<FarmBirdIncident>(relaxed = true),
     foodDelivery = mockk<FarmFoodDeliveryIncident>(relaxed = true),
     routeAdmin = mockk<FarmRouteAdminService>(relaxed = true),

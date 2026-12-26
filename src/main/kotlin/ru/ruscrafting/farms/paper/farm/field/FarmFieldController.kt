@@ -121,6 +121,7 @@ internal class FarmFieldController(
 
     fun incidentBeds(runtime: FarmRuntime): Set<FarmPlotPosition> = beds.incident(runtime)
     fun incidentBedsAsync(runtime: FarmRuntime, isCurrent: () -> Boolean) = beds.incidentAsync(runtime, isCurrent)
+    fun incidentCropIndexAsync(runtime: FarmRuntime, isCurrent: () -> Boolean) = beds.cropIndexAsync(runtime, isCurrent)
 
     fun finishAutomaticQuota(runtime: FarmRuntime, limit: Int): Int = autoFinisher.process(runtime, limit)
 

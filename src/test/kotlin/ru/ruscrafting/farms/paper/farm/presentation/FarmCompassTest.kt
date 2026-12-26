@@ -9,6 +9,7 @@ import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TranslatableComponent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.block.data.Ageable
@@ -321,6 +322,110 @@ class FarmCompassTest : FunSpec({
         }
     }
 
+    test("a turn shows several hive bearings and walking changes the nearest without a HUD pulse") {
+        compassScenario {
+            runtime.state = FarmShiftState(phase = FarmPhase.CARE, careType = FarmCareType.POLLINATION,
+                careTargets = listOf(
+                    FarmCareTarget(0, FarmCareRole.HIVE, point(4, 17), progress = 1),
+                    FarmCareTarget(1, FarmCareRole.HIVE, point(13, 20)),
+                    FarmCareTarget(2, FarmCareRole.FLOWER_PATCH, point(8, 9)),
+                ))
+            every { care.hasPollen(player, runtime) } returns false
+            pulse() shouldBe setOf(hud, compassKey)
+            last().contains('□') shouldBe true
+            last().contains('○') shouldBe true
+            distance() shouldBe 10
+            player.teleport(Location(world, 13.5, 65.0, 20.5, 180f, 0f))
+            compass.refresh()
+            distance() shouldBe 0
+            last().contains('○') shouldBe true
+            every { care.hasPollen(player, runtime) } returns true
+            compass.refresh()
+            distance() shouldBe 12
+            every { care.hasPollen(player, runtime) } returns false
+            compass.refresh()
+            distance() shouldBe 0
+        }
+    }
+
+    test("distant saved mounds stay visible, completed entrances retire between pulses and the tunnel owns its compass") {
+        compassScenario {
+            runtime.state = FarmShiftState(phase = FarmPhase.CARE, careType = FarmCareType.MOLES,
+                careTargets = listOf(
+                    FarmCareTarget(0, FarmCareRole.MOLE_MOUND, point(10, 8)),
+                    FarmCareTarget(1, FarmCareRole.MOLE_MOUND, point(54, 8)),
+                ))
+            world.unloadChunk(3, 0, true) shouldBe true
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 2
+            val pending = runtime.state.careTargets
+            runtime.state = runtime.state.copy(careTargets = listOf(pending.first().copy(progress = 1), pending.last()))
+            compass.refresh()
+            distance() shouldBe 46
+            world.isChunkLoaded(3, 0) shouldBe false
+            every { care.inBurrow(player) } returns true
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
+    test("apples keep just their own glow, while normal planting and harvest still have directions") {
+        compassScenario {
+            runtime.state = FarmShiftState(phase = FarmPhase.CARE, careType = FarmCareType.APPLE_HARVEST,
+                careTargets = listOf(FarmCareTarget(0, FarmCareRole.APPLE, point(13, 8))))
+            targets.shared(runtime) shouldBe emptyList()
+            pulse() shouldBe setOf(hud)
+            val soil = cell(13, 8).copy(y = 64)
+            world.getBlockAt(13, 64, 8).type = Material.FARMLAND
+            runtime.state = FarmShiftState(phase = FarmPhase.PLANTING, tilledPlots = setOf(soil))
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 5
+            val wheat = world.getBlockAt(13, 65, 8)
+            wheat.type = Material.WHEAT
+            wheat.blockData = (wheat.blockData as Ageable).apply { age = maximumAge }
+            every { index.beds(any()) } returns setOf(soil)
+            val order = runtime.orderList.first { "WHEAT" in it.required }
+            runtime.state = FarmShiftState(phase = FarmPhase.HARVESTING, orderId = order.id)
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 5
+            runtime.state = runtime.state.copy(progress = order.required)
+            pulse() shouldBe setOf(hud)
+        }
+    }
+
+    test("idle visitors see landmarks before any shift bar exists and lose them outside the farm") {
+        compassScenario {
+            runtime.state = FarmShiftState(phase = FarmPhase.IDLE)
+            every { points.resolve(runtime, FarmPointKind.TRAVEL) } returns point(4, 17)
+            every { points.resolve(runtime, FarmPointKind.RECEIVING) } returns point(14, 23)
+            every { points.resolve(runtime, FarmPointKind.PERK_VENDOR) } returns point(8, 14)
+            val expected = mutableSetOf<ActivityBarKey>()
+            compass.update(listOf(runtime), expected)
+            expected shouldBe setOf(compassKey)
+            last().contains('★') shouldBe true
+            last().contains('⚑') shouldBe true
+            last().contains('□') shouldBe true
+            distance() shouldBe 6
+            player.teleport(Location(world, 65.5, 65.0, 9.5))
+            expected.clear()
+            compass.update(listOf(runtime), expected)
+            expected shouldBe emptySet()
+        }
+    }
+
+    test("only active barn fires appear and a newly extinguished hotspot drops immediately") {
+        compassScenario {
+            val event = FarmSpecialIncidentState(points = listOf(point(10, 8), point(18, 8)), active = setOf(0, 1))
+            runtime.state = FarmShiftState(phase = FarmPhase.INCIDENT, incidentType = FarmIncidentType.BARN_FIRE,
+                specialIncident = event)
+            pulse() shouldBe setOf(hud, compassKey)
+            distance() shouldBe 2
+            runtime.state = runtime.state.copy(specialIncident = event.copy(active = setOf(1)))
+            compass.refresh()
+            distance() shouldBe 10
+            verify(exactly = 0) { points.resolve(any(), any()) }
+        }
+    }
+
     test("pollen, crate and market decisions select the player's next action") {
         compassScenario {
             runtime.state = FarmShiftState(
@@ -384,14 +489,20 @@ private class CompassScenario(val fixture: FarmIncidentScenarioFixture) {
     val special = mockk<FarmSpecialIncidentController>()
     val points = mockk<FarmPointProvider>()
     val index = mockk<ru.ruscrafting.farms.paper.FarmHarvestCropIndex>()
-    val compass = FarmCompass(fixture.port, fixture.port, care, delivery, special, points,
-        FarmMarketGuidance(index), MockBukkitFarmBlockPassability)
+    val harvest = FarmHarvestGuidance(index)
+    val targets = FarmGuidanceTargets(care, delivery, special, points, harvest, mockk(), mockk(),
+        MockBukkitFarmBlockPassability)
+    val compass = FarmCompass(fixture.port, fixture.port, targets)
     val hud = ActivityBarKey(player.uniqueId, "farm:${runtime.settings.id}")
     val compassKey = ActivityBarKey(player.uniqueId, "farm-compass:${runtime.settings.id}")
     val rendered = mutableListOf<String>()
 
     init {
         player.teleport(Location(world, 8.5, 65.5, 8.5))
+        every { index.beds(any()) } returns emptySet()
+        every { index.fixedCrops(any()) } returns emptySet()
+        every { care.inBurrow(player) } returns false
+        every { care.color(any()) } returns Color.fromRGB(0x87ceeb)
         every { fixture.port.updateBar(any(), any(), any(), any(), any(), any()) } answers {
             val key = ActivityBarKey(firstArg<Player>().uniqueId, secondArg<String>())
             arg<MutableSet<ActivityBarKey>>(5) += key

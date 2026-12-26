@@ -221,7 +221,8 @@ class FarmActivityTitlesMockBukkitTest : FunSpec({
             titles.size shouldBe 0
             every { f.port.isAdminEditing(player) } returns false
             hud.update(listOf(runtime))
-            titles.single().second.second shouldContain "воронки"
+            titles.single().second.second shouldContain "Собирайте урожай вдали от торнадо"
+            titles.single().second.second shouldNotContain "воронк"
         } }
     }
 })

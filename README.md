@@ -8,10 +8,10 @@ Only the playable cuboid receives field indexing, normal objectives and HUD.
 The default is false for shared worlds. Editors must enter farm edit mode.
 Vanilla actions remain subject to other plugins and world-wide policies.
 
-Every active objective is deliberately solo-completable. If nobody is present,
-the objective pauses in place and resumes from the same shared progress when a
-player returns. Only a completed objective enters the short configured cooldown
-before the next one becomes available.
+One player can complete a shift alone. The shared farm order keeps its
+progress when the field empties. Rush-delivery deadlines keep running, so a
+returning player can continue the main order after the buyer has left. A
+completed shift enters the configured cooldown before the next one starts.
 
 ## Public completion event
 
@@ -124,9 +124,11 @@ farm, chunk unload, plugin reload, or process restart. Recovery replays an
 unfinished patch release idempotently and reconciles already tilled or planted
 blocks before accepting more actions. On every configured Nth shift,
 `seeder-every-shifts` replaces both manual tilling and planting with
-horse-drawn field machinery; `0` disables this variant. It receives a separate,
-larger field bounded by `seeder-patch-size` and `seeder-patch-max-size`. The
-driver mounts the glowing horse. The implement trails the horse and changes
+horse-drawn field machinery. Set it to `0` to disable this variant. It receives
+a larger field bounded by `seeder-patch-size` and `seeder-patch-max-size`. On
+Spawn, `seeder-start` places the glowing horse in the clearing near the entrance.
+If that spot is unavailable, the rig checks its field anchor and then samples
+loaded outdoor beds. The driver mounts the horse. The implement trails it and changes
 from plow to seeder at the start of planting. Each section works beds within
 `seeder-working-radius`. The former `seeder-pig-count`, `seeder-pig-spacing`
 and `seeder-pig-lead-distance` keys now set the seat count, section spacing
@@ -136,68 +138,78 @@ the same contribution as the driver. The server finishes the last fraction
 at the configured completion threshold without extra credit.
 The rig is saved with the field before the first interaction. A legacy oversized
 hand-worked field resumes with its existing plots and contributions. The care
-tick replaces missing seats independently, repairs a lost horse and retries
-on loaded outdoor beds when the original anchor is unavailable. The compass
+tick replaces missing seats independently and repairs a lost horse. The compass
 points to the available horse or seat until the player mounts. Both field and
 burrow compasses follow turns every tick without repeating target discovery.
 When both bars are visible, the compass stays above the farm objective.
 The resource pack supplies the same dial and icons as in dungeons. The text
 strip remains available without the pack.
-After either planting path, the boss bar switches to one
-randomly selected field-care story before harvesting begins.
-Every story is spread across the active bed instead of clustering around its
-center:
 
-- weeds place a configurable number of physical glowing roots; one root is one
-  hoe action, so the displayed progress is the number of weeds removed;
-- irrigation first dries the selected farmland, then exposes several valves
-  that may be opened in any order. Each valve sends a bounded circular particle
-  front across its assigned beds; the soil hydrates behind the front and the
-  target counts only after the wave has actually completed;
-- pollination asks the player to collect five configurable charges from a hive and carry them
-  to distant flower patches, returning to the hive as needed;
-- storm preparation distributes a configurable set of cover anchors across the
-  actual field;
-- scarecrow duty stocks one decoy stand at receiving. A solo worker places
+The implement shows its working width as it moves. Its wheels turn with travel.
+The driver sees a cyan trail on freshly worked ground and glowing markers on
+missed strips, yellow for tilling and lime for planting. The compass points
+ahead to the next pass or back to unfinished ground. The driver sees the count
+of newly worked beds. After three seconds of travel without reaching a fresh
+bed, the action bar also gives directions. A seated helper can point out a
+missed bed with either mouse button. Marking a bed earns no work credit.
+
+#### Field care
+
+After planting, the team shares one randomly selected task. The plugin sets
+the quota when the task starts, using the number of participants and available
+sites. Joining or leaving later does not change it.
+
+- **Weeds.** Use a hoe on the glowing roots. Each cleared root counts once.
+- **Irrigation.** Open the valves in any order. A circular wave moves over
+  the dry beds assigned to each valve. The soil hydrates behind the wave and
+  the valve counts when its wave finishes.
+- **Pollination.** Up to three 3×3 hives appear near the flowers. Right-click
+  any hive to refill the pollen supply (five charges by default), then
+  right-click marked flowers. Only the first pickup counts toward the shared
+  goal. Each flower counts once.
+- **Storm canopy.** Drive in the glowing stakes along the outer edge of the
+  field. Each stake secures a rope and draws more of the blue canvas out
+  from the central ridge. The finished canopy covers the whole patch. After
+  reload the canopy opens to match the stakes already secured.
+- **Scarecrows.** Pick up a scarecrow at receiving. A solo worker places
   three scarecrows, while a group shares the configured `scarecrow-target-count`
   (five by default). The configured count and available beds cap both modes.
-  The quota stays fixed once the stage starts. Walking to any free marker
-  places the carried scarecrow automatically. Leaving the farm returns it;
-- animal rescue spawns glowing tagged farm animals, attaches a visible leash
-  when a player calls one, and leads them to the highlighted barn;
-- crop disease begins with a few purple outbreaks. It grows locally around the
-  live frontier only while someone is present, kills an untreated crop after a
-  configured deadline, and stops at `disease-max-spots`. One outbreak is one
-  hoe action; killed crops are journaled and restored in bounded slices only
-  after the activity ends;
-- a mole expedition temporarily replaces one bed with an entrance into a
-  journaled underground maze. Its lair is deliberately separated from the
-  entrance, side chambers break up the corridors, and weak one-hit moles roam
-  underground until workers find the lair; the complete scene is restored in
-  bounded slices afterwards.
-- orchard care hangs a large randomized set of apples across every loaded,
-  reindexed open tree canopy, while the player may collect any smaller
-  configured quota. Apple display creation is spread across updates, and its
-  model and interaction height can be tuned independently.
+  Walking to a free marker places the scarecrow automatically. Leaving the farm
+  returns it.
+- **Animal rescue.** Call a glowing animal on an outdoor bed and lead it by
+  its leash to the barn. The solo quota is at most three animals. A group
+  shares the configured `animal-rescue-targets` (six by default).
+- **Ditch rescue.** Use the issued fishing rod to pull animals out of the ditch.
+- **Crop disease.** Treat each purple outbreak with a hoe. The first spots
+  appear near each other and spread locally while someone is present, up to
+  `disease-max-spots`. Untreated crops die after the configured delay. ArcFarms
+  records them and restores them in batches after the activity ends.
+- **Mole burrows.** Use either mouse button on a marked entrance. Underground,
+  the compass points to the next turn and shows the remaining path length to
+  the den. Use either button on the den to clear it or on the exit to return
+  to the surface. The plugin journals the tunnels and restores them in batches.
+- **Orchard.** Collect glowing apples under the indexed tree canopies. The
+  apples themselves mark where to pick, without arrows or particle columns.
+  Spawn requests 25 apples from up to 200 placements. The bundled profile
+  requests 10 from up to 40. Display creation runs in batches, with separate
+  offsets for the models and their interaction boxes.
 
-The current instruction and exact progress remain in the boss bar. The next
-useful target has one restrained long-range particle column, while nearby
-targets use glowing models and small local feedback. There is no failure timer:
-an empty farm, one player, disconnect, chunk unload, or restart leaves the same
-shared objective waiting. Finishing field care starts normal harvesting. Its
-boss bar shows every unfinished crop with its current and required amount;
-other active boss bars show only the current action and progress. The contract
-name stays in the roomier farm scoreboard instead of consuming boss-bar space.
-Only requested mature crops fill the order. The sidebar splits a large harvest into
-even batches near 128 crops, with a small celebration on each completed batch.
-All batches, the four cargo stages and the harvest meter above the centre
-of the field derive from the shared order total. They award no extra items, credits, money or experience.
+Field care waits for returning players. Once it ends, only requested mature
+crops fill the order. The boss bar shows the current and required amounts
+for every unfinished crop. The sidebar splits a large harvest into even
+batches near 128 crops, with a small celebration on each completed batch.
+All batches, the four cargo stages and the harvest meter above the arrival
+square derive from the shared total. They award no extra items,
+credits, money or experience.
 
-The implement draws its working width as it moves. Its wheels turn with travel,
-and the driver sees the actual number of newly worked beds. Moving for three
-seconds without reaching a fresh bed brings up directions to a missed plot.
-A seated helper can point out another missed bed with either mouse button.
-A mark alone never earns work credit.
+#### Guidance and setup
+
+The boss bar shows the current instruction and progress. Up to six colored
+display arrows point down at groups of targets. The compass gives each player
+the distance to their next target and can show up to eight markers in
+different directions. Picking up cargo shifts guidance to the destination.
+Between orders, the compass marks the arrival point, receiving and the perk
+vendor.
 
 While a player is inside an active farm, the optional `ui.farm-scoreboard`
 sidebar expands that compact guidance into the contract name, current action,
@@ -211,33 +223,29 @@ replace an existing sidebar; `replace-existing` is an explicit runtime choice.
 Orders are complete contract variants rather than temporary multipliers. Most
 shifts rotate through ordinary bakery, mine-supply, and market contracts; a
 bounded configurable roll may choose one of the larger rare contracts instead.
-Each contract owns its crop quota, possible care stories, possible incident,
-customer, and cart cargo visual. It remains one shared indefinite objective and
-does not add a second progress track.
+Each contract sets its crop quota, eligible care tasks and incidents, customer
+and cart cargo. The team shares one main order throughout the shift.
 
-Care fixtures do not assume that the map already contains hives, valves,
-covers, scarecrows, or animals. By default ArcFarms finds a real hive where one
-exists and otherwise creates temporary, tagged display fixtures and animals at
-safe points derived from the selected field. `procedural-care-fixtures: false`
-turns that behavior off for fixture-dependent stories; those stories are then
-skipped until an administrator saves the required point. The optional points
-are `hive`, `irrigation`, `covers`, `scarecrows`, and `barn`. Irrigation,
-covers, and scarecrow points orient the procedural field layout without moving
-one fixture off the crop beds. The barn falls back to the crop receiving point
-until an administrator saves its own override. Any override can be removed with
-`/arcfarms admin point <zone> <point> clear`.
-Their entities are
-removed when the story ends and are reconstructed from persisted state after a
-restart.
+The `hive` point takes priority over an existing hive near the field.
+With `procedural-care-fixtures` enabled, ArcFarms can also place temporary
+hives on suitable ground. Turning it off leaves only the configured or
+existing hive. The `irrigation`, `covers` and `scarecrows` points orient
+the selection of real beds. Stakes stay on the perimeter. The `barn` point
+defaults to receiving. Use `/arcfarms admin point <zone> <point> clear` to
+remove an override. Temporary entities disappear when the task ends and
+are reconstructed from saved progress after a restart.
 
-Physical care density is controlled by `care-targets-per-player` and
-`care-targets-max`; the portable defaults produce 15 objects for one worker and
-cap the shared objective at 45. Disease timing and shape use
+With `care-targets-per-player: 15` and `care-targets-max: 45`, weeds use up
+to 15 roots per worker and 45 in total. Irrigation and storm preparation each
+use up to eight targets per worker. Pollination uses up to seven flowers per
+worker plus the first shared hive visit. Valves, stakes and flowers each have
+a team cap of 23. Disease timing and shape use
 `disease-spread-seconds`, `disease-spread-radius`, and `disease-kill-seconds`.
 Scarecrow delivery radius and carry height are configurable independently.
 Scarecrows and harvest crates can be picked up either by right-clicking their
-interaction or by walking onto them; their carried display stays in front of
-the player. Processing cargo and lumber displays share the same carry geometry.
+interaction or by walking onto them. During frost, the log rides diagonally
+across the player's back. A client-side passenger follows each step while the
+log turns with the body. Delivering it to a campfire removes only that display.
 Bird incidents keep their defeat quota separate from the visible flock through
 `special-incidents.birds.spawn-multiplier` (default `2`). Irrigation wave
 height, spread, density, and ring pacing are runtime config, as are drought
@@ -253,114 +261,176 @@ Delivery crates use `delivery.spawn-radius` and
 `delivery.min-crate-spacing`. Constrained fixtures degrade to
 the best available safe position instead of making a story impossible.
 
-Three configured free-floating item displays stand on the path near the farm
-entrance, each with a short text label and interaction hitbox but no barrel or
-base block. At any time they issue a tagged unbreakable hoe, the
-required seeds, or one infinite service water bucket. These tools cannot be
-dropped, stored in another
-inventory, used for unrelated farm changes, carried outside the farm, or moved
-to another backend; ArcFarms removes them at every such boundary.
+ArcFarms issues the required hoe, seeds or reusable water bucket automatically.
+Optional pickup points use floating items, short labels and interaction boxes.
+They are hidden by default. Tagged supplies stay on the farm. Players cannot
+drop them, put them in other inventories or use them to change unrelated blocks.
 
-At each selected threshold one of the farm incidents starts. Every order picks
-a deterministic count inside `incident-count.min..max`, so reloads cannot reroll
-an active order, then distributes that count across
-`incident-trigger-percents`. The spawn profile produces three to five distinct
-interruptions per harvest, with at most one classic field disaster. New shifts
-shuffle the selected special incidents with a stable seed. This preserves the
-field disaster slot, difficulty, thresholds and final delivery. Saved shifts
-without an order version keep their existing sequence. On entry an active
-incident shows its current action. A giant crop is a physical sculpture.
-Left- or right-click its outlined blocks with any item or an empty hand.
+#### Harvest incidents
+
+Each order chooses a count within `incident-count.min..max` and distributes
+the incidents across `incident-trigger-percents`. The Spawn profile schedules
+three to five incidents per harvest, including at most one classic field
+disaster. A stable seed keeps the sequence across reloads. Saved shifts
+without an order version keep their original sequence. Foreground incidents
+pause the crop order and resume it at the next unfinished crop. The tornado
+runs alongside harvesting. Food delivery is the final leg after the crates.
+
+**Giant crop.** Left- or right-click the sculpture's outlined blocks with
+any item or an empty hand.
 A personal compass leads to a remaining block, including the stalk. Stable
 crop families and field positions rotate separately to vary the choice. Crop
 fragments reflect the block hit and the last one triggers a final burst.
-Barn fires show remaining work and a reusable spray. Frost recedes as warmth
-returns. Face a charging boar and hold up the issued farm shield to stop it.
-Only animal rescue uses the barn marker. A travelling funnel marks tornado danger.
-A blocked irrigation canal places configurable debris along the route,
-lets players clear it cooperatively in any order, and advances a visible water
-trail only through the cleared prefix; night shift uses per-player night without changing the world clock,
-spreads highlighted mature crops across the farm, and releases bounded,
-non-persistent lantern patrols across the full indexed field. Fireflies and
-short glints mark ripe targets. Patrol count scales
-with the number of indexed usable beds between configured minimum and maximum
-bounds, and patrols walk between in-region waypoints through Paper pathfinding
-instead of being teleported. Each patrol carries an actual temporary `LIGHT`
-block with chunk-PDC recovery. The market buyer offers a timed rush order
-with a configured final money bonus. The shared clock starts on acceptance.
-The compass then leads to ripe beds of that crop, including managed beds
-outside the initial sample. Old menu clicks expire with their offer. Declining or timing out the market has no penalty
-and never resets the main order. Market deadlines and every target or decision
-are persisted; all non-timed goals still wait indefinitely when zero players
-are present. Crop processing builds one temporary 9×5 workshop from a single
-administrator anchor and its yaw. Workers carry raw crop packages from the
-left rack into the central mechanism, cooperatively click while its moving
-marker crosses a visible green timing sector, then carry finished packages to
-the right pallet. The complete three-stage progress is durable, while the
-bounded ItemDisplay, Interaction, and TextDisplay scene is non-persistent,
-deduplicated on reconciliation, and recreated gradually after a reload. The
-event has no failure timer and does not consume inventory items. Its one
-long-range gold particle column, transparent labels, boss bar, scoreboard, and
-stage titles all point at the same next action. Birds fly over the indexed field, eat crops and can be defeated
-reliably with the service bow even inside a protected WorldGuard region. Food
-delivery chooses one of the farm's named routes deterministically, persists
-that choice across restarts and shows its riders a bounded personal particle
-trail with a distinct next-checkpoint marker. A pest outbreak
-places several breakable nests across distant parts of the field. Each nest can
-spawn only a configured number of glowing silverfish, with a separate cap on
-simultaneously living pests. The pests eat any configured crops around them to
-open visible fighting space. Every eaten crop returns at its first growth stage
-only after all nests and pests are gone. A
-drought creates several widely separated patches of visibly dry dirt and
-removes their dead plants. The total dry area is derived from the active garden
-size, clamped by configured minimum and maximum bed counts, and distributed
-between the configured number of patches. The service bucket may be poured on a
-replaceable block within flow reach instead of only on the dry block itself. It
-creates real flowing water: several pours may coexist, each flow spreads up to
-normal vanilla reach, hydrates only the dry beds it actually reaches, and clears
-plants without creating crop or seed drops. ArcFarms tracks and removes every
-temporary flow after each pour. Managed plants remain absent
-until the entire drought is resolved, then their captured state is restored at
-the configured number of blocks per tick. Completed-order field recovery uses
-the same batch limit, so a large mechanized field cannot produce one restoration
-lag spike. Every incident pauses harvesting without resetting the main order.
-Resolving it resumes the ordinary crop order at the next unfinished crop. The
-first complete batch loads the parked cart. Subsequent batches fill it in
-up to four stages. Handing in the last crate sends a short-lived display cart
-down a clear lane while the crew is still beside it. Reconnecting, loading a
-chunk or finishing the distant route cannot replay the departure. The tagged cart and its customer are reconstructed from
-persisted shift state after reload or restart. Clicking the cart reports its
-fill percentage; clicking the baker, mine supplier, or market trader repeats
-the current order. Set `contract-scene.show-customer: false` in a farm zone to
-hide the regular customer, badge and sign. The MARKET buyer stays available.
-With `contract-scene.harvest-workers: true`, two local farmers walk to separate
-ripe beds, gather a visual bundle and carry it back to the cart. They leave the
-actual plants, inventory and counters untouched. The workers disappear when
-the field empties or harvesting pauses. A blocked worker backs off after three
-failed walks. The feature is enabled on Spawn and defaults to off elsewhere.
-The customer waits beside receiving by default, while both
-`cart` and `customer` support administrator point overrides. The final route
-portal uses the exact `food-delivery-portal` point and falls back to receiving.
-Both the convoy and raid entrances have glowing frames even with particles
-off. Farm labels stay lit at night. Standing inside the convoy portal for
-three seconds joins the active convoy: the first arrival
-takes the driver seat, the second takes the gunner seat, and later arrivals join
-as walking escorts. Ambush checkpoints are stable for one persisted delivery
-but sampled from different route bands on later deliveries, so combat does not
-repeat at the same coordinates every shift.
-When the crop
-quota is ready, every order enters the same two-step finale. A configured set
-of interactive harvest crates first appears at the last crop. Players pick the
-crates up by click or proximity and carry their visual displays to the
-configured receiving point; leaving the farm
-returns only the carried crate, while the shared delivery objective remains
-available indefinitely. Delivering every crate then starts the named food route;
-only finishing that route completes the order, restores the selected beds to
-their captured pre-shift state, awards configured experience to online
-contributors, and triggers participant and top-contributor recognition. Route
-participants keep their temporary rifle, HUD, boss bar, damage eligibility and
-night-time view while mounted or walking; those resources are released only
-when they leave or the route itself ends.
+
+**Boars and frost.** Face a charging boar and raise the issued shield.
+The default group of three boars requires eight successful deflections.
+The server samples planted beds for routes and checks the indexed soil near
+each boar for trampling. During frost, carry logs from the woodpile to the
+marked campfires. Burning fires raise the field temperature.
+
+**Irrigation channels.** Use the issued shovel to dig the outlined dirt blocks
+in any order. Each outline disappears as soon as its block is dug. Water flows
+from the source through connected cells and catches up in batches when a gap
+closes. The bundled and Spawn profiles use a 50-segment trench and a one-tick
+completion delay. Automatic selection is disabled. Admins can start
+`/arcfarms admin event <zone> channels`.
+
+**Night shift.** The field turns dark for participants over two seconds,
+leaving the world clock unchanged. Sneak close to glowing fireflies to catch
+them automatically. Catching one leaves the crop intact. The default plan
+places up to 90 fireflies and asks for 24, limited by available sites. Lantern
+patrols walk between waypoints and avoid the receiving area. Their number
+scales with the indexed beds, within the configured limits. Each patrol carries
+a temporary `LIGHT` block with chunk-PDC recovery.
+
+**Rush delivery.** Right-click the buyer by the cart. The order card shows
+the crop, quantity, harvest time, pay bonus and time left to decide. One
+player accepts or skips for the team. Acceptance starts a fresh harvest
+window. Reopen the card to check progress. The compass leads to ripe beds
+of the requested crop, including managed beds outside the initial sample.
+The Spawn profile allows 107 seconds to decide and another 107 seconds
+to collect 256 crops for a 25% shift pay bonus. Both deadlines survive a
+restart and run even when the farm is empty. Skipping or missing either
+deadline closes the offer and resumes the main order without the bonus.
+Old menu clicks cannot answer a later offer.
+
+**Crop processing.** Carry four raw packages from the racks to the millstone.
+Step into the glowing ring to attach the lead automatically, then walk around
+the millstone together for three turns. Collect the four finished packages
+beside the machine and stack them on the empty wooden pallet. The
+`processing` section sets `input-packages`, `machine-cycles` and `output-packages`.
+The 9×5 workshop uses a central anchor and optional rack and pallet overrides.
+Progress survives restarts. ArcFarms rebuilds the temporary displays and
+interaction boxes in batches. The task has no failure timer and consumes no
+inventory items.
+
+**Birds and pests.** Use the service bow against birds over the indexed field,
+including in protected WorldGuard regions. During a pest outbreak, look for a
+group of glowing nests. Each hit with either mouse button shrinks the nest
+until it breaks. The default is three hits per nest. ArcFarms issues a
+temporary sword. One direct sword hit kills a silverfish. Each nest has a
+spawn limit and the incident caps the number of live pests. Eaten crops return
+at their first growth stage once the team clears every nest and pest.
+
+**Drought.** Initial dry patches, like disease outbreaks and pest nests, use
+a 25-block search radius around a shared center for that incident. New damage
+favors the same area until suitable beds run out. The quota scales with garden
+size between `drought-min-beds` and `drought-max-beds`. Pour the service
+bucket on a dry bed or a replaceable block within flow reach. Several pours
+can coexist. Each flow hydrates the beds it reaches and clears plants without
+dropping crops or seeds. ArcFarms removes temporary water after each pour.
+When the drought ends, it restores the captured plants in batches using
+the same block budget as completed-order recovery.
+
+**Barn fire.** Aim the issued water cannon and right-click. Water follows
+a curved path from the nozzle. Obstacles stop the stream, and the same path
+determines which fires it can reach even when particles are off.
+
+The Spawn profile limits fires to the inside of the barn with
+`barn-fire.interior`. The plugin checks the actual vertical faces of the
+timber walls and entrance frame, interior posts, hay bales and barrels
+visible from the aisle. Floors, roofs and the road outside are excluded.
+Each hotspot has one protected fire block and four glowing flame displays.
+Extinguishing the group counts once. Up to six hotspots ignite initially,
+then the incident can spread to neighboring sites while a flame remains,
+up to 36 sites in total. Vanilla fire spread and block damage are disabled.
+Recovery waits for the affected chunks before moving old hotspots and
+preserves the team's progress.
+
+**Tornado.** Keep harvesting and move away as the wind gets louder. The
+directional wind, rain and evening light warn players of the approaching
+funnel. The storm uses one scheduled slot. After six seconds of warning,
+the funnel pursues players for 45 active seconds. The outer ring marks its
+five-block pull radius. The inner ring marks the 2.8-block lift radius.
+The core deals one heart of damage and lifts players up to ten blocks before
+throwing them outward. Creative players also participate. Spectators do
+not advance the storm.
+
+The default 24-block funnel combines four spirals of dust, a cloud crown
+and 28 displays for the funnel and airborne debris. Every three ticks the
+particle pass rotates through at most eight nearby viewers. The settings
+under `special-incidents.tornado` control warning time, duration, speed,
+height, radius, debris count and damage. Global sound and particle switches
+still apply.
+
+Every half-second the funnel can lift up to twelve indexed beds within
+half the configured radius (3.5 blocks by default, capped at four). At
+most 144 beds can be missing at once. The chunk ledger records soil and
+crops before removal. They return after six seconds or when the storm ends.
+Flying soil and crop fragments expire after two seconds, drop nothing and
+place no blocks. The terrain effect has its own debris budget.
+
+The clock and visuals pause during admin editing or when no eligible workers
+remain. Finishing the crop order ends the storm and restores the field,
+weather and time. Unloaded repairs stay in the chunk journal. Reloading
+preserves completed seconds and gives a fresh warning. To test, use
+`/arcfarms admin event <zone> tornado` with indexed, loaded outdoor beds.
+
+#### Cart and final delivery
+
+The first completed harvest batch loads the parked cart. Later batches fill
+it in up to four stages. Click the cart for its fill percentage or the baker,
+mine supplier or market trader to repeat the order. The regular customer
+waits near receiving by default. Admins can override `cart` and `customer`.
+Spawn hides the regular customer, badge and sign with
+`contract-scene.show-customer: false`. The rush-order buyer remains available.
+The cart and customer are reconstructed from persisted shift state.
+
+With `contract-scene.harvest-workers: true`, two farmers start in the field,
+walk to separate ripe beds, cut and lift a visual bundle, then continue to
+another bed. They work entirely in the field and leave crops, inventories
+and counters untouched. They disappear when the field empties, a tornado
+starts or harvesting pauses. A blocked worker backs off after three failed
+walks. Spawn enables this feature. The bundled profile leaves it off.
+
+When the crop quota is ready, pick up the harvest crates by click or proximity
+and carry them to receiving. Leaving the farm returns the carried crate and
+preserves the shared objective. The last crate sends the display cart down a
+clear lane while the crew is still beside it. Reconnecting, loading a chunk
+or finishing the distant route cannot replay the departure.
+
+The last crate also starts a named food-delivery route. The portal uses the
+exact `food-delivery-portal` point and falls back to receiving. A low blue
+glass outline and arrow mark the entry square even when particles are off.
+Stand inside for three seconds to join. The first arrival drives, the second
+takes the gunner seat and later arrivals walk as escorts. The route and its
+ambush checkpoints stay fixed across restarts. Later deliveries sample new
+ambush points along the route. Riders see a personal trail and a distinct
+next-checkpoint marker.
+
+Each participant receives a temporary M1 Garand. Right-click to fire. Its
+eight-round clip reloads automatically after the last shot. The resource
+pack animates the shot and reload. The action bar shows the remaining rounds
+and reload progress. Mounted and walking participants
+keep their rifle, HUD, boss bar, damage eligibility and night view until they
+leave or the route ends. Completing the route finishes the order, restores
+the selected beds, awards configured experience to online contributors and
+recognizes the crew and top contributors.
+
+#### Field recovery
+
+The pepper plantation is disabled. ArcFarms retains compatibility with
+existing saves.
 
 Every modified bed is recorded before mutation in the owning chunk's Paper PDC
 with its exact coordinates, original soil and crop block data, and current
@@ -370,9 +440,7 @@ lets an administrator deliberately remove a bed and its ArcFarms record without
 the current objective blocking the edit. For WorldEdit rebuilds, select the
 area and run `/arcfarms admin unmanage <zone>` before or after replacing it; ArcFarms
 removes every selected managed bed from its durable state and chunk ledger in
-one operation. Phase-colored
-particle columns mark the active patch from a distance; drought and delivery
-use their own local action areas.
+one operation.
 
 `MELON` and `PUMPKIN` are fixed block crops rather than preparation crops.
 ArcFarms records their exact block data and coordinates in a separate chunk PDC
@@ -380,9 +448,12 @@ ledger before the first harvest, suppresses natural fruit placement from stems
 inside the farm, and restores a harvested fruit at that same coordinate after
 `fixed-crop-respawn-seconds`. Pending repairs are reconstructed whenever their
 chunk loads. Before the fruit disappears, an atomic pending-repair journal is
-also flushed to `data/fixed-farm-crops.json`; this closes the hard-stop window
-before the chunk itself is saved. A solid obstruction is never overwritten;
-both durable records are retained and retried instead.
+also flushed to `data/fixed-farm-crops.json`. This closes the hard-stop window
+before the chunk itself is saved. A solid obstruction retains both recovery
+records for a later retry. With PacketEvents enabled, Creative players see the
+fruit disappear immediately while the journal write completes. If the harvest
+fails, the player sees the real block again. Credit still requires a successful
+write and a final quota check.
 
 ### Cedar Sawmill
 
@@ -484,70 +555,6 @@ wired in the current tree. The release evidence is recorded in
 [`docs/mine-scenarios.md`](docs/mine-scenarios.md). World placement, recovery of
 an active event on the server, and real-client interaction still need gameplay
 QA; activation alone does not prove those journeys.
-
-`TORNADO` is a complication during `HARVESTING`: the crop order, progress,
-contributions and harvest guidance continue normally. It consumes one scheduled
-incident slot without creating a separate foreground objective. Workers receive
-a six-second warning before the funnel pursues them for 45 active seconds. Sprint away from the funnel; its core deals one heart
-of damage and lifts nearby players into a ten-block updraft before throwing them
-outwards. Creative players participate and are lifted too; spectators do not
-advance the event. Players on the farm see a rainy evening during the storm.
-The 24-block funnel combines
-six particle ropes, ground dust, a cloud crown and 28 tumbling block displays.
-The funnel tears out up to twelve indexed beds every half-second within its
-3.5-block ground footprint (half the configured radius, capped at four blocks).
-Both soil and active crops are journalled before removal, restored after six
-seconds or when the storm clears, and recovered through the existing chunk
-ledger after an interruption. At most 144 beds are temporarily removed. Flying
-soil and crop debris reuse the rival-raid grenade effect, cannot drop items or
-place blocks, and expire after two seconds; their count is capped by the
-configured debris count independently of the funnel displays. Visual updates run every
-three ticks, with at most 40 displays and 283 particles per frame per nearby
-viewer (including the warning ring). Particle recipients rotate through at most
-eight viewers per frame to bound packet load on crowded farms. `special-incidents.tornado` controls the
-warning, duration, movement speed, height, radius, debris count and hit damage.
-The global particle and sound switches remain respected.
-
-The storm clock pauses when no eligible workers remain. Finishing the crop order
-ends the storm immediately and restores its temporary damage. Reload/restart keeps
-completed seconds and reconstructs the scene with a fresh warning. Completion,
-admin stage/reset, reload, shutdown and chunk reconciliation remove owned
-visuals. Test with `/arcfarms admin event <zone> tornado`; it needs indexed,
-loaded outdoor beds but no manually configured spawn point.
-
-The `HELL_GREENHOUSE` incident builds a temporary greenhouse over an indexed
-outdoor farm bed with pepper plants and a water cauldron. Right-click one ripe
-pepper, then right-click the water cauldron with it; each cooled pepper counts
-toward the quota and contribution. The default quota is four peppers. There is
-no heat, expiry, evacuation or exit step: the incident completes automatically
-when the quota is reached. Carried peppers do not expire; leaving returns the
-plant for another worker. Legacy heat and evacuation settings remain readable
-for configuration compatibility but no longer affect gameplay.
-
-Placement searches across the loaded bed index (up to 4,096 anchors sampled
-across the entire pool), instead of only the 32 beds nearest its centre. The
-scene needs a loaded 9×11 footprint with five blocks of clearance. Shallow
-irrigation water is allowed. Indexed crops can be cleared and beds one block
-above or below the floor can be levelled temporarily. Soil and active crops are
-journalled before modification and restored on cleanup, unmanage or chunk
-reconciliation; later updates reprepare a restored active site. Buildings,
-decoration, unsupported terrain and foreign recovery journals remain blockers.
-The structure uses bounded nonpersistent displays and interaction hitboxes;
-preparation never drops items or teleports players. Creative players participate,
-and the clock pauses without eligible players inside the greenhouse.
-A rejected admin start reports checked/indexed counts, specific reasons, example
-coordinates and materials in admin chat and the server log. Paused scenes report
-their reason once per change. Commands never report success for an incident that
-immediately fell back to harvesting. Reload reconstructs the scene from saved progress; leaving
-the farm or dying discards virtual cargo. Forced stages and shutdown remove the
-scene. Settings live at `special-incidents.hell-greenhouse`; test with
-`/arcfarms admin event <zone> hell-greenhouse`.
-
-Barn fire seeds its configured initial hotspots at separate positions before
-planning neighbouring spread. Wooden floors, beams, fences, slabs and stairs
-are preferred over nearby road surfaces, including when a wooden surface is
-above the nearest ground level. Existing hotspot, spacing and spread limits
-still apply, and event fire cannot burn away the underlying building.
 
 Farm incidents, mine instability, phase changes, and completions use localized
 titles, boss bars, sounds, and particles. Completion fireworks are client-side
@@ -660,16 +667,18 @@ are available through commands such as `/arcfarms admin point <zone> help`,
 - `/arcfarms admin inspect` — toggle read-only block inspection. Clicking a
   block prints its BlockData, fixed-crop or bed ledger entry, pending restore,
   and current patch/incident ownership.
-- `/arcfarms admin point <zone> <tool|seeds|water|crates|receiving|food-delivery-portal|cart|customer|travel|hive|irrigation|covers|scarecrows|barn|archery|fire-equipment|firewood|perk-vendor|processing>` —
+- `/arcfarms admin point <zone> <tool|seeds|water|crates|receiving|food-delivery-portal|cart|customer|travel|hive|irrigation|covers|scarecrows|barn|archery|perk-vendor|processing|processing-input|processing-input-2|processing-input-3|processing-input-4|processing-output|fire-equipment|firewood|ditch|rival-farm>` —
   save the administrator's current world, coordinates, yaw, and pitch for a farm
-  operation point. Non-travel points must be inside the farm and off crop beds.
-  `firewood` is required explicitly before frost can start and never inherits
-  `fire-equipment`; its woodpile, carried log, campfire markers and cold
-  atmosphere update from configuration during reload. `food-delivery-portal`
-  alone defaults to `receiving`.
-  `processing` is the centre of the whole workshop: stand on a clear 9×5
-  platform and face its front. ArcFarms validates the footprint and shows its
-  outline plus the input, mechanism, and output columns immediately.
+  operation point. Points other than `travel` and `rival-farm` must be inside
+  the farm and off crop beds. Set `rival-farm` in the same world within the
+  configured raid distance from receiving. The `ditch` point overrides the
+  automatic rescue site. Frost requires a separate `firewood` point. Its
+  woodpile, carried log, campfire markers and cold atmosphere update on reload.
+  The `food-delivery-portal` point defaults to `receiving`.
+  To set `processing`, stand in the center of a clear 9×5 platform and face
+  the front of the workshop. ArcFarms validates the footprint and previews the
+  layout. Use the four `processing-input` points to position individual racks
+  and `processing-output` to place the pallet.
 - `/arcfarms admin point <minezone> <ore_input|ore_crusher|ore_furnace|ore_output|ore_shipping|working_1..working_12|expedition_gate>` —
   save the player-feet location and round the facing yaw to a cardinal
   direction for a mine entrance or fixed workshop station. These locations can
@@ -700,17 +709,17 @@ are available through commands such as `/arcfarms admin point <zone> help`,
 - `/arcfarms admin route <zone> start [name]` — record a named food-delivery
   route on foot. Omit the name for the backward-compatible `main` route; use
   `finish`, `status [name]`, `clear [name]`, or `cancel` to manage recordings.
-- `/arcfarms admin stage <zone> <preparation|planting|harvesting|seeder|weeds|irrigation|pollination|apples|covers|scarecrows|animals|disease|moles|pests|drought|birds|giant-crop|channels|night-shift|market|food-delivery|processing|barn-fire|frost|tornado|hell-greenhouse|delivery|complete|reset>` —
+- `/arcfarms admin stage <zone> <preparation|planting|harvesting|seeder|weeds|irrigation|pollination|covers|scarecrows|animals|ditch-animals|disease|moles|apples|pests|drought|birds|giant-crop|channels|night-shift|market|food-delivery|processing|barn-fire|frost|boar-breakout|rival-raid|tornado|delivery|complete|reset>` —
   switch the current farm to an exact QA stage while preserving normal recovery.
 - `/arcfarms admin next <zone>` — advance to the next useful QA stage.
 - `/arcfarms admin finish <zone>` — finish the current order through its normal
   completion and reward path.
-- `/arcfarms admin event <zone> <seeder|weeds|irrigation|pollination|apples|covers|scarecrows|animals|disease|moles|pests|drought|birds|giant-crop|channels|night-shift|market|food-delivery|processing|barn-fire|frost|tornado|hell-greenhouse>` —
+- `/arcfarms admin event <zone> <seeder|weeds|irrigation|pollination|covers|scarecrows|animals|ditch-animals|disease|moles|apples|pests|drought|birds|giant-crop|channels|night-shift|market|food-delivery|processing|barn-fire|frost|boar-breakout|rival-raid|tornado>` —
   start any exact farm story or harvest incident.
 
 Farm counts, manual and mechanized patch sizes, machinery radius, spacing,
 spawn/search radii, incident ranges/checkpoints, special-event quotas, display
-scales, personal night time, crop/patrol spacing, patrol density, entity,
+scales, personal night time, firefly and patrol spacing, patrol density, entity,
 movement and route refresh, market timer and bonus, apple completion/placement
 counts, spawn batching and display/hitbox height,
 block-reindex and backup batch/size limits, display
@@ -876,13 +885,16 @@ The menu shows effective configured values and preserves existing purchases.
 Equipment pickup displays are optional and hidden by default
 (`farm-zones.<id>.supply-points-visible: false`). Required tools, seeds, water,
 archery and fire equipment are checked every farm tick, including for late
-arrivals. A full inventory keeps the request eligible for retry; reminders are
-limited to once every three seconds. Special shield, shovel, rescue rod and
-vehicle weapon owners also retry. Objective cargo such as firewood, scarecrows
-and processing packages retains its pickup-and-deliver gameplay.
+arrivals. If an inventory is full, ArcFarms retries and limits reminders
+to once every three seconds. It also retries shields, shovels, rescue rods,
+pest swords and vehicle weapons. Players still pick up and deliver firewood,
+scarecrows and processing packages themselves.
 
-Rival raid riders occupy separate seats that follow the ghast. A failed weapon
-issue keeps the participant eligible for retry instead of ending participation.
+Rival raid riders enter through the purple portal and occupy separate seats
+on the ghast. The first two hotbar slots hold the mounted machine gun and
+the M79 grenade launcher. Select either weapon and left- or right-click
+to fire. The raid issues both weapons together. If the inventory lacks room
+for displaced items, the player stays in the party and the plugin retries.
 `FarmRivalRaidFlightNavigator` owns session-local obstacle avoidance and stuck
 recovery. It checks the ghast and rider deck against loaded world blocks through
 `PaperFarmRaidFlightSpace`, tries short climb/side detours and, after two seconds
@@ -890,16 +902,10 @@ without progress on a blocked route, seeks a clear endpoint 16–32 blocks ahead
 Only recovery may skip a blocked segment such as a barrier wall. It immediately
 moves the existing rider seats with the ghast and has a five-second cooldown;
 ordinary movement does not teleport players or remove world blocks.
-Raid defaults use 100 replenished husks with a separate 256-kill objective,
-18 blocks of flight height and 36 grenade debris entities. Debris has a lower
-upward impulse and still produces no item drops or entity damage. Worker
-deaths yield no loot or XP; order rewards and their existing multipliers are
-unchanged. Restoring an obstructed flight may increase completion throughput;
-this release does not claim a measured income-per-hour change.
-Tornado visuals and its survival clock pause when the field has no eligible
-Survival/Adventure/Creative participants or an administrator is editing the farm.
-Clearing the storm restores loaded damaged beds and returns player weather and
-time to the world defaults; unloaded repairs remain in the chunk journal.
+The raid replenishes a group of 50 husks toward a 256-kill objective. Flight
+height is 24 blocks in the bundled profile and 29 on Spawn. Grenades use
+up to 24 pieces of debris. Debris deals no damage and drops no items. Worker deaths
+yield no loot or XP. The order keeps its configured rewards and multipliers.
 
 Mine extraction paths may set `mine-zones.<id>.extraction.rail-materials` to a list of solid floor materials. An empty list preserves automatic floor discovery; a nonempty list restricts wagon route anchors while keeping rescue and nest anchors unchanged. Reindex idle zones after changing the route materials or relocating a worksite.
 

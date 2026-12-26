@@ -8,7 +8,7 @@ import org.bukkit.block.Block
 import org.bukkit.entity.Player
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.config.MessageKey
-import ru.ruscrafting.farms.domain.FarmPhase
+import ru.ruscrafting.farms.domain.FarmShiftEngine
 import ru.ruscrafting.farms.domain.PendingFixedFarmCrop
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.FarmBlockLedger
@@ -17,6 +17,7 @@ import ru.ruscrafting.farms.paper.FarmFixedCropPosition
 import ru.ruscrafting.farms.paper.FarmFixedCropRestore
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.MaterialRules
+import ru.ruscrafting.farms.paper.farm.harvest.FarmCreativeFruitPreview
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
@@ -41,6 +42,7 @@ internal class FarmFixedCropRecoveryController(
     private val tasks: WorksiteTaskPort,
     private val runtimes: () -> Collection<FarmRuntime>,
     private val clock: () -> Long,
+    private val preview: FarmCreativeFruitPreview? = null,
 ) {
     private val queue = FarmBlockRestoreQueue()
 
@@ -150,19 +152,30 @@ internal class FarmFixedCropRecoveryController(
             return false
         }
 
+        try {
+            preview?.begin(positionKey, player, block)
+        } catch (failure: RuntimeException) {
+            state.log(Level.WARNING, "Could not preview fixed crop removal at $positionKey", failure)
+        }
         preparation.whenComplete { _, failure ->
             if (!access.isOperational()) return@whenComplete
             tasks.runSync(lifecycle) {
                 if (failure != null) {
+                    finishPreview(positionKey, committed = false)
                     state.log(Level.SEVERE, "Could not persist fixed crop journal at $positionKey", failure)
                     ledger.reconcileFixedCrop(block, pending.zoneId, pending.originalBlockData, null)
                     if (player.isOnline) port.sendChat(player, MessageKey.GENERIC_ERROR)
                     return@runSync
                 }
                 val currentRuntime = runtimes().firstOrNull {
-                    it.settings.id == pending.zoneId && it.state.sequence == sequence && it.state.phase == FarmPhase.HARVESTING
+                    it.settings.id == pending.zoneId && it.state.sequence == sequence
                 }
-                if (currentRuntime == null || block.type != crop) {
+                // A different fruit can fill this crop's quota while the order stays in HARVESTING.
+                val order = currentRuntime?.let { it.orders[it.state.orderId] }
+                if (currentRuntime == null || order == null || !FarmShiftEngine.canHarvest(currentRuntime.state, order, crop.name) ||
+                    block.type != crop
+                ) {
+                    finishPreview(positionKey, committed = false)
                     if (block.type == crop) {
                         ledger.reconcileFixedCrop(block, pending.zoneId, pending.originalBlockData, null)
                     }
@@ -170,6 +183,7 @@ internal class FarmFixedCropRecoveryController(
                     return@runSync
                 }
                 block.setType(Material.AIR, false)
+                finishPreview(positionKey, committed = true)
                 queue.schedule(FarmFixedCropRestore(scheduledRecord.position(block.world.name), restoreAt))
                 debug.event(
                     "farm_fixed_crop_committed",
@@ -193,7 +207,22 @@ internal class FarmFixedCropRecoveryController(
 
     fun retire(location: Location, reason: String) = retire(positionKey(location), reason)
 
-    fun clearCache() = queue.clear()
+    private fun finishPreview(positionKey: String, committed: Boolean) {
+        try {
+            preview?.finish(positionKey, committed)
+        } catch (failure: Exception) {
+            state.log(Level.WARNING, "Could not end fixed crop preview at $positionKey", failure)
+        }
+    }
+
+    fun clearPreviews() {
+        preview?.clear()
+    }
+
+    fun clearCache() {
+        clearPreviews()
+        queue.clear()
+    }
 
     private fun restore(entry: FarmFixedCropRestore, now: Long) {
         val world = Bukkit.getWorld(entry.position.world) ?: return

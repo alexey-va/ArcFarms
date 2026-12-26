@@ -10,9 +10,11 @@ import org.bukkit.block.BlockFace
 import org.bukkit.block.data.Ageable
 import org.bukkit.entity.Monster
 import org.bukkit.entity.Player
+import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.domain.FarmSpecialIncidentState
 import ru.ruscrafting.farms.paper.FarmRuntime
 import ru.ruscrafting.farms.paper.block
+import ru.ruscrafting.farms.paper.farm.field.FARM_SOIL_TYPES
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import kotlin.math.cos
@@ -20,22 +22,26 @@ import kotlin.math.sin
 
 /** Participant-only night cues. Patrol light blocks and their recovery stay in FarmNightShiftController. */
 internal object FarmNightShiftEffects {
+    const val GLOW_HEIGHT = 0.78
     private val GOLD = Color.fromRGB(0xFFE599)
     private val LIME = Color.fromRGB(0xE2FF82)
     private val EMBER = Color.fromRGB(0xFFAB51)
     private val SOUL = Color.fromRGB(0x66F4FF)
 
-    /** One loaded, harvestable set for the compass, target glints and debug markers. */
+    /** One loaded set for fireflies, compass and glints, excluding damage from pre-upgrade saves. */
     fun targets(runtime: FarmRuntime, event: FarmSpecialIncidentState): List<Location> {
         val harvested = runtime.state.specialDamagedCrops.mapTo(hashSetOf()) { it.position }
-        return event.plots.mapNotNull { plot ->
-            if (plot in harvested || plot.world != runtime.region.world.name) return@mapNotNull null
-            val soil = plot.block()?.takeIf(FarmSurfacePolicy::isOutdoorBed) ?: return@mapNotNull null
-            val crop = soil.getRelative(BlockFace.UP)
-            val age = crop.blockData as? Ageable ?: return@mapNotNull null
-            if (age.age != age.maximumAge || (event.crop != null && crop.type.name != event.crop)) return@mapNotNull null
-            crop.location.toCenterLocation().takeIf(runtime.region::contains)
-        }
+        return event.plots.mapNotNull { plot -> if (plot in harvested) null else target(runtime, event, plot) }
+    }
+
+    fun target(runtime: FarmRuntime, event: FarmSpecialIncidentState, plot: FarmPlotPosition): Location? {
+        if (plot.world != runtime.region.world.name) return null
+        val soil = plot.block() ?: return null
+        if (soil.type !in FARM_SOIL_TYPES || !FarmSurfacePolicy.isOutdoorBed(soil)) return null
+        val crop = soil.getRelative(BlockFace.UP)
+        val age = crop.blockData as? Ageable ?: return null
+        if (age.age != age.maximumAge || (event.crop != null && crop.type.name != event.crop)) return null
+        return crop.location.toCenterLocation().takeIf(runtime.region::contains)
     }
 
     fun fireflies(player: Player, targets: List<Location>) {
@@ -44,21 +50,18 @@ internal object FarmNightShiftEffects {
         val pulse = at.world.gameTime / 10L
         var nearest: Location? = null
         var closest = 16.0 * 16.0
-        targets.forEachIndexed { index, crop ->
-            if (at.world != crop.world) return@forEachIndexed
+        for (crop in targets) {
+            if (at.world != crop.world) continue
             val distance = at.distanceSquared(crop)
-            if (distance > 32.0 * 32.0) return@forEachIndexed
-            player.spawnParticle(Particle.END_ROD, crop.x, crop.y + 0.56, crop.z, 1, 0.08, 0.09, 0.08, 0.0)
+            if (distance > 32.0 * 32.0) continue
+            player.spawnParticle(Particle.END_ROD, crop.x, crop.y + GLOW_HEIGHT, crop.z, 1, 0.08, 0.09, 0.08, 0.0)
             if (distance < closest) {
                 nearest = crop
                 closest = distance
             }
-            // Vanilla fireflies wander for 10–15 s and die inside a crop. Keep them sparse in the air above it.
-            if (distance <= 16.0 * 16.0 && (pulse + index) % 12L == 0L) {
-                player.spawnParticle(Particle.FIREFLY, crop.x, crop.y + 1.0, crop.z, 1, 0.25, 0.1, 0.25, 0.0)
-            }
         }
-        val tip = nearest?.clone()?.add(0.0, 0.59, 0.0) ?: return
+        // Keep the glints attached to the catchable model. Vanilla fireflies would wander for 10–15s after a catch.
+        val tip = nearest?.clone()?.add(0.0, GLOW_HEIGHT, 0.0) ?: return
         val side = at.clone().apply { pitch = 0f; yaw += 90f }.direction.multiply(if (pulse % 2L == 0L) 0.34 else -0.34)
         player.spawnParticle(Particle.TRAIL, tip.clone().add(side).add(0.0, 0.2, 0.0), 1, Particle.Trail(tip, LIME, 7))
         player.spawnParticle(Particle.TRAIL, tip.clone().subtract(side).add(0.0, 0.36, 0.0), 1, Particle.Trail(tip, GOLD, 9))

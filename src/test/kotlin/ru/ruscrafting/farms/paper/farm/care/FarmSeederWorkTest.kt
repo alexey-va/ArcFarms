@@ -43,9 +43,11 @@ class FarmSeederWorkTest : FunSpec({
             fun pulse(i: Int) = guide.sample(runtime, driver, Location(world, 8.0 + i * .3, 65.0, 3.0),
                 i * 250L, 0, listOf(bed))
             world.isChunkLoaded(6, 6) shouldBe false
-            repeat(12) { pulse(it) shouldBe false }
+            pulse(0) shouldBe false
+            guide.destination(runtime, driver, 0) shouldBe Location(world, 100.5, 65.12, 104.5)
+            repeat(11) { pulse(it + 1) shouldBe false }
             pulse(12) shouldBe true
-            guide.diagnostics(runtime, driver, 3_000) shouldBe "missed_passes=0 route=automatic route_plot=100,64,104"
+            guide.diagnostics(runtime, driver, 3_000) shouldBe "missed_passes=12 route=automatic route_plot=100,64,104"
             world.isChunkLoaded(6, 6) shouldBe false
             world.getChunkAt(6, 6).load()
             world.getBlockAt(100, 65, 104).type = Material.STONE
@@ -56,7 +58,7 @@ class FarmSeederWorkTest : FunSpec({
         } }
     }
 
-    test("only a moving horse gets a cluster hint after three seconds without credit") {
+    test("the route stays visible during work while only a moving horse gets the three second reminder") {
         requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
             val world = fixture.world
             world.getChunkAt(0, 0).load()
@@ -83,8 +85,40 @@ class FarmSeederWorkTest : FunSpec({
             guide.destination(runtime, UUID(1, 3), now) shouldBe null
             pulse(7.5) shouldBe false
             pulse(8.0, 1) shouldBe false
-            guide.destination(runtime, driver, now) shouldBe null
+            guide.destination(runtime, driver, now) shouldBe Location(world, 13.5, 65.12, 12.5)
             runtime.state shouldBe state
+        } }
+    }
+
+    test("the next pass leads forward, then returns for an isolated miss and clears the short trace") {
+        requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
+            val world = fixture.world
+            val behind = FarmPlotPosition(world.name, 12, 64, 3)
+            val ahead = FarmPlotPosition(world.name, 12, 64, 22)
+            val plots = listOf(behind, ahead)
+            val state = FarmShiftState(phase = FarmPhase.CARE, sequence = 115, careType = FarmCareType.SEEDER,
+                preparationPatch = plots, preparationRequired = 2)
+            val runtime = fixture.runtime(state)
+            val driver = UUID(1, 2)
+            val guide = FarmSeederGuidance()
+            val at = Location(world, 12.5, 65.0, 11.5)
+            guide.sample(runtime, driver, at, 0, 0, plots)
+            guide.destination(runtime, driver, 0)?.blockZ shouldBe ahead.z
+            guide.marks(driver)?.pending shouldBe plots.toSet()
+            guide.marks(UUID(3, 4)) shouldBe null
+            runtime.state = state.copy(tilledPlots = setOf(ahead), preparationProgress = 1)
+            guide.sample(runtime, driver, at, 250, 1, plots, setOf(ahead))
+            guide.destination(runtime, driver, 250)?.blockZ shouldBe behind.z
+            guide.marks(driver)?.pending shouldBe setOf(behind)
+            guide.marks(driver)?.fresh shouldBe setOf(ahead)
+            repeat(4) { guide.sample(runtime, driver, at, 500L + it * 250L, 0, listOf(behind)) }
+            guide.marks(driver)?.fresh shouldBe emptySet()
+            runtime.state = state.copy(tilledPlots = plots.toSet(), seederStage = FarmSeederStage.PLANTING,
+                plantedPlots = setOf(behind))
+            guide.sample(runtime, driver, at, 1_500, 0, listOf(ahead))
+            guide.marks(driver) shouldBe FarmSeederGuidance.Marks(FarmSeederStage.PLANTING, setOf(ahead), emptySet())
+            guide.reset()
+            guide.marks(driver) shouldBe null
         } }
     }
 

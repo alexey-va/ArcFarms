@@ -84,6 +84,32 @@ object FarmIncidentPlanner {
         )
     }
 
+    /** Keep one excursion within a 50-block diameter. Prefer a populated patch over isolated outliers. */
+    fun compactCenters(
+        candidates: Collection<FarmPlotPosition>,
+        count: Int,
+        minimumSpacing: Double,
+        selectionIndex: Long,
+    ): List<FarmPlotPosition> {
+        val local = neighborhood(candidates, count, selectionIndex)
+        return centralDispersedCenters(local, count, minimumSpacing, selectionIndex)
+    }
+
+    private fun neighborhood(
+        candidates: Collection<FarmPlotPosition>,
+        needed: Int,
+        seed: Long,
+    ): List<FarmPlotPosition> {
+        val centers = WorksitePlacementPlanner.seededPrefix(candidates, seed, 8, FarmPlotPosition::toWorksitePlacementPoint)
+        var best = emptyList<FarmPlotPosition>()
+        for (center in centers) {
+            val nearby = candidates.filter { it.world == center.world && horizontalDistanceSquared(it, center) <= 25L * 25 }.distinct()
+            if (nearby.size > best.size) best = nearby
+            if (best.size >= needed) break
+        }
+        return best
+    }
+
     fun droughtPatches(
         candidates: Collection<FarmPlotPosition>,
         targetSize: Int,
@@ -92,7 +118,7 @@ object FarmIncidentPlanner {
     ): List<List<FarmPlotPosition>> {
         require(targetSize in 1..64) { "Farm drought target must be in 1..64" }
         require(patchCount in 1..8) { "Farm drought patch count must be in 1..8" }
-        val available = candidates.distinct()
+        val available = neighborhood(candidates, targetSize, selectionIndex)
         if (available.isEmpty()) return emptyList()
         val centers = dispersedCenters(available, minOf(patchCount, targetSize), selectionIndex)
         val desired = targetSize.coerceAtMost(available.size)
@@ -114,25 +140,26 @@ object FarmIncidentPlanner {
         targetSize: Int,
         patchCount: Int,
         selectionIndex: Long,
+        previouslyDry: Collection<FarmPlotPosition> = emptyList(),
     ): Set<FarmPlotPosition> {
         require(targetSize in 1..64) { "Farm drought target must be in 1..64" }
         require(patchCount in 1..8) { "Farm drought patch count must be in 1..8" }
         val available = candidates.distinct()
         if (available.isEmpty()) return emptySet()
         val retained = existing.filterTo(linkedSetOf(), available::contains)
-        if (retained.isEmpty()) {
+        // The last dry plot can be watered before the next wave. Prefer the same field
+        // until its reachable soil is exhausted, then allow the remaining quota elsewhere.
+        if (retained.isEmpty() && previouslyDry.isEmpty()) {
             return droughtPatches(available, targetSize, patchCount, selectionIndex).flatten().toSet()
         }
+        val anchors = retained.ifEmpty { previouslyDry.take(64) }
         if (retained.size >= targetSize) return retained.take(targetSize).toSet()
         available.asSequence()
             .filterNot(retained::contains)
-            .sortedWith(
-                compareBy<FarmPlotPosition> { candidate ->
-                    retained.minOf { selected -> horizontalDistanceSquared(candidate, selected) }
-                }.then(POSITION_ORDER),
-            )
+            .map { candidate -> candidate to anchors.minOf { horizontalDistanceSquared(candidate, it) } }
+            .sortedWith(compareBy<Pair<FarmPlotPosition, Long>> { it.second }.thenBy(POSITION_ORDER) { it.first })
             .take(targetSize - retained.size)
-            .forEach(retained::add)
+            .forEach { (candidate, _) -> retained.add(candidate) }
         return retained
     }
 

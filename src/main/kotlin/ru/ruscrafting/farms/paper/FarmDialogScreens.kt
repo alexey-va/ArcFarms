@@ -22,6 +22,7 @@ internal object FarmDialogScreens {
     private fun compose(session: FarmMenuSession, config: PaperMenuConfiguration, text: (Player, String) -> Component, closeOnEscape: Boolean): PaperDialogScreen {
         val content = session.content()
         val layout = config.catalog.require(session.menuId)
+        val market = session.menuId == ArcFarmsMenuPlatform.MARKET
         val rows = buildList {
             content.elements.forEach { (id, entry) ->
                 val spec = layout.elements.getValue(id)
@@ -45,7 +46,7 @@ internal object FarmDialogScreens {
             action: () -> Unit,
         ) = PaperDialogButton(
             id = PaperDialogActionId.of(id.replace('-', '_')), label = label(name, style),
-            tooltip = tooltip, width = 230, onClick = {
+            tooltip = tooltip, width = if (market) 106 else 230, onClick = {
                 if (session.platform.session(session.player) === session && session.revision == revision && !session.pending) {
                     session.revision++
                     val consumedRevision = session.revision
@@ -103,7 +104,7 @@ internal object FarmDialogScreens {
                 } else LabelStyle(ORDINARY)
                 ArcFarmsMenuPlatform.MARKET -> when (row.id) {
                     "accept" -> LabelStyle(SAVE)
-                    "decline" -> LabelStyle(DELETE)
+                    "decline" -> LabelStyle(CONTROL)
                     else -> LabelStyle(ORDINARY)
                 }
                 else -> LabelStyle(ORDINARY)
@@ -145,13 +146,22 @@ internal object FarmDialogScreens {
             )
         }
         val notice = content.expedition
-        val intro = if (notice == null) PaperDialogBody(restyle(text(session.player, "intro.${session.menuId.value}")), 468)
-        else DialogTables.filledBody(
-            rows = listOf(listOf(nativeBody(notice.status))), headers = null, width = 320, columnWeights = listOf(1),
-        )
+        val intro = when {
+            market -> {
+                val heading = if (rows.any { it.id == "accept" }) "intro.market" else "intro.market-active"
+                DialogTables.groupedFactsBody(
+                    listOf(DialogTables.FactsGroup(text(session.player, heading), nativeRows(content.summary))),
+                    DialogTables.PanelSpec(DialogTables.PanelSkin.EVERGREEN, 256, 1, fitContent = true),
+                )
+            }
+            notice == null -> PaperDialogBody(restyle(text(session.player, "intro.${session.menuId.value}")), 468)
+            else -> DialogTables.filledBody(
+                rows = listOf(listOf(nativeBody(notice.status))), headers = null, width = 320, columnWeights = listOf(1),
+            )
+        }
         val body = mutableListOf(intro)
         val farmShop = session.menuId == ArcFarmsMenuPlatform.FARM_PERKS
-        if (content.summary.isNotEmpty()) body += DialogTables.filledBody(
+        if (!market && content.summary.isNotEmpty()) body += DialogTables.filledBody(
             rows = nativeRows(content.summary).map { (label, value) -> listOf(label, value) },
             headers = null,
             width = if (farmShop) FARM_SHOP_TABLE_WIDTH else 320,
@@ -276,7 +286,6 @@ internal object FarmDialogScreens {
     private val AVAILABLE = TextColor.color(0xffffff)
     private val SELECTED = TextColor.color(0x9bd48d)
     private val SAVE = TextColor.color(0x9bd48d)
-    private val DELETE = TextColor.color(0xff6b61)
     private val CONTROL = TextColor.color(0xffffff)
     private val BODY = TextColor.color(0xe8dfd2)
     private val ORDINARY = TextColor.color(0xd7b486)

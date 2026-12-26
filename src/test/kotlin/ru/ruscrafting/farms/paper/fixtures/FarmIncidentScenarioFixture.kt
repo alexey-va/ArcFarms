@@ -55,6 +55,8 @@ import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
 import ru.ruscrafting.farms.paper.farm.admin.FarmRouteAdminService
+import ru.ruscrafting.farms.paper.farm.incident.fire.barnInteriorBounds
+import ru.ruscrafting.farms.paper.farm.incident.fire.installBarnInterior
 import ru.ruscrafting.farms.paper.farm.incident.fire.FarmBarnFireIncident
 import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
 import ru.ruscrafting.farms.paper.farm.incident.processing.FarmProcessingIncident
@@ -208,7 +210,10 @@ internal class FarmIncidentScenarioFixture private constructor(
         },
         transitions = transitionSink,
         blockPassability = MockBukkitFarmBlockPassability,
-    )
+        displays = displays,
+    ).also {
+        installBarnInterior(world)
+    }
 
     fun channels(
         runtime: FarmRuntime,
@@ -268,6 +273,19 @@ internal class FarmIncidentScenarioFixture private constructor(
         flightSpace: ru.ruscrafting.farms.paper.platform.FarmRaidFlightSpace =
             ru.ruscrafting.farms.paper.platform.PaperFarmRaidFlightSpace,
     ): FarmActionIncidentController {
+        every { port.callSync<Any?>(any(), any()) } answers {
+            runCatching(secondArg<() -> Any?>()).fold(
+                { CompletableFuture.completedFuture(it) }, { CompletableFuture.failedFuture(it) },
+            )
+        }
+        every { port.capture(any(), any(), any()) } answers {
+            val current = secondArg<() -> Boolean>()
+            val step = thirdArg<() -> Boolean>()
+            var remaining = beds.size + 1
+            while (current() && !step()) check(--remaining > 0)
+            if (current()) CompletableFuture.completedFuture(Unit)
+            else CompletableFuture.failedFuture(java.util.concurrent.CancellationException("Test incident changed"))
+        }
         lateinit var controller: FarmActionIncidentController
         val serviceItems = WorksiteServiceItemController(plugin, object : WorksiteServiceItemOwner {
             override fun isActive(identity: ServiceItemIdentity): Boolean = controller.isActive(identity)
@@ -452,15 +470,11 @@ internal class FarmIncidentScenarioFixture private constructor(
 
     fun sprayFire(controller: FarmBarnFireIncident, runtime: FarmRuntime, player: PlayerMock, index: Int) {
         val point = requireNotNull(runtime.state.specialIncident).points[index]
-        val target = location(point)
-        player.inventory.setItemInMainHand(ItemStack(Material.SPYGLASS))
-        // Approach a dense hotspot from directly above so the water cone cannot
-        // accidentally select a neighbouring flame first.
-        val origin = target.clone().add(0.0, 3.0, 0.0)
+        val target = location(point).add(0.0, 0.55, 0.0)
+        player.inventory.setItemInMainHand(ItemStack(Material.PAPER))
+        val origin = Location(world, target.x.coerceIn(40.5, 57.5), 65.0, 42.5)
         origin.direction = target.toVector().subtract(origin.clone().add(0.0, player.eyeHeight, 0.0).toVector()).normalize()
         player.teleport(origin)
-        val aimed = player.location.clone().setDirection(target.toVector().subtract(player.eyeLocation.toVector()).normalize())
-        player.teleport(aimed)
         val event = PlayerInteractEvent(
             player,
             Action.RIGHT_CLICK_AIR,
@@ -508,7 +522,9 @@ internal class FarmIncidentScenarioFixture private constructor(
             val fixtureRoot = Files.createTempDirectory("arcfarms-incident-scenario")
             val resourceRoot = copyResources(fixtureRoot.resolve("config"))
             val settings = ArcFarmsConfig.inspect(resourceRoot)
-            val zone = settings.farms.single { it.id == "communal_farm" }
+            val zone = settings.farms.single { it.id == "communal_farm" }.let {
+                it.copy(barnFire = it.barnFire.copy(interior = barnInteriorBounds))
+            }
             val port = mockk<WorksiteRuntimePort>(relaxed = true)
             val delayedTasks = mutableListOf<DelayedTask>()
             every { port.hasAccess(any(), any()) } returns true

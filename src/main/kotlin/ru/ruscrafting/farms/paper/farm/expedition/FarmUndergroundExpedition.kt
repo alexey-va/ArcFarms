@@ -71,14 +71,14 @@ internal class FarmUndergroundExpedition(
         travel.isAuthorized(player, destination)
 
     /** Commits the return point before moving the player into the temporary room. */
-    fun enter(player: Player, runtime: FarmRuntime, room: FarmMoleBurrowScene) {
+    fun enter(player: Player, runtime: FarmRuntime, room: FarmMoleBurrowScene, onEntered: () -> Unit = {}) {
         if (!room.ready || retains(player) || !variant.active(runtime) || player.isDead || access.isAdminEditing(player) ||
             player.world !== room.world || player.location.distanceSquared(room.surface) > 25.0) return
         val sequence = runtime.state.sequence
         val placement = runtime.state.placementSequence
         val surface = player.location.clone()
         travel.enter(WorksiteExpeditionTravel.EntryRequest(player, runtime.settings.id, sequence,
-            runtime.settings.permission, surface, variant.destination(room, player))) {
+            runtime.settings.permission, surface, variant.destination(room, player)), onEntered) {
             variant.active(runtime) && runtime.state.sequence == sequence && runtime.state.placementSequence == placement && room.ready
         }
     }

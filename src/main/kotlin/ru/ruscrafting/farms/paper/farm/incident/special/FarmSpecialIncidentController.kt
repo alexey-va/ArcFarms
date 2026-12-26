@@ -70,7 +70,9 @@ import ru.ruscrafting.farms.paper.block
 import ru.ruscrafting.farms.paper.farm.FarmIncidentBedProvider
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.FarmTransitionSink
-import ru.ruscrafting.farms.paper.farm.field.FARM_SOIL_TYPES
+import ru.ruscrafting.farms.paper.farm.field.activePlant
+import ru.ruscrafting.farms.paper.farm.field.channelSoil
+import ru.ruscrafting.farms.paper.farm.field.isChannelBed
 import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
 import ru.ruscrafting.farms.paper.toFarmPlotPosition
 import ru.ruscrafting.farms.paper.preparationChunksLoaded
@@ -83,7 +85,6 @@ internal val SPECIAL_FARM_INCIDENT_TYPES =
     setOf(FarmIncidentType.GIANT_CROP, FarmIncidentType.CHANNELS, FarmIncidentType.NIGHT_SHIFT, FarmIncidentType.MARKET)
 
 private const val MAX_GIANT_CROP_PLACEMENT_CHECKS = 128
-private data class ChannelTaskKey(val zoneId: String, val sequence: Long)
 
 /** Complete owner for giant crop, channels, night shift and urgent market incidents. */
 internal class FarmSpecialIncidentController(
@@ -108,15 +109,17 @@ internal class FarmSpecialIncidentController(
     displays: PaperPacketDisplays,
 ) {
     private val scene = FarmSpecialIncidentSceneManager(plugin, debug)
+    private val fireflies = FarmNightFireflies(displays, access, transitions)
     private val giantCrop = FarmGiantCropController(plugin, displays, access, runtimes)
     private val marketMenu = FarmMarketMenu(locale, menus, ::refreshMarketView, ::handleMarketDecision)
     private val giantSelectionAttempts = mutableMapOf<String, Long>()
-    private val channelFlowTasks = mutableSetOf<ChannelTaskKey>()
-    private val channelCompletionTasks = mutableSetOf<ChannelTaskKey>()
+    private val trench = FarmChannelTrench(displays, settings, access, audience, state, tasks, transitions, runtimes)
 
     fun ensure(runtime: FarmRuntime) {
         val type = runtime.state.incidentType.takeIf { runtime.state.phase == FarmPhase.INCIDENT }
+        if (type != FarmIncidentType.CHANNELS) trench.clear(runtime.settings.id)
         if (type != FarmIncidentType.GIANT_CROP) giantCrop.clearHighlights(runtime.region.world, runtime.settings.id)
+        if (type != FarmIncidentType.NIGHT_SHIFT) fireflies.clear(runtime.settings.id)
         if (type !in SPECIAL_FARM_INCIDENT_TYPES) {
             scene.clearZone(runtime.settings.id, "inactive")
             nightShift.clearZone(runtime.settings.id)
@@ -226,7 +229,10 @@ internal class FarmSpecialIncidentController(
                 "active_type" to activeType,
             )
         }
-        val initialized = FarmSpecialIncidentEngine.initialize(runtime.state, activeType, plan.state, plan.required)
+        val prepared = if (activeType == FarmIncidentType.MARKET) {
+            FarmMarketTimer.start(plan.state, clock(), marketDurationMillis(runtime, plan.required))
+        } else plan.state
+        val initialized = FarmSpecialIncidentEngine.initialize(runtime.state, activeType, prepared, plan.required)
         if (!initialized.accepted) return null
         runtime.state = initialized.state
         debug.event(
@@ -274,16 +280,21 @@ internal class FarmSpecialIncidentController(
     fun handleCropBreak(runtime: FarmRuntime, player: Player, block: Block): Boolean {
         if (handleGiantCropHit(runtime, player, block)) return true
         val type = runtime.state.incidentType ?: return false
-        if (runtime.state.phase != FarmPhase.INCIDENT || type !in setOf(FarmIncidentType.NIGHT_SHIFT, FarmIncidentType.MARKET)) {
-            return false
+        if (runtime.state.phase != FarmPhase.INCIDENT) return false
+        if (type == FarmIncidentType.NIGHT_SHIFT) {
+            audience.sendActionBar(player, MessageKey.FARM_NIGHT_SHIFT_STARTED_SUBTITLE, mapOf(
+                "total" to locale.text(runtime.state.incidentRequired),
+            ))
+            return true
         }
-        if (type == FarmIncidentType.MARKET && expireMarket(runtime, clock())) return true
+        if (type != FarmIncidentType.MARKET) return false
+        if (expireMarket(runtime, clock())) return true
         val special = runtime.state.specialIncident ?: return true
         if (!access.hasAccess(player, runtime.settings.permission)) {
             audience.sendChat(player, MessageKey.ZONE_LOCKED)
             return true
         }
-        if (type == FarmIncidentType.MARKET && !special.marketAccepted) {
+        if (!special.marketAccepted) {
             audience.sendActionBar(player, MessageKey.FARM_MARKET_REQUIRED)
             return true
         }
@@ -294,21 +305,18 @@ internal class FarmSpecialIncidentController(
         val valid = FarmSpecialCropPolicy.isEligible(
             type = type,
             position = position,
-            plannedPlots = special.plots,
-            managedPlots = if (type == FarmIncidentType.MARKET) {
-                registry.beds(runtime.settings.id) + runtime.state.preparationPatch
-            } else beds.discover(runtime),
+            managedPlots = registry.beds(runtime.settings.id) + runtime.state.preparationPatch,
         ) && data != null && data.age == data.maximumAge && (expected == null || block.type == expected)
         if (!valid) {
             audience.sendActionBar(
                 player,
-                if (type == FarmIncidentType.MARKET) MessageKey.FARM_MARKET_ACTIVE else MessageKey.FARM_SPECIAL_PROGRESS,
+                MessageKey.FARM_MARKET_ACTIVE,
                 buildMap {
                     put("event", name(type, player))
                     put("crop", expected?.let(MaterialRules::cropComponent) ?: Component.empty())
                     put("done", locale.text(runtime.state.incidentProgress))
                     put("total", locale.text(runtime.state.incidentRequired))
-                    if (type == FarmIncidentType.MARKET) put("time", locale.text(marketTime(runtime, special)))
+                    put("time", locale.text(marketTime(runtime, special)))
                 },
             )
             return true
@@ -323,19 +331,17 @@ internal class FarmSpecialIncidentController(
             runtime.settings.specialIncidents.marketMoneyBonusPercent,
         )
         if (!result.accepted) return true
-        if (type == FarmIncidentType.MARKET) {
-            val replanted = data.clone() as Ageable
-            replanted.age = 0
-            block.setBlockData(replanted, false)
-            ledger.captureActiveCrop(soil, runtime.settings.id)
-        } else block.setType(Material.AIR, false)
+        val replanted = data.clone() as Ageable
+        replanted.age = 0
+        block.setBlockData(replanted, false)
+        ledger.captureActiveCrop(soil, runtime.settings.id)
         if (settings().particles) block.world.spawnParticle(
-            if (type == FarmIncidentType.NIGHT_SHIFT) Particle.END_ROD else Particle.HAPPY_VILLAGER,
+            Particle.HAPPY_VILLAGER,
             block.location.toCenterLocation().add(0.0, 0.65, 0.0), 4, 0.2, 0.25, 0.2, 0.01,
         )
         if (settings().sounds) player.playSound(
             block.location,
-            if (type == FarmIncidentType.NIGHT_SHIFT) Sound.BLOCK_AMETHYST_BLOCK_CHIME else Sound.ENTITY_VILLAGER_TRADE,
+            Sound.ENTITY_VILLAGER_TRADE,
             0.7f,
             1.2f + runtime.state.incidentProgress.coerceAtMost(12) * 0.025f,
         )
@@ -370,7 +376,9 @@ internal class FarmSpecialIncidentController(
             audience.sendActionBar(player, MessageKey.FARM_CHANNELS_TOOL)
             return true
         }
-        if (block.type !in FARM_SOIL_TYPES) return true
+        val plot = block.toFarmPlotPosition()
+        if (block.type != Material.DIRT || !block.isChannelBed() ||
+            runtime.state.specialDamagedCrops.none { it.position == plot }) return true
         if (settings().particles) {
             block.world.spawnParticle(Particle.BLOCK_CRUMBLE, block.location.toCenterLocation(), 12, 0.35, 0.2, 0.35, block.blockData)
             block.world.spawnParticle(Particle.DUST_PLUME, block.location.toCenterLocation(), 4, 0.3, 0.12, 0.3, 0.01)
@@ -380,7 +388,7 @@ internal class FarmSpecialIncidentController(
         val result = FarmSpecialIncidentEngine.digChannelSegment(runtime.state, index, player.uniqueId)
         if (result.accepted) {
             transitions.apply(runtime, result, player)
-            scheduleChannelFlow(runtime)
+            trench.dug(runtime, block)
         }
         return true
     }
@@ -389,8 +397,9 @@ internal class FarmSpecialIncidentController(
     fun handleInventoryDrag(event: InventoryDragEvent): Boolean = marketMenu.handleDrag(event)
 
     fun openMarket(player: Player, runtime: FarmRuntime, special: FarmSpecialIncidentState) {
+        if (runtime.state.specialIncident !== special || expireMarket(runtime, clock())) return
         menus.beginFlow(player)
-        showMarket(player, runtime, special)
+        showMarket(player, runtime, requireNotNull(runtime.state.specialIncident))
     }
 
     private fun showMarket(player: Player, runtime: FarmRuntime, special: FarmSpecialIncidentState) {
@@ -404,6 +413,7 @@ internal class FarmSpecialIncidentController(
         ) else marketMenu.openPending(
             player, offer, crop, runtime.state.incidentRequired,
             runtime.settings.specialIncidents.marketMoneyBonusPercent,
+            formatMarketTime(marketDurationMillis(runtime) / 1_000L),
             marketTime(runtime, special),
         )
         debug.event(
@@ -424,10 +434,10 @@ internal class FarmSpecialIncidentController(
         if (runtime == null || !offer.matches(runtime.state) || special == null ||
             !access.hasAccess(player, runtime.settings.permission) || !runtime.region.contains(player.location)
         ) {
-            player.closeInventory()
+            menus.close(player)
             return
         }
-        showMarket(player, runtime, special)
+        if (!expireMarket(runtime, clock())) showMarket(player, runtime, requireNotNull(runtime.state.specialIncident))
     }
 
     fun marketValues(runtime: FarmRuntime, special: FarmSpecialIncidentState, audience: Player?): Map<String, Component> {
@@ -442,24 +452,24 @@ internal class FarmSpecialIncidentController(
     }
 
     fun marketTime(runtime: FarmRuntime, special: FarmSpecialIncidentState): String {
-        val seconds = if (special.marketAccepted && special.marketDeadlineAt > 0) {
-            FarmMarketTimer.remainingSeconds(special.marketDeadlineAt, clock())
-        } else marketDurationMillis(runtime) / 1_000L
-        return "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
+        val deadline = FarmMarketTimer.deadline(special)
+        return formatMarketTime(if (deadline > 0) FarmMarketTimer.remainingSeconds(deadline, clock())
+            else marketDurationMillis(runtime) / 1_000L)
     }
+
+    private fun formatMarketTime(seconds: Long) = "%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60)
 
     fun expireMarket(runtime: FarmRuntime, now: Long): Boolean {
         if (runtime.state.phase != FarmPhase.INCIDENT || runtime.state.incidentType != FarmIncidentType.MARKET) return false
-        val special = runtime.state.specialIncident?.takeIf { it.marketAccepted } ?: return false
-        if (special.marketDeadlineAt == 0L) {
-            val duration = marketDurationMillis(runtime)
-            val deadline = if (Long.MAX_VALUE - now < duration) Long.MAX_VALUE else now + duration
-            runtime.state = runtime.state.copy(specialIncident = special.copy(marketDeadlineAt = deadline))
+        val special = runtime.state.specialIncident ?: return false
+        if (FarmMarketTimer.deadline(special) == 0L) {
+            val armed = FarmMarketTimer.start(special, now, marketDurationMillis(runtime))
+            runtime.state = runtime.state.copy(specialIncident = armed)
             debug.event(
                 "farm_market_deadline_migrated",
                 "zone" to runtime.settings.id,
                 "sequence" to runtime.state.sequence,
-                "deadline" to deadline,
+                "deadline" to FarmMarketTimer.deadline(armed),
             )
             state.persistAsync()
             return false
@@ -477,6 +487,7 @@ internal class FarmSpecialIncidentController(
     fun onQuit(player: Player) = nightShift.clear(player)
 
     fun leaveZone(player: Player, runtime: FarmRuntime) {
+        marketMenu.close(player, runtime.settings.id)
         val identity = channelToolIdentity(runtime)
         while (serviceItems.consume(player, identity)) Unit
     }
@@ -500,11 +511,12 @@ internal class FarmSpecialIncidentController(
         return true
     }
 
-    fun updateLights(runtime: FarmRuntime) = nightShift.updateLights(
-        runtime.settings.id,
-        runtime.region,
-        runtime.settings.specialIncidents.nightPatrolLightLevel,
-    )
+    fun updateLights(runtime: FarmRuntime) {
+        nightShift.updateLights(runtime.settings.id, runtime.region, runtime.settings.specialIncidents.nightPatrolLightLevel)
+        fireflies.update(runtime, audience.players(runtime.region), settings())
+    }
+
+    fun clearFireflies() = fireflies.cleanup()
 
     fun updatePlayerTimes() = nightShift.updatePlayerTimes()
 
@@ -514,7 +526,10 @@ internal class FarmSpecialIncidentController(
         giantCrop.onChunkLoad(chunk)
     }
 
-    fun beforeChunkUnload(chunk: Chunk) = giantCrop.beforeChunkUnload(chunk)
+    fun beforeChunkUnload(chunk: Chunk) {
+        trench.unload(chunk)
+        giantCrop.beforeChunkUnload(chunk)
+    }
 
     fun beginRestore(runtime: FarmRuntime) = giantCrop.beginRestore(runtime.region.world, runtime.settings.id, runtime.state.sequence)
 
@@ -524,25 +539,16 @@ internal class FarmSpecialIncidentController(
 
     fun clearZone(runtime: FarmRuntime, reason: String) {
         giantCrop.clearHighlights(runtime.region.world, runtime.settings.id)
-        val channelKey = ChannelTaskKey(runtime.settings.id, runtime.state.sequence)
-        channelFlowTasks.remove(channelKey)
-        channelCompletionTasks.remove(channelKey)
+        trench.clear(runtime.settings.id)
         scene.clearZone(runtime.settings.id, reason)
+        fireflies.clear(runtime.settings.id)
         nightShift.clearZone(runtime.settings.id)
-        if (runtime.state.incidentType == FarmIncidentType.CHANNELS) {
-            runtime.state.specialIncident?.points.orEmpty().forEach { point ->
-                val block = runtime.region.world.getBlockAt(
-                    floor(point.x).toInt(),
-                    floor(point.y).toInt(),
-                    floor(point.z).toInt(),
-                )
-                val position = block.getRelative(org.bukkit.block.BlockFace.DOWN).toFarmPlotPosition()
-                val damage = runtime.state.specialDamagedCrops.firstOrNull { it.position == position } ?: return@forEach
-                if (!block.type.isAir && block.type.name != damage.crop) block.setType(Material.AIR, false)
-            }
-        }
+        // Only incident recovery may restore a dug cell. A player may have built above it meanwhile.
         val identity = channelToolIdentity(runtime)
-        org.bukkit.Bukkit.getOnlinePlayers().forEach { player -> while (serviceItems.consume(player, identity)) Unit }
+        org.bukkit.Bukkit.getOnlinePlayers().forEach { player ->
+            marketMenu.close(player, runtime.settings.id)
+            while (serviceItems.consume(player, identity)) Unit
+        }
     }
 
     fun isServiceItemActive(identity: ServiceItemIdentity): Boolean {
@@ -564,16 +570,17 @@ internal class FarmSpecialIncidentController(
 
     fun cleanup(reason: String) {
         giantSelectionAttempts.clear()
-        channelFlowTasks.clear()
-        channelCompletionTasks.clear()
+        trench.clearAll()
         giantCrop.restoreLoadedAll(reason)
         scene.cleanupLoaded(reason)
+        fireflies.cleanup()
         nightShift.clearAll(org.bukkit.Bukkit.getOnlinePlayers())
     }
 
     private fun ensureNightShift(runtime: FarmRuntime, special: FarmSpecialIncidentState) {
         scene.clearZone(runtime.settings.id, "night_shift")
         val players = audience.players(runtime.region)
+        fireflies.sync(runtime, special, players)
         if (settings().sounds) FarmNightShiftEffects.ambience(players, access, runtime.settings.permission)
         val sync = nightShift.sync(
             runtime.settings.id,
@@ -651,28 +658,37 @@ internal class FarmSpecialIncidentController(
     }
 
     private fun ensureChannels(runtime: FarmRuntime, special: FarmSpecialIncidentState) {
-        val persistedPlots = special.points.mapTo(hashSetOf()) { point ->
-            FarmPlotPosition(
-                point.world,
-                floor(point.x).toInt(),
-                floor(point.y).toInt() - 1,
-                floor(point.z).toInt(),
-            )
-        }
-        val damagedPlots = runtime.state.specialDamagedCrops.mapTo(hashSetOf(), FarmCropDamage::position)
-        val surfacePlots = (registry.beds(runtime.settings.id) + runtime.state.preparationPatch).filter { position ->
+        val persistedPlots = special.points.mapTo(hashSetOf()) { it.channelSoil() }
+        val damagedPlots = runtime.state.specialDamagedCrops.associateBy(FarmCropDamage::position)
+        // Current routes already contain exact surface cells. Only legacy gates need reprojection.
+        val currentRoute = special.routeName == FARM_CHANNEL_ROUTE_NAME
+        val candidates = if (currentRoute) persistedPlots else registry.beds(runtime.settings.id) + runtime.state.preparationPatch
+        val crops = mutableMapOf<FarmPlotPosition, String>()
+        val lookup = ledger.recordLookup()
+        for (position in candidates) {
             if (position.world != runtime.region.world.name ||
                 !runtime.region.world.isChunkLoaded(position.x shr 4, position.z shr 4)
-            ) return@filter false
-            val soil = position.block() ?: return@filter false
-            val crop = soil.getRelative(org.bukkit.block.BlockFace.UP)
-            val currentIncidentPosition = position in persistedPlots && position in damagedPlots
-            runtime.region.contains(soil.location) &&
-                (currentIncidentPosition || FarmBlockPolicy.isSelectableBed(soil.type, crop.type, runtime.settings.crops)) &&
-                FarmSurfacePolicy.isOutdoorBed(soil)
+            ) continue
+            val soil = position.block() ?: continue
+            if (!runtime.region.contains(soil.location) || !FarmSurfacePolicy.isOutdoorBed(soil)) continue
+            val above = soil.getRelative(org.bukkit.block.BlockFace.UP).type
+            val damage = damagedPlots[position]
+            val record = lookup.record(position, soil)
+            if (record != null && (record.zoneId != runtime.settings.id || record.temporaryMutation != null)) continue
+            val crop = when {
+                damage != null && position in persistedPlots -> damage.crop
+                !above.isAir && FarmBlockPolicy.isSelectableBed(soil.type, above, runtime.settings.crops) -> above.name
+                // The chunk can contain the plug before the async shift snapshot contains its damage.
+                currentRoute && above.isAir -> record?.activePlant()?.material?.name?.takeIf { it in runtime.settings.crops }
+                else -> null
+            }
+            if (crop != null && soil.isChannelBed(crop)) crops[position] = crop
         }
-        val surfacePoints = FarmSpecialIncidentPlanner.projectChannelGates(special.points, surfacePlots)
+        val surfacePlots = crops.keys
+        val surfacePoints = if (currentRoute) special.points
+            else FarmSpecialIncidentPlanner.projectChannelGates(special.points, surfacePlots)
         if (surfacePoints.size != special.points.size) {
+            trench.clear(runtime.settings.id)
             scene.clearZone(runtime.settings.id, "channel_surface_unavailable")
             return
         }
@@ -689,7 +705,7 @@ internal class FarmSpecialIncidentController(
             }
         } else special
         val normalized = normalizeChannels(runtime, projectedSpecial)
-        val source = normalized.points.firstOrNull()
+        val source = normalized.points.firstOrNull()?.takeIf { it.channelSoil() in surfacePlots }
         if (source == null) {
             scene.clearZone(runtime.settings.id, "channel_source_missing")
         } else {
@@ -717,33 +733,34 @@ internal class FarmSpecialIncidentController(
                 ),
             )
         }
-        val additions = mutableListOf<FarmCropDamage>()
+        val additions = normalized.points.mapNotNull { point ->
+            val position = point.channelSoil()
+            if (position in damagedPlots) null else crops[position]?.let { FarmCropDamage(position, it) }
+        }
+        if (additions.isNotEmpty()) {
+            // Capture only visible plants. Capturing an empty cell would erase its saved block data.
+            ledger.captureActiveCrops(additions.mapNotNull { damage ->
+                damage.position.block()?.takeIf { it.getRelative(org.bukkit.block.BlockFace.UP).type.name == damage.crop }
+            }, runtime.settings.id)
+            runtime.state = runtime.state.copy(specialDamagedCrops = runtime.state.specialDamagedCrops + additions)
+            state.persistAsync()
+        }
+        val earth = mutableMapOf<FarmPlotPosition, Block>()
         normalized.points.forEachIndexed { index, point ->
-            val soil = runtime.region.world.getBlockAt(
-                floor(point.x).toInt(),
-                floor(point.y).toInt() - 1,
-                floor(point.z).toInt(),
-            )
+            val position = point.channelSoil()
+            val original = crops[position] ?: return@forEachIndexed
+            val soil = position.block() ?: return@forEachIndexed
+            if (!soil.isChannelBed(original)) return@forEachIndexed
             val crop = soil.getRelative(org.bukkit.block.BlockFace.UP)
-            val position = soil.toFarmPlotPosition()
-            val recordedDamage = runtime.state.specialDamagedCrops.firstOrNull { it.position == position }
-            if (recordedDamage == null && crop.type.name in runtime.settings.crops) {
-                ledger.captureActiveCrop(soil, runtime.settings.id)
-                additions += FarmCropDamage(position, crop.type.name)
-            }
-            if (recordedDamage == null && crop.type.name !in runtime.settings.crops) return@forEachIndexed
             if (!crop.type.isAir) crop.setType(Material.AIR, false)
             when {
                 index in normalized.active -> if (soil.type != Material.WATER) soil.setType(Material.WATER, false)
                 index in normalized.solution -> if (!soil.type.isAir) soil.setType(Material.AIR, false)
-                soil.type != Material.DIRT -> soil.setType(Material.DIRT, false)
+                else -> {
+                    if (soil.type != Material.DIRT) soil.setType(Material.DIRT, false)
+                    earth[position] = soil
+                }
             }
-        }
-        if (additions.isNotEmpty()) {
-            runtime.state = runtime.state.copy(
-                specialDamagedCrops = (runtime.state.specialDamagedCrops + additions).distinctBy(FarmCropDamage::position),
-            )
-            state.persistAsync()
         }
         val identity = channelToolIdentity(runtime)
         audience.players(runtime.region).filterNot(access::isAdminEditing).forEach { player ->
@@ -756,7 +773,7 @@ internal class FarmSpecialIncidentController(
                 ) == null && access.allowInteraction("farm-equipment-full:${player.uniqueId}", 3_000L)
             ) audience.sendChat(player, MessageKey.FARM_ACTION_INVENTORY_FULL)
         }
-        scheduleChannelFlow(runtime)
+        trench.sync(runtime, earth)
     }
 
     private fun channelToolIdentity(runtime: FarmRuntime) = ServiceItemIdentity(
@@ -793,63 +810,6 @@ internal class FarmSpecialIncidentController(
         return normalized
     }
 
-    private fun scheduleChannelFlow(runtime: FarmRuntime) {
-        if (runtime.state.phase != FarmPhase.INCIDENT || runtime.state.incidentType != FarmIncidentType.CHANNELS) return
-        val special = runtime.state.specialIncident ?: return
-        val key = ChannelTaskKey(runtime.settings.id, runtime.state.sequence)
-        val next = FarmSpecialIncidentEngine.channelFlowProgress(special.active, special.points.size)
-        if (next >= special.points.size) {
-            scheduleChannelCompletion(runtime, key)
-            return
-        }
-        if (next !in special.solution || !channelFlowTasks.add(key)) return
-        val scheduled = tasks.runLater(runtime.settings.specialIncidents.channelFlowIntervalTicks.toLong()) {
-            channelFlowTasks.remove(key)
-            val current = runtimes().firstOrNull { candidate ->
-                candidate.settings.id == key.zoneId && candidate.state.sequence == key.sequence &&
-                    candidate.state.phase == FarmPhase.INCIDENT && candidate.state.incidentType == FarmIncidentType.CHANNELS
-            } ?: return@runLater
-            val result = FarmSpecialIncidentEngine.advanceChannelFlow(current.state)
-            if (!result.accepted) return@runLater
-            current.state = result.state
-            val flowed = requireNotNull(current.state.specialIncident).active.maxOrNull() ?: return@runLater
-            val point = requireNotNull(current.state.specialIncident).points[flowed]
-            val soil = current.region.world.getBlockAt(
-                floor(point.x).toInt(),
-                floor(point.y).toInt() - 1,
-                floor(point.z).toInt(),
-            )
-            soil.setType(Material.WATER, false)
-            if (settings().particles) {
-                soil.world.spawnParticle(Particle.SPLASH, soil.location.toCenterLocation().add(0.0, 0.35, 0.0), 14, 0.35, 0.08, 0.35, 0.08)
-            }
-            if (settings().sounds) {
-                audience.players(current.region).forEach { player ->
-                    player.playSound(soil.location, Sound.ITEM_BUCKET_EMPTY, 0.55f, 1.2f)
-                }
-            }
-            state.persistAsync()
-            scheduleChannelFlow(current)
-        }
-        if (!scheduled) channelFlowTasks.remove(key)
-    }
-
-    private fun scheduleChannelCompletion(runtime: FarmRuntime, key: ChannelTaskKey) {
-        val special = runtime.state.specialIncident ?: return
-        val expected = special.points.indices.toSet()
-        if (special.solution != expected || special.active != expected || !channelCompletionTasks.add(key)) return
-        val scheduled = tasks.runLater(runtime.settings.specialIncidents.channelCompletionDelayTicks.toLong()) {
-            channelCompletionTasks.remove(key)
-            val current = runtimes().firstOrNull { candidate ->
-                candidate.settings.id == key.zoneId && candidate.state.sequence == key.sequence &&
-                    candidate.state.phase == FarmPhase.INCIDENT && candidate.state.incidentType == FarmIncidentType.CHANNELS
-            } ?: return@runLater
-            val result = FarmSpecialIncidentEngine.completeChannels(current.state)
-            if (result.accepted) transitions.apply(current, result, null)
-        }
-        if (!scheduled) channelCompletionTasks.remove(key)
-    }
-
     fun handleGiantCropHit(runtime: FarmRuntime, player: Player, block: Block): Boolean {
         if (runtime.state.phase != FarmPhase.INCIDENT || runtime.state.incidentType != FarmIncidentType.GIANT_CROP) return false
         if (!giantCrop.owns(block, runtime.settings.id, runtime.state.sequence)) return false
@@ -884,6 +844,7 @@ internal class FarmSpecialIncidentController(
     }
 
     private fun handleMarketDecision(player: Player, expectedSession: FarmMenuSession, click: FarmMarketClick) {
+        if (menus.session(player) !== expectedSession || expectedSession.pending) return
         val runtime = runtimes().firstOrNull { it.settings.id == click.offer.zoneId } ?: run {
             menus.transition(player, expectedSession) { menus.close(player) }
             return
@@ -905,6 +866,8 @@ internal class FarmSpecialIncidentController(
             )
             return
         }
+        val now = clock()
+        if (expireMarket(runtime, now)) return
         val special = runtime.state.specialIncident ?: return
         if (special.marketAccepted) {
             menus.transition(player, expectedSession) { refreshMarketView(player, click.offer) }
@@ -912,7 +875,7 @@ internal class FarmSpecialIncidentController(
             return
         }
         val result = when (click.decision) {
-            FarmMarketDecision.ACCEPT -> FarmSpecialIncidentEngine.acceptMarket(runtime.state, clock(), marketDurationMillis(runtime))
+            FarmMarketDecision.ACCEPT -> FarmSpecialIncidentEngine.acceptMarket(runtime.state, now, marketDurationMillis(runtime))
             FarmMarketDecision.DECLINE -> FarmSpecialIncidentEngine.declineMarket(runtime.state)
         }
         if (!result.accepted) {
@@ -921,8 +884,9 @@ internal class FarmSpecialIncidentController(
         }
         menus.transition(player, expectedSession) { menus.close(player) }
         transitions.apply(runtime, result, player)
+        state.persistAsync()
+        audience.players(runtime.region).forEach { marketMenu.close(it, runtime.settings.id) }
         if (click.decision == FarmMarketDecision.ACCEPT) {
-            state.persistAsync()
             val accepted = requireNotNull(runtime.state.specialIncident)
             audience.broadcast(
                 listOf(runtime.region),
@@ -941,15 +905,16 @@ internal class FarmSpecialIncidentController(
         )
     }
 
-    private fun marketDurationMillis(runtime: FarmRuntime): Long = runtime.settings.specialIncidents.let { timer ->
-        FarmMarketTimer.durationMillis(
-            runtime.state.incidentRequired,
-            timer.marketBaseSeconds,
-            timer.marketSecondsPerCrop,
-            timer.marketMinimumSeconds,
-            timer.marketMaximumSeconds,
-        )
-    }
+    private fun marketDurationMillis(runtime: FarmRuntime, required: Int = runtime.state.incidentRequired): Long =
+        runtime.settings.specialIncidents.let { timer ->
+            FarmMarketTimer.durationMillis(
+                required,
+                timer.marketBaseSeconds,
+                timer.marketSecondsPerCrop,
+                timer.marketMinimumSeconds,
+                timer.marketMaximumSeconds,
+            )
+        }
 
     private fun areaCenter(plots: Collection<FarmPlotPosition>): FarmPlotPosition? {
         if (plots.isEmpty()) return null

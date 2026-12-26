@@ -66,11 +66,38 @@ internal data class FarmMoleBurrowScene(
     }
 
     fun pathDistanceToLair(location: Location): Int? {
-        if (location.world !== world || location.blockY != start.blockY) return null
+        // Walking on mud lowers the feet into the floor block. Jumping raises them
+        // into the head block. Both are still in the same indexed passage.
+        if (!contains(location) || location.blockY !in start.blockY - 1..start.blockY + 2) return null
         return pathDistanceToLair[location.blockX to location.blockZ]
     }
 
+    /** Follow the longest straight run toward the lair, stopping at the first corner. */
+    fun waypointToLair(at: Location, distance: Int): Location {
+        if (distance == 0) return lair
+        val x = at.blockX
+        val z = at.blockZ
+        var length = 0
+        var targetX = x
+        var targetZ = z
+        for ((dx, dz) in DIRECTIONS) {
+            for (step in 1..minOf(distance, 8)) {
+                val nextX = x + dx * step
+                val nextZ = z + dz * step
+                if (pathDistanceToLair[nextX to nextZ] != distance - step) break
+                if (step > length) {
+                    length = step
+                    targetX = nextX
+                    targetZ = nextZ
+                }
+            }
+        }
+        return Location(world, targetX + .5, start.y, targetZ + .5)
+    }
 
+    private companion object {
+        val DIRECTIONS = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
+    }
 }
 
 internal enum class FarmMoleBurrowEnsureResult {

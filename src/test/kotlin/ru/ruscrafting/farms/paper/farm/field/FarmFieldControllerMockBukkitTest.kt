@@ -15,6 +15,7 @@ import ru.ruscrafting.farms.config.FarmZoneSettings
 import ru.ruscrafting.farms.domain.FarmCareRole
 import ru.ruscrafting.farms.domain.FarmCareTarget
 import ru.ruscrafting.farms.domain.FarmCareType
+import ru.ruscrafting.farms.domain.FarmCropDamage
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmPlotPosition
@@ -224,7 +225,7 @@ class FarmFieldControllerMockBukkitTest : FunSpec({
         (soil.blockData as Farmland).moisture shouldBe (soil.blockData as Farmland).maximumMoisture
     }
 
-    test("active channel ownership keeps every flowed segment as water") {
+    test("flowing water needs a channel damage record before replacing the soil") {
         val position = FarmPlotPosition(world.name, 2, 64, 2)
         val soil = world.getBlockAt(position.x, position.y, position.z).apply { type = Material.DIRT }
         val zone = mockk<FarmZoneSettings>(relaxed = true) {
@@ -265,6 +266,10 @@ class FarmFieldControllerMockBukkitTest : FunSpec({
 
         repeat(20) { controller.maintain(runtime, activeWater = false) }
 
+        // A legacy or interrupted plan can have an active point without a crop journal.
+        soil.type shouldBe Material.DIRT
+        runtime.state = runtime.state.copy(specialDamagedCrops = listOf(FarmCropDamage(position, "WHEAT")))
+        repeat(20) { controller.maintain(runtime, activeWater = false) }
         soil.type shouldBe Material.WATER
     }
 

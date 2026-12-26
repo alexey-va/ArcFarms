@@ -54,8 +54,7 @@ internal class FarmCarePresentation(private val settings: () -> ArcFarmsConfig) 
         FarmCareRole.SEEDER_HORSE, FarmCareRole.SEEDER_WAYPOINT -> PLANT_COLOR
         FarmCareRole.WEED_ROOT -> Color.fromRGB(194, 137, 70)
         FarmCareRole.VALVE -> Color.fromRGB(79, 195, 247)
-        FarmCareRole.HIVE, FarmCareRole.FLOWER_PATCH -> AMBER_COLOR
-        FarmCareRole.COVER_ANCHOR -> Color.fromRGB(154, 140, 255)
+        FarmCareRole.HIVE, FarmCareRole.FLOWER_PATCH, FarmCareRole.COVER_ANCHOR -> AMBER_COLOR
         FarmCareRole.SCARECROW -> DANGER_COLOR
         FarmCareRole.ANIMAL, FarmCareRole.PEN -> SUCCESS_COLOR
         FarmCareRole.DISEASED_CROP -> Color.fromRGB(190, 82, 214)
@@ -103,7 +102,7 @@ internal class FarmCarePresentation(private val settings: () -> ArcFarmsConfig) 
         FarmCareRole.WEED_ROOT, FarmCareRole.MOLE_MOUND -> Sound.BLOCK_ROOTED_DIRT_BREAK
         FarmCareRole.VALVE -> Sound.BLOCK_CHAIN_PLACE
         FarmCareRole.HIVE, FarmCareRole.FLOWER_PATCH -> Sound.ENTITY_BEE_POLLINATE
-        FarmCareRole.COVER_ANCHOR -> Sound.BLOCK_WOOL_PLACE
+        FarmCareRole.COVER_ANCHOR -> Sound.BLOCK_WOOD_PLACE
         FarmCareRole.SCARECROW -> Sound.BLOCK_WOODEN_TRAPDOOR_CLOSE
         FarmCareRole.ANIMAL, FarmCareRole.PEN, FarmCareRole.APPLE -> Sound.ENTITY_ITEM_PICKUP
         FarmCareRole.DISEASED_CROP -> Sound.BLOCK_BREWING_STAND_BREW

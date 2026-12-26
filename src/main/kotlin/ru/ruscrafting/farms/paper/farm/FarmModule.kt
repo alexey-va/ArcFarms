@@ -154,6 +154,7 @@ internal class FarmModule(
     override fun beforeChunkUnload(chunk: Chunk) {
         scene.beforeChunkUnload(chunk)
         special.beforeChunkUnload(chunk)
+        barnFire.beforeChunkUnload(chunk)
     }
 
     override fun reconcileChunk(chunk: Chunk) {
@@ -183,6 +184,8 @@ internal class FarmModule(
     }
 
     override fun beforeReload(reason: String) {
+        fixedCrops.clearPreviews()
+        special.clearFireflies()
         guidance.clearCompass()
         scene.clearAmbient()
         tornado.cleanup()
@@ -195,6 +198,7 @@ internal class FarmModule(
         moles.beforeReload()
         pests.beforeReload()
         birds.beforeReload()
+        actionIncidents.beforeReload()
     }
 
     fun processRestores() {
@@ -305,7 +309,7 @@ internal class FarmModule(
         tasks.guarded("farm_cart_departures") { scene.updateDepartures(tick.toLong()) }
         runtimes.forEach { runtime -> tasks.guarded("farm_frost:${runtime.settings.id}") { frost.updateVisuals(runtime, tick) } }
         runtimes.forEach { runtime -> tasks.guarded("farm_tornado:${runtime.settings.id}") { tornado.update(runtime) } }
-        runtimes.forEach { runtime -> tasks.guarded("farm_greenhouse:${runtime.settings.id}") { greenhouse.update(runtime) } }
+        runtimes.forEach { runtime -> tasks.guarded("farm_greenhouse:${runtime.settings.id}") { greenhouse.retireLegacy(runtime) } }
         delivery.updateCarriedDisplays(runtimes)
         foodDelivery.updateVisuals(runtimes)
         care.updateCarriedDisplays()
@@ -420,7 +424,8 @@ internal class FarmModule(
     }
 
     override fun isActive(identity: ServiceItemIdentity): Boolean =
-        care.isServiceItemActive(identity) || special.isServiceItemActive(identity) || actionIncidents.isActive(identity)
+        care.isServiceItemActive(identity) || special.isServiceItemActive(identity) ||
+            actionIncidents.isActive(identity) || pests.isServiceItemActive(identity, registry.snapshot())
 
     override fun release(playerId: java.util.UUID, identity: ServiceItemIdentity, reason: WorksitePlayerReleaseReason) {
         care.releaseServiceItem(playerId, identity, reason)

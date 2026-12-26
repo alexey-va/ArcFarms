@@ -136,7 +136,7 @@ private fun startRaid(fixture: FarmIncidentScenarioFixture, sequence: Long): Rai
         ) = true
     }
     val controller = fixture.actions(runtime, beds, receiving, rival, flightSpace = alwaysClear)
-    controller.initialize(runtime, FarmIncidentType.RIVAL_RAID) shouldBe FarmIncidentType.RIVAL_RAID
+    controller.initializeAsync(runtime, FarmIncidentType.RIVAL_RAID).getNow(null) shouldBe FarmIncidentType.RIVAL_RAID
     controller.ensure(runtime)
     val ghast = fixture.world.entities.filterIsInstance<Ghast>().single(controller::owns)
     return RaidScenario(runtime, controller, receiving, rival, ghast)
