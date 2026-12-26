@@ -12,25 +12,34 @@ import org.bukkit.entity.Player
 import ru.arc.config.Config
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
+import ru.ruscrafting.farms.domain.FarmHellGreenhouseRules
 import ru.ruscrafting.farms.paper.ArcFarmsCommand
 import ru.ruscrafting.farms.paper.ArcFarmsMenu
 import ru.ruscrafting.farms.paper.ArcFarmsService
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Legacy configuration and explicit admin access remain valid after random-pool retirement. */
+/** Old saves remain readable. Neither configuration nor an admin event can start a new plantation. */
 class HellGreenhouseContractTest : FunSpec({
-    test("bundled greenhouse defaults stay readable without re-enabling the retired random incident") {
+    test("new profiles omit the plantation and old profiles keep only recovery settings") {
         val root = resourceRoot()
+        val path = root.resolve("config.yml")
+        val prefix = "farm-zones.communal_farm.special-incidents.hell-greenhouse"
         val config = Config(root, "config.yml")
-        config.intOrNull("farm-zones.communal_farm.special-incidents.hell-greenhouse.quota") shouldBe 4
-        config.intOrNull("farm-zones.communal_farm.special-incidents.hell-greenhouse.grow-seconds") shouldBe 6
-        config.intOrNull("farm-zones.communal_farm.special-incidents.hell-greenhouse.hot-seconds") shouldBe 6
-        config.intOrNull("farm-zones.communal_farm.special-incidents.hell-greenhouse.heat-limit") shouldBe 100
-        config.intOrNull("farm-zones.communal_farm.special-incidents.hell-greenhouse.heat-per-harvest") shouldBe 10
-        config.intOrNull("farm-zones.communal_farm.special-incidents.hell-greenhouse.evacuation-seconds") shouldBe 15
+        config.intOrNull("$prefix.quota") shouldBe null
+        val bundled = ArcFarmsConfig.inspect(root).farms.single()
+        bundled.specialIncidents.hellGreenhouse shouldBe FarmHellGreenhouseRules()
+        bundled.incidentTypes.map { it.name } shouldNotContain "HELL_GREENHOUSE"
 
-        ArcFarmsConfig.inspect(root).farms.single().incidentTypes.map { it.name } shouldNotContain "HELL_GREENHOUSE"
+        val oldProfile = Files.readString(path)
+            .replace("incident-types: [", "incident-types: [HELL_GREENHOUSE, ")
+            .replaceFirst("    special-incidents:", "    special-incidents:\n      hell-greenhouse: {quota: 7}")
+        oldProfile.lines().count { "incident-types: [HELL_GREENHOUSE," in it } shouldBe bundled.orders.size + 1
+        Files.writeString(path, oldProfile)
+        val legacy = ArcFarmsConfig.inspect(root).farms.single()
+        legacy.specialIncidents.hellGreenhouse.quota shouldBe 7
+        legacy.incidentTypes shouldBe bundled.incidentTypes
+        legacy.orders.map { it.incidentTypes } shouldBe bundled.orders.map { it.incidentTypes }
     }
 
     test("greenhouse config rejects quota outside 1..8") {
@@ -42,7 +51,7 @@ class HellGreenhouseContractTest : FunSpec({
         shouldThrow<IllegalArgumentException> { ArcFarmsConfig.inspect(root) }
     }
 
-    test("admin event alias starts the greenhouse stage") {
+    test("admin event rejects the retired plantation and still starts barn fire") {
         val player = mockk<Player>(relaxed = true) {
             every { isOnline } returns true
             every { hasPermission("arcfarms.admin") } returns true
@@ -52,7 +61,10 @@ class HellGreenhouseContractTest : FunSpec({
 
         command.onCommand(player, mockk<Command>(relaxed = true), "arcfarms", arrayOf("admin", "event", "communal_farm", "hell-greenhouse"))
 
-        verify(exactly = 1) { service.adminSetFarmStageAsync(player, "communal_farm", "hell-greenhouse") }
+        verify(exactly = 0) { service.adminSetFarmStageAsync(any(), any(), any()) }
+
+        command.onCommand(player, mockk<Command>(relaxed = true), "arcfarms", arrayOf("admin", "event", "communal_farm", "barn-fire"))
+        verify(exactly = 1) { service.adminSetFarmStageAsync(player, "communal_farm", "barn-fire") }
     }
 
     test("both locale catalogs contain the greenhouse message family") {
