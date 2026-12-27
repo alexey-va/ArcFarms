@@ -4,10 +4,15 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import org.bukkit.Bukkit
 import org.bukkit.Material
+import org.bukkit.World
+import org.bukkit.block.Block
 import org.bukkit.block.BlockFace
+import org.bukkit.block.data.type.Farmland
 import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.FarmZoneSettings
 import ru.ruscrafting.farms.domain.FarmPhase
@@ -34,6 +39,159 @@ import java.util.concurrent.CompletableFuture
 import java.util.logging.Level
 
 class FarmFieldMaintenanceAsyncTest : FunSpec({
+    test("a pass validates each intact bed once and decodes each distinct crop once across chunks") {
+        FarmAsyncHarness("MaintenanceReads").use { h ->
+            val (runtime, positions, ledger) = maintenanceFixture(h, 258)
+            val beds = listOf(positions[0], positions[1], positions[256], positions[257])
+            val index = FarmBlockRegistry(h.plugin, ledger, tasks = h.tasks)
+            index.addBeds("farm", beds)
+            val owner = FarmFieldMaintenance(ledger, index, h.tasks, mockk(relaxed = true), mockk(relaxed = true))
+            val parses = mutableListOf<String>()
+            var upperLookups = 0
+            var upperReads = 0
+            var moistureReads = 0
+            val soils = beds.associate { position ->
+                val crop = if (position.z == 0) Material.WHEAT else Material.CARROTS
+                val above = mockk<Block> { every { type } answers { upperReads++; crop } }
+                val wet = (Material.FARMLAND.createBlockData() as Farmland).apply { moisture = maximumMoisture }
+                val soil = mockk<Block> {
+                    every { type } returns Material.FARMLAND
+                    every { getRelative(BlockFace.UP) } answers { upperLookups++; above }
+                    every { blockData } answers { moistureReads++; wet }
+                }
+                (position.x to position.z) to soil
+            }
+            val loaded = mockk<World> {
+                every { isChunkLoaded(any<Int>(), any<Int>()) } returns true
+                every { getBlockAt(any<Int>(), 64, any<Int>()) } answers { soils.getValue(firstArg<Int>() to thirdArg<Int>()) }
+            }
+            val worldName = runtime.region.world.name
+            mockkStatic(Bukkit::class)
+            try {
+                every { Bukkit.getWorld(worldName) } returns loaded
+                every { Bukkit.createBlockData(any<String>()) } answers {
+                    check(Thread.currentThread() === h.nativeThread)
+                    parses += firstArg<String>()
+                    callOriginal()
+                }
+                fun pass() {
+                    val result = owner.maintainAsync(runtime, false, emptySet()) { true }
+                    h.until { result.isDone }
+                    result.join()
+                }
+                pass()
+                index.beds("farm") shouldBe beds.toSet()
+                parses.toSet().size shouldBe 2
+                listOf(parses.size, upperLookups, upperReads, moistureReads) shouldBe listOf(2, 4, 4, 4)
+
+                // A soil write can change the crop. Even a matching pre-write type must be checked again.
+                val soil = soils.getValue(0 to 0)
+                val above = soil.getRelative(BlockFace.UP)
+                val dry = (Material.FARMLAND.createBlockData() as Farmland).apply { moisture = 0 }
+                var liveCrop = Material.WHEAT
+                every { soil.blockData } returns dry
+                every { soil.setBlockData(any(), false) } answers { liveCrop = Material.AIR }
+                every { above.type } answers { liveCrop }
+                every { above.setBlockData(any(), false) } answers {
+                    liveCrop = firstArg<org.bukkit.block.data.BlockData>().material
+                }
+                pass()
+                verify(exactly = 1) { above.setBlockData(any(), false) }
+                liveCrop shouldBe Material.WHEAT
+            } finally {
+                unmockkStatic(Bukkit::class)
+                index.close()
+            }
+        }
+    }
+
+    test("bad crop data is skipped once per pass without blocking the next bed or changing null handling") {
+        FarmAsyncHarness("MaintenanceMalformed").use { h ->
+            val (runtime, beds, ledger) = maintenanceFixture(h, 5)
+            val planted = listOf(beds[1], beds[3], beds[4])
+            runtime.state = runtime.state.copy(preparationPatch = planted, preparationReleased = true,
+                preparationCrop = "WHEAT", tilledPlots = planted.toSet(), plantedPlots = planted.toSet())
+            val world = runtime.region.world
+            val chunk = world.getChunkAt(0, 0)
+            val invalid = "minecraft:wheat[age=broken]"
+            val loading = ledger.loadAsync(chunk, h.tasks) { true }
+            h.until { loading.isDone }
+            val loaded = loading.join()
+            val records = loaded.contents.blocks.mapNotNull { record ->
+                when (record.z) {
+                    0, 1 -> record.copy(activeCropData = invalid)
+                    3 -> record.copy(activeCropData = null)
+                    4 -> null
+                    else -> record
+                }
+            }
+            val writing = ledger.commitBlocksAsync(chunk, loaded, records, h.tasks) { true }
+            h.until { writing.isDone }
+            writing.join()
+            val crops = beds.map { world.getBlockAt(it.x, it.y + 1, it.z) }
+            crops.forEach { it.type = Material.CARROTS }
+            val index = FarmBlockRegistry(h.plugin, ledger, tasks = h.tasks)
+            index.addBeds("farm", beds)
+            val owner = FarmFieldMaintenance(ledger, index, h.tasks, mockk(relaxed = true), mockk(relaxed = true))
+            mockkStatic(Bukkit::class)
+            try {
+                var invalidParses = 0
+                every { Bukkit.createBlockData(invalid) } answers {
+                    invalidParses++
+                    throw IllegalArgumentException("bad age")
+                }
+                repeat(2) {
+                    val pass = owner.maintainAsync(runtime, false, emptySet()) { true }
+                    h.until { pass.isDone }
+                    pass.join()
+                    crops.map { it.type } shouldBe listOf(
+                        Material.CARROTS, Material.CARROTS, Material.WHEAT, Material.AIR, Material.WHEAT,
+                    )
+                }
+                invalidParses shouldBe 2
+                index.beds("farm") shouldBe beds.toSet()
+            } finally {
+                unmockkStatic(Bukkit::class)
+                index.close()
+            }
+        }
+    }
+
+    test("a later pass rechecks the live bed and restores the current ledger crop without replacing a solid block") {
+        FarmAsyncHarness("MaintenanceRepeat").use { h ->
+            val (runtime, beds, ledger) = maintenanceFixture(h, 3)
+            val index = FarmBlockRegistry(h.plugin, ledger, tasks = h.tasks)
+            index.addBeds("farm", beds)
+            val owner = FarmFieldMaintenance(ledger, index, h.tasks, mockk(relaxed = true), mockk(relaxed = true))
+            fun pass() {
+                val result = owner.maintainAsync(runtime, false, emptySet()) { true }
+                h.until { result.isDone }
+                result.join()
+            }
+            val soil = runtime.region.world.getBlockAt(0, 64, 0)
+            val first = soil.getRelative(BlockFace.UP)
+            val changed = runtime.region.world.getBlockAt(0, 65, 1)
+            val covered = runtime.region.world.getBlockAt(0, 65, 2)
+            pass()
+            first.type shouldBe Material.WHEAT
+            changed.type shouldBe Material.CARROTS
+            first.type = Material.CARROTS
+            ledger.captureActiveCrop(soil, "farm")
+            first.type = Material.AIR
+            soil.type = Material.DIRT
+            changed.type = Material.WHEAT
+            covered.type = Material.STONE
+            pass()
+            first.type shouldBe Material.CARROTS
+            changed.type shouldBe Material.CARROTS
+            covered.type shouldBe Material.STONE
+            val farmland = soil.blockData as Farmland
+            farmland.moisture shouldBe farmland.maximumMoisture
+            index.beds("farm") shouldBe beds.take(2).toSet()
+            index.close()
+        }
+    }
+
     test("a restarted mechanized field can maintain loaded beds while auto finish waits for other chunks") {
         FarmAsyncHarness("MaintenanceRestart").use { h ->
             val (runtime, positions, ledger) = maintenanceFixture(h, 1414)

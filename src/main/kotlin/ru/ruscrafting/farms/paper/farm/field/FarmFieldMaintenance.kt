@@ -45,6 +45,17 @@ internal class FarmFieldMaintenance(
     private val logging: WorksiteStatePort,
 ) {
     private class View(val state: FarmShiftState) {
+        private val cropMaterials = HashMap<String, Material?>()
+
+        /** Called on Paper only. A null entry remembers malformed data for this pass, without sharing BlockData. */
+        fun expectedCrop(data: String?): Material? {
+            if (data == null) return null
+            if (data !in cropMaterials) {
+                cropMaterials[data] = runCatching { Bukkit.createBlockData(data).material }.getOrNull()
+            }
+            return cropMaterials[data]
+        }
+
         val preparation = state.preparationPatch.toHashSet()
         val disease = state.diseaseDamagedCrops.orEmpty().mapTo(hashSetOf()) { it.position }
         val pests = state.pestDamagedCrops.mapTo(hashSetOf()) { it.position }
@@ -195,8 +206,9 @@ internal class FarmFieldMaintenance(
         }
         // Keep intact plugs dry and leave unresolved damage to the recovery owner, even after the phase changes.
         if (position in view.channel || position in view.special || position in view.moles) return false
-        if (!view.controlled(position) && !FarmBlockPolicy.isRecoverableIndexedBed(
-                soil.type, soil.getRelative(BlockFace.UP).type, crops)) return true
+        val soilType = soil.type
+        val indexedAbove = if (view.controlled(position)) null else soil.getRelative(BlockFace.UP).type
+        if (indexedAbove != null && !FarmBlockPolicy.isRecoverableIndexedBed(soilType, indexedAbove, crops)) return true
         if (position in source.droughtPlots) {
             if (!soil.isDroughtBed(crops) || !FarmSurfacePolicy.isOutdoorBed(soil)) return false
             if (soil.type != Material.DIRT) soil.setType(Material.DIRT, false)
@@ -205,18 +217,21 @@ internal class FarmFieldMaintenance(
             return false
         }
         if (position in source.droughtDamagedPlots || position in irrigationDry || position in view.disease) return false
-        if (record?.indexed == true && !view.controlled(position)) {
-            wet(soil)
-            val above = soil.getRelative(BlockFace.UP)
-            val expected = record.activeCropData?.let { runCatching { Bukkit.createBlockData(it).material }.getOrNull() }
-            if (expected != null && (above.type.isAir || above.type == Material.WATER ||
-                    above.type.name in crops && above.type != expected)) ledger.restoreActiveCrop(soil, record)
+        if (record?.indexed == true && indexedAbove != null) {
+            val changed = wet(soil, soilType)
+            val expected = view.expectedCrop(record.activeCropData)
+            if (expected != null) {
+                val actual = if (changed) soil.getRelative(BlockFace.UP).type else indexedAbove
+                if (actual.isAir || actual == Material.WATER || actual.name in crops && actual != expected)
+                    ledger.restoreActiveCrop(soil, record)
+            }
+        } else {
+            val awaitingMachine = source.phase == FarmPhase.CARE && source.careType == FarmCareType.SEEDER
+            val tilled = position in source.tilledPlots
+            if ((source.phase == FarmPhase.PREPARATION || awaitingMachine) && position in view.preparation && !tilled) {
+                if (soilType != Material.DIRT) soil.setType(Material.DIRT, false)
+            } else if (tilled || soilType == Material.FARMLAND) wet(soil, soilType)
         }
-        val awaitingMachine = source.phase == FarmPhase.CARE && source.careType == FarmCareType.SEEDER
-        if ((source.phase == FarmPhase.PREPARATION || awaitingMachine) && position in view.preparation &&
-            position !in source.tilledPlots && soil.type != Material.DIRT) soil.setType(Material.DIRT, false)
-        if (position in source.tilledPlots && soil.type != Material.FARMLAND) wet(soil)
-        if (soil.type == Material.FARMLAND) wet(soil)
         if (source.phase == FarmPhase.INCIDENT) {
             val above = soil.getRelative(BlockFace.UP)
             if (above.type == Material.WATER && !activeWater) above.setType(Material.AIR, false)
@@ -224,21 +239,29 @@ internal class FarmFieldMaintenance(
         }
         if (position in source.plantedPlots) {
             val above = soil.getRelative(BlockFace.UP)
-            if (above.type == Material.WATER && !activeWater) above.setType(Material.AIR, false)
-            val expected = record?.activeCropData?.let { runCatching { Bukkit.createBlockData(it).material }.getOrNull() } ?: crop
-            if (expected != null && (above.type.isAir || above.type != expected)) {
+            var actual = above.type
+            if (actual == Material.WATER && !activeWater) {
+                above.setType(Material.AIR, false)
+                actual = above.type
+            }
+            // Only a missing snapshot permits the preparation fallback. The ledger cannot restore malformed data.
+            val saved = record?.activeCropData
+            val expected = if (saved == null) crop else view.expectedCrop(saved)
+            if (expected != null && (actual.isAir || actual != expected)) {
                 if (record == null) above.setBlockData(expected.createBlockData(), false) else ledger.restoreActiveCrop(soil, record)
             }
         }
         return false
     }
 
-    private fun wet(block: Block) {
-        if (block.type != Material.FARMLAND) block.setType(Material.FARMLAND, false)
+    /** A soil write invalidates the previously observed crop above it. */
+    private fun wet(block: Block, type: Material): Boolean {
+        val converted = type != Material.FARMLAND
+        if (converted) block.setType(Material.FARMLAND, false)
         val farmland = (block.blockData as? Farmland) ?: (Material.FARMLAND.createBlockData() as Farmland)
-        if (farmland.moisture != farmland.maximumMoisture) {
-            farmland.moisture = farmland.maximumMoisture
-            block.setBlockData(farmland, false)
-        }
+        if (farmland.moisture == farmland.maximumMoisture) return converted
+        farmland.moisture = farmland.maximumMoisture
+        block.setBlockData(farmland, false)
+        return true
     }
 }
