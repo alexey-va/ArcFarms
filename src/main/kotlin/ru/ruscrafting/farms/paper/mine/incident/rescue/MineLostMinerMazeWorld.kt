@@ -253,18 +253,24 @@ internal class MineLostMinerMazeWorld(
 
     fun onChunkLoad(chunk: Chunk, retainLegacy: (String, Long) -> Boolean = { _, _ -> true }, active: (String, Long) -> Boolean) {
         val records = read(chunk) ?: return
+        if (records.isEmpty()) return
         index(records)
+        val scenesInChunk = records.associateBy(::sceneKey)
+        val activeScenes = scenesInChunk.filterValues { active(it.zoneId, it.sequence) }.keys
         // A late legacy chunk must not retire an already rebuilt scene sharing its order sequence.
-        val obsolete = records.map(::sceneKey).distinct().flatMap { key ->
-            val known=journalRecords[key]?.values.orEmpty()
-            val current=known.any { it.geometryVersion == MineLostMinerCaveBlocks.GEOMETRY_VERSION }
-            known.filter { it.geometryVersion < MineLostMinerCaveBlocks.GEOMETRY_VERSION &&
-                (current || !retainLegacy(it.zoneId,it.sequence)) }
+        val obsolete = scenesInChunk.flatMapTo(linkedSetOf()) { (key, scene) ->
+            val known = journalRecords.getValue(key).values
+            val current = known.any { it.geometryVersion == MineLostMinerCaveBlocks.GEOMETRY_VERSION }
+            if (!current && retainLegacy(scene.zoneId, scene.sequence)) emptyList()
+            else known.filter { it.geometryVersion < MineLostMinerCaveBlocks.GEOMETRY_VERSION }
         }
         obsolete.forEach { obsoleteByScene.getOrPut(sceneKey(it)) { hashSetOf() }.add(it.key()) }
         cancelBuild(obsolete)
-        enqueueBuild(records.filter { it !in obsolete && active(it.zoneId,it.sequence) })
-        enqueueRestore(obsolete + records.filter { !active(it.zoneId,it.sequence) })
+        val retained = if (obsolete.isEmpty()) records else records.filterNot { it in obsolete }
+        val (build, restore) = retained.partition { sceneKey(it) in activeScenes }
+        enqueueBuild(build)
+        enqueueRestore(obsolete)
+        enqueueRestore(restore)
     }
 
     fun reconcileLoaded(retainLegacy: (String, Long) -> Boolean = { _, _ -> true }, active: (String, Long) -> Boolean) =
@@ -396,8 +402,10 @@ internal class MineLostMinerMazeWorld(
                 enqueue(if (restore) restores else builds, if (restore) queuedRestores else queuedBuilds, pending)
                 return@forEach
             }
+            // Select by position only. The fresh chunk journal still owns the data and its application order.
+            val pendingKeys = pending.mapTo(hashSetOf()) { it.key() }
             val owned = current.filter { existing ->
-                pending.any { it.key() == existing.key() } &&
+                existing.key() in pendingKeys &&
                     if (restore) sceneKey(existing) in retiringScenes || existing.key() in obsoleteByScene[sceneKey(existing)].orEmpty() || !active(existing) else active(existing)
             }
             val changed = owned.filter { record ->
@@ -510,8 +518,9 @@ internal class MineLostMinerMazeWorld(
         records.forEach { if (keys.add(it.key())) queue.addLast(it) }
     }
     private fun cancelBuild(records: Collection<MineLostMinerMazeJournalRecord>) {
+        if (records.isEmpty() || builds.isEmpty()) return
         val keys = records.mapTo(hashSetOf()) { it.key() }
-        builds.removeIf { it.key() in keys }; queuedBuilds.removeAll(keys)
+        if (queuedBuilds.removeAll(keys)) builds.removeIf { it.key() in keys }
     }
     private fun MineLostMinerMazeJournalRecord.key() = RecordKey(world, x, y, z)
     private fun sceneKey(record: MineLostMinerMazeJournalRecord) = "${record.zoneId}:${record.sequence}"

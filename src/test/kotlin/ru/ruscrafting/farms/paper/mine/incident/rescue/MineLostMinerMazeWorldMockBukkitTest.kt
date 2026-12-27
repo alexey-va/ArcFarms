@@ -33,6 +33,84 @@ class MineLostMinerMazeWorldMockBukkitTest : FunSpec({
 
     afterEach { paper.close() }
 
+    test("chunk recovery checks activity once per scene and applies only pending positions from the latest journal") {
+        val owner = MineLostMinerMazeWorld(
+            plugin, ArcFarmsDebug({ false }) {}, RecordingMazeRetention(), MockBukkitFarmBlockDataDecoder,
+            ru.ruscrafting.farms.paper.mine.immediateMinePort(),
+        )
+        val chunk = world.getChunkAt(0, 0)
+        val journal = org.bukkit.NamespacedKey(plugin, "mine_lost_miner_maze_v1")
+        val bytes = org.bukkit.persistence.PersistentDataType.BYTE_ARRAY
+        fun save(records: List<MineLostMinerMazeJournalRecord>) {
+            chunk.persistentDataContainer.set(journal, bytes, MineLostMinerMazeJournalCodec.encode(
+                records, world.name, 0, 0, world.minHeight, world.maxHeight,
+            ))
+        }
+        fun remaining() = MineLostMinerMazeJournalCodec.decode(
+            requireNotNull(chunk.persistentDataContainer.get(journal, bytes)), world.name, 0, 0, world.minHeight, world.maxHeight,
+        )
+        val records = (0..3).map { x ->
+            MineLostMinerMazeJournalRecord(
+                world.name, "mine", if (x < 2) 17L else 18L, x, 63, 0, "minecraft:stone", "minecraft:cobblestone",
+                MineLostMinerMazeMarker.NONE, 2, MineLostMinerCaveBlocks.GEOMETRY_VERSION,
+            )
+        }
+        for (x in 2..3) world.getBlockAt(x, 63, 0).type = org.bukkit.Material.COBBLESTONE
+        save(records)
+        val queries = mutableListOf<Long>()
+        owner.onChunkLoad(chunk) { _, sequence -> queries.add(sequence); sequence == 17L }
+        owner.onChunkLoad(world.getChunkAt(-1, 0)) { _, _ -> error("Empty chunk must not touch the pending maze") }
+
+        owner.process(1) { it.sequence == 17L } shouldBe 1
+        remaining() shouldBe listOf(records[0], records[1], records[3])
+        world.getBlockAt(2, 63, 0).type shouldBe org.bukkit.Material.STONE
+        world.getBlockAt(3, 63, 0).type shouldBe org.bukkit.Material.COBBLESTONE
+        owner.process(1) { it.sequence == 17L } shouldBe 1
+        remaining() shouldBe records.take(2)
+
+        val revised = records[0].copy(mazeData = "minecraft:dirt")
+        save(listOf(records[1], revised))
+        owner.process(1) shouldBe 1
+        world.getBlockAt(0, 63, 0).type shouldBe org.bukkit.Material.DIRT
+        world.getBlockAt(1, 63, 0).type shouldBe org.bukkit.Material.STONE
+        owner.process(1) shouldBe 1
+        world.getBlockAt(1, 63, 0).type shouldBe org.bukkit.Material.COBBLESTONE
+        owner.process(1) shouldBe 0
+        queries shouldBe listOf(17L, 18L)
+    }
+
+    test("a current chunk cancels queued legacy work for its scene without losing the new build") {
+        val owner = MineLostMinerMazeWorld(
+            plugin, ArcFarmsDebug({ false }) {}, RecordingMazeRetention(), MockBukkitFarmBlockDataDecoder,
+            ru.ruscrafting.farms.paper.mine.immediateMinePort(),
+        )
+        val journal = org.bukkit.NamespacedKey(plugin, "mine_lost_miner_maze_v1")
+        val bytes = org.bukkit.persistence.PersistentDataType.BYTE_ARRAY
+        fun load(x: Int, geometry: Int): Chunk {
+            val chunk = world.getChunkAt(x shr 4, 0)
+            val record = MineLostMinerMazeJournalRecord(
+                world.name, "mine", 17L, x, 63, 0, "minecraft:stone", "minecraft:cobblestone",
+                MineLostMinerMazeMarker.NONE, 1, geometry,
+            )
+            chunk.persistentDataContainer.set(journal, bytes, MineLostMinerMazeJournalCodec.encode(
+                listOf(record), world.name, chunk.x, chunk.z, world.minHeight, world.maxHeight,
+            ))
+            owner.onChunkLoad(chunk) { _, _ -> true }
+            return chunk
+        }
+        val legacy = load(-1, 1)
+        val current = load(0, MineLostMinerCaveBlocks.GEOMETRY_VERSION)
+        owner.onChunkLoad(current) { _, _ -> true }
+        owner.process(1) shouldBe 1
+        legacy.persistentDataContainer.has(journal, bytes) shouldBe false
+        world.getBlockAt(-1, 63, 0).type shouldBe org.bukkit.Material.STONE
+        world.getBlockAt(0, 63, 0).type shouldBe org.bukkit.Material.STONE
+        owner.process(1) shouldBe 1
+        world.getBlockAt(0, 63, 0).type shouldBe org.bukkit.Material.COBBLESTONE
+        current.persistentDataContainer.has(journal, bytes) shouldBe true
+        owner.process(1) shouldBe 0
+    }
+
     test("inactive legacy cave restores exact originals before the replacement is prepared") {
         val runtime=runtime(world)
         val target=ru.ruscrafting.farms.domain.worksite.WorksitePosition(world.name,10,63,10)
