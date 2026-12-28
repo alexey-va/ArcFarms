@@ -141,8 +141,14 @@ class MinePersonalGuidanceMockBukkitTest : FunSpec({
             runtime.state = runtime.state.copy(phase = MinePhase.EXTRACTION,
                 incidentSchedule = listOf(MineIncidentType.FREIGHT_WINCH), incidentCursor = 0)
             source.particleTargets(above).single().position shouldBe stops.first().panel
+            val waiting = requireNotNull(source.view(here.uniqueId))
+            plain.serialize(waiting.subtitle) shouldBe "Руда собрана. Готовим задание."
+            waiting.barName shouldBe waiting.subtitle
+            waiting.sidebarRows.size shouldBe 2
+            waiting.targets shouldBe emptyList()
             runtime.state = runtime.state.copy(incidentCursor = 1)
             source.particleTargets(above) shouldBe emptyList()
+            plain.serialize(requireNotNull(source.view(here.uniqueId)).subtitle) shouldBe "Завершение заказа"
 
             for (phase in listOf(MinePhase.EXTRACTION, MinePhase.COOLDOWN, MinePhase.IDLE)) {
                 runtime.state = runtime.state.copy(phase = phase, incident = null)

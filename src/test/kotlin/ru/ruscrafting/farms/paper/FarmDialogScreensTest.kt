@@ -117,6 +117,8 @@ class FarmDialogScreensTest : FunSpec({
                 val normal = screen().buttons.map { it.id.value }
                 normal shouldBe listOf("farm", "lumber", "mine", "companies")
                 status().lowercase() shouldContain "экспедиц"
+                status().lowercase() shouldContain "стрелк"
+                status() shouldContain "на одном этаже"
                 exportExpedition("idle", screen())
 
                 val ready = MineExpeditionRoute("old_shafts", 4L, 7L, MineExpeditionKind.DRILLING_ARK, true)
@@ -157,6 +159,12 @@ class FarmDialogScreensTest : FunSpec({
                     every { defaultLocale } returns "en"
                     every { useClientLocale } returns false
                 }
+                route = null
+                ArcFarmsMenu(menus, service, ArcFarmsLocale(root) { english }) { settings }.open(player)
+                status() shouldContain "one floor"
+                status() shouldContain "arrow"
+                status() shouldContain "expedition"
+                portal() shouldBe null
                 route = ready.copy(kind = MineExpeditionKind.DEAD_FACTORY)
                 ArcFarmsMenu(menus, service, ArcFarmsLocale(root) { english }) { settings }.open(player)
                 plain.serialize(requireNotNull(portal()).label) shouldBe "Go to portal ›"

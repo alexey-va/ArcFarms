@@ -1322,6 +1322,7 @@ mine:
     drilling_ark: '<color:#ffc857>Отнесите уголь в котёл</color>'
     dead_factory: '<color:#ffc857>Запустите дробилку</color>'
     take-lift: '<color:#f2fff7>На подъёмнике выберите </color><color:#86dcf1><floor></color>'
+    awaiting_event: '<gray>Руда собрана. Готовим задание.</gray>'
     resource_order: '<color:#f2fff7>Добыча · <resource></color>'
     multi_resource_order: '<color:#f2fff7>Добывайте руду по заказу</color>'
     resource-progress: '<gray><resource>:</gray> <white><done>/<total></white>'
@@ -1870,7 +1871,7 @@ phase:
 
 dialog:
   expedition:
-    idle: '<color:#e8dfd2>Вся смена на одном этаже. Добывайте руду из заказа. Во время события </color><color:#86dcf1>идите к стрелке.</color>'
+    idle: '<color:#e8dfd2>Вся смена на одном этаже. Стрелка укажет на руду, задание или </color><color:#86dcf1>вход в экспедицию</color>.'
     preparing: '<color:#e8dfd2>Экспедиция «<name>»</color> <color:#f4d87a>· портал готовится</color>'
     ready: '<color:#e8dfd2>Экспедиция «<name>»</color> <color:#9bd48d>· портал открыт</color>'
     travel: 'К порталу'

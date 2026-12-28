@@ -892,6 +892,7 @@ class ArcFarmsLocale(
 
         internal val mineEventPaths: Set<String> = buildSet {
             add("mine.guidance.take-lift")
+            add("mine.guidance.awaiting_event")
             add("mine.working.return-foot")
             addAll(listOf("bearing", "above", "below", "nearby").map { "mine.guidance.$it" })
             addAll(listOf("mine.creature-nest.brood-name", "mine.flood-scooped"))

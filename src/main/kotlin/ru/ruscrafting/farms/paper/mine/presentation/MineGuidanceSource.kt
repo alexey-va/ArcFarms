@@ -143,8 +143,7 @@ internal class MineGuidanceSource(
                 returnHint = if (visit.viaHead) "mine.working.return-lift" else "mine.working.return-foot")
         }
         val working = visit == WorkingVisit.Active
-        val awaitingEvent = state.phase == MinePhase.EXTRACTION && state.incidentCursor < state.incidentSchedule.size
-        if (state.phase != MinePhase.MINING && state.phase != MinePhase.INCIDENT && !awaitingEvent)
+        if (state.phase != MinePhase.MINING && state.phase != MinePhase.INCIDENT && !runtime.awaitingEvent)
             return Route(state.phase.name, emptyList())
         val incident = state.incident
         val here = player.location
@@ -276,10 +275,14 @@ internal class MineGuidanceSource(
         )
     }
 
+    private val MineRuntime.awaitingEvent: Boolean
+        get() = state.phase == MinePhase.EXTRACTION && state.incidentCursor < state.incidentSchedule.size
+
     private fun actionKey(runtime: MineRuntime, resources: Set<String>): String = if (runtime.state.phase == MinePhase.INCIDENT) {
         runtime.state.incident?.type?.name?.lowercase() ?: "incident"
-    } else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.EXTRACTION) "completion_pending"
-    else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.MINING)
+    } else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.EXTRACTION) {
+        if (runtime.awaitingEvent) "awaiting_event" else "completion_pending"
+    } else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.MINING)
         if (resources.isNotEmpty()) "resource_order" else "multi_resource_order"
     else runtime.state.phase.name.lowercase()
 
