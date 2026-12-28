@@ -490,7 +490,7 @@ menu:
     lore: '<color:#f2fff7>Заготовьте древесину и обработайте её на станке.</color>'
   mine:
     name: '<color:#45c8f5>Шахта</color>'
-    lore: '<color:#f2fff7>Рудные заказы, боковые штреки и экспедиции в неизведанные глубины.</color><newline><color:#b8c8c0>Спускайтесь в бездну, ведите буровой ковчег и оживляйте подземный завод.</color>'
+    lore: '<color:#f2fff7>Помогите бригаде добыть руду и выполнить задание.</color>'
   stats:
     name: '<color:#ffc857>Ваш вклад</color>'
     lore: '<color:#707a76>Ферма:</color> <color:#55d98b><farm></color> <color:#707a76>· Лес:</color> <color:#ffc857><lumber></color> <color:#707a76>· Шахта:</color> <color:#45c8f5><mine></color>'

@@ -490,7 +490,7 @@ menu:
     lore: '<color:#f2fff7>Gather timber and process it at the machine.</color>'
   mine:
     name: '<color:#45c8f5>Mine</color>'
-    lore: '<color:#f2fff7>Ore orders, side workings and expeditions into unexplored depths.</color><newline><color:#b8c8c0>Descend into an abyss, pilot a drilling ark and revive an underground factory.</color>'
+    lore: '<color:#f2fff7>Help your crew mine ore and complete the shift task.</color>'
   stats:
     name: '<color:#ffc857>Your Contribution</color>'
     lore: '<color:#707a76>Farm:</color> <color:#55d98b><farm></color> <color:#707a76>· Wood:</color> <color:#ffc857><lumber></color> <color:#707a76>· Mine:</color> <color:#45c8f5><mine></color>'
