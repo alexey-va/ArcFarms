@@ -11,6 +11,7 @@ import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.captureBlocksAsync
 import ru.ruscrafting.farms.paper.restoreBlocksAsync
 import ru.ruscrafting.farms.paper.removeTransientBlocksAsync
+import ru.ruscrafting.farms.paper.thenOnServer
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -93,7 +94,7 @@ internal class FarmFieldRecovery(private val ledger: FarmBlockLedger, private va
                             } }
                         }
                     } else {
-                        ledger.captureBlocksAsync(chunk, positions, rules.id, mechanized, tasks, ::current, bedsPerStep).thenCompose { captured ->
+                        ledger.captureBlocksAsync(chunk, positions, rules.id, mechanized, tasks, ::current, bedsPerStep).thenOnServer(tasks, token) { captured ->
                             val beds = captured.iterator()
                             tasks.capture(token, { current() && chunk.isLoaded }) {
                                 repeat(bedsPerStep) {
@@ -127,7 +128,7 @@ internal class FarmFieldRecovery(private val ledger: FarmBlockLedger, private va
                         if (!iterator.hasNext()) return CompletableFuture.completedFuture(Unit)
                         val (coordinate, positions) = iterator.next()
                         return processChunk(coordinate, positions)
-                            .thenCompose { tasks.callSync(token) { next() }.thenCompose { it } }
+                            .thenOnServer(tasks, token) { next() }
                     }
                     next()
                 }
@@ -160,7 +161,7 @@ internal class FarmFieldRecovery(private val ledger: FarmBlockLedger, private va
                     return tasks.capture(token, ::current) { true }.thenCompose {
                         if (positions.first().world != worldName || !world.isChunkLoaded(coordinate.first, coordinate.second)) next()
                         else ledger.removeTransientBlocksAsync(world.getChunkAt(coordinate.first, coordinate.second), positions, tasks, ::current)
-                            .thenCompose { next() }
+                            .thenOnServer(tasks, token) { next() }
                     }
                 }
                 next()

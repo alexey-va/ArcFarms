@@ -19,6 +19,7 @@ import ru.ruscrafting.farms.paper.ManagedFarmBlockRecord
 import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.block
 import ru.ruscrafting.farms.paper.captureBlocksAsync
+import ru.ruscrafting.farms.paper.thenOnServer
 import ru.ruscrafting.farms.paper.worksite.WorksiteChunkCoordinate
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import java.util.concurrent.CancellationException
@@ -84,64 +85,62 @@ internal class FarmPatchAutoFinisher(
         } else {
             tasks.compute { chunkBeds(source.preparationPatch, worldName, wholePatch) }
         }
-        plan.thenCompose { groups ->
-            tasks.callSync(token) {
-                fun processChunk(group: ChunkBeds): CompletableFuture<Unit> {
-                    if (!current()) return CompletableFuture.failedFuture(CancellationException("Farm auto-finish source changed"))
-                    var loaded: Chunk? = null
-                    return tasks.capture(token, ::current) {
-                        if (world.isChunkLoaded(group.x, group.z)) loaded = world.getChunkAt(group.x, group.z)
-                        true
-                    }.thenCompose {
-                        val chunk = loaded ?: run {
-                            unloaded.putIfAbsent(WorksiteChunkCoordinate(group.x, group.z), group)
-                            return@thenCompose CompletableFuture.completedFuture(Unit)
-                        }
-                        ledger.loadAsync(chunk, tasks, ::current).thenCompose { records ->
-                            val iterator = group.positions.iterator()
-                            val selected = arrayListOf<FarmPlotPosition>()
-                            tasks.capture(token, { current() && chunk.isLoaded }) {
-                                if (!iterator.hasNext() || processed + selected.size >= limit) return@capture true
-                                val position = iterator.next()
-                                checked++
-                                val soil = world.getBlockAt(position.x, position.y, position.z)
-                                if (action.needsMutation(soil, crop) { records.blocks.record(position.x, position.y, position.z) }) {
-                                    selected += position
-                                }
-                                !iterator.hasNext() || processed + selected.size >= limit
-                            }.thenCompose {
-                                if (selected.isEmpty()) return@thenCompose CompletableFuture.completedFuture(Unit)
-                                ledger.captureBlocksAsync(chunk, selected, rules.id, false, tasks, ::current).thenCompose { captured ->
-                                    val beds = captured.iterator()
-                                    tasks.capture(token, { current() && chunk.isLoaded }) {
-                                        if (!beds.hasNext()) return@capture true
-                                        val bed = beds.next()
-                                        val soil = world.getBlockAt(bed.position.x, bed.position.y, bed.position.z)
-                                        if (soil.blockData.asString != bed.soilData || soil.getRelative(BlockFace.UP).blockData.asString != bed.cropData)
-                                            throw CancellationException("Farm auto-finish bed changed after journal capture")
-                                        action.mutate(soil, crop, ledger, bed.record)
-                                        processed++
-                                        !beds.hasNext()
-                                    }.thenCompose {
-                                        if (action != Action.PLANT) CompletableFuture.completedFuture(Unit)
-                                        else ledger.captureBlocksAsync(chunk, selected, rules.id, true, tasks, ::current).thenApply { Unit }
-                                    }
+        plan.thenOnServer(tasks, token) { groups ->
+            fun processChunk(group: ChunkBeds): CompletableFuture<Unit> {
+                if (!current()) return CompletableFuture.failedFuture(CancellationException("Farm auto-finish source changed"))
+                var loaded: Chunk? = null
+                return tasks.capture(token, ::current) {
+                    if (world.isChunkLoaded(group.x, group.z)) loaded = world.getChunkAt(group.x, group.z)
+                    true
+                }.thenCompose {
+                    val chunk = loaded ?: run {
+                        unloaded.putIfAbsent(WorksiteChunkCoordinate(group.x, group.z), group)
+                        return@thenCompose CompletableFuture.completedFuture(Unit)
+                    }
+                    ledger.loadAsync(chunk, tasks, ::current).thenOnServer(tasks, token) { records ->
+                        val iterator = group.positions.iterator()
+                        val selected = arrayListOf<FarmPlotPosition>()
+                        tasks.capture(token, { current() && chunk.isLoaded }) {
+                            if (!iterator.hasNext() || processed + selected.size >= limit) return@capture true
+                            val position = iterator.next()
+                            checked++
+                            val soil = world.getBlockAt(position.x, position.y, position.z)
+                            if (action.needsMutation(soil, crop) { records.blocks.record(position.x, position.y, position.z) }) {
+                                selected += position
+                            }
+                            !iterator.hasNext() || processed + selected.size >= limit
+                        }.thenCompose selectedBeds@{
+                            if (selected.isEmpty()) return@selectedBeds CompletableFuture.completedFuture(Unit)
+                            ledger.captureBlocksAsync(chunk, selected, rules.id, false, tasks, ::current).thenOnServer(tasks, token) { captured ->
+                                val beds = captured.iterator()
+                                tasks.capture(token, { current() && chunk.isLoaded }) {
+                                    if (!beds.hasNext()) return@capture true
+                                    val bed = beds.next()
+                                    val soil = world.getBlockAt(bed.position.x, bed.position.y, bed.position.z)
+                                    if (soil.blockData.asString != bed.soilData || soil.getRelative(BlockFace.UP).blockData.asString != bed.cropData)
+                                        throw CancellationException("Farm auto-finish bed changed after journal capture")
+                                    action.mutate(soil, crop, ledger, bed.record)
+                                    processed++
+                                    !beds.hasNext()
+                                }.thenCompose {
+                                    if (action != Action.PLANT) CompletableFuture.completedFuture(Unit)
+                                    else ledger.captureBlocksAsync(chunk, selected, rules.id, true, tasks, ::current).thenApply { Unit }
                                 }
                             }
                         }
                     }
                 }
-                if (wholePatch) {
-                    CompletableFuture.allOf(*Array(groups.size) { processChunk(groups[it]) }).thenApply { Unit }
-                } else {
-                    val iterator = groups.iterator()
-                    fun next(): CompletableFuture<Unit> {
-                        if (!iterator.hasNext() || processed >= limit) return CompletableFuture.completedFuture(Unit)
-                        return processChunk(iterator.next()).thenCompose { next() }
-                    }
-                    next()
+            }
+            if (wholePatch) {
+                CompletableFuture.allOf(*Array(groups.size) { processChunk(groups[it]) }).thenApply { Unit }
+            } else {
+                val iterator = groups.iterator()
+                fun next(): CompletableFuture<Unit> {
+                    if (!iterator.hasNext() || processed >= limit) return CompletableFuture.completedFuture(Unit)
+                    return processChunk(iterator.next()).thenOnServer(tasks, token) { next() }
                 }
-            }.thenCompose { it }
+                next()
+            }
         }.whenComplete { _, failure ->
             val delivered = tasks.runSync(token) {
                 if (pending[rules.id] !== result) return@runSync

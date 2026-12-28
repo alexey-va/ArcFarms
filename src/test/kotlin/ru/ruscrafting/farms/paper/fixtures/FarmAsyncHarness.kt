@@ -9,7 +9,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Real worker and the production shared native queue; no immediate fake compute boundary. */
-internal class FarmAsyncHarness(name: String) : AutoCloseable {
+internal class FarmAsyncHarness(name: String, private val deliverSyncResultsOnWorker: Boolean = false) : AutoCloseable {
     val nativeThread = Thread.currentThread()
     val paper = MockBukkitTestRuntime.open()
     val plugin = paper.createSimplePlugin(name)
@@ -36,7 +36,23 @@ internal class FarmAsyncHarness(name: String) : AutoCloseable {
                 try { step() } finally { nativeStepNanos += System.nanoTime() - started }
             }
         }
-        override fun <T> callSync(token: RuntimeTaskSupervisor.Token, task: () -> T) = supervisor.callSync(token, task)
+        override fun <T> callSync(token: RuntimeTaskSupervisor.Token, task: () -> T): CompletableFuture<T> {
+            val native = supervisor.callSync(token, task)
+            if (!deliverSyncResultsOnWorker) return native
+            val delivered = CompletableFuture<T>()
+            native.whenComplete { value, failure ->
+                if (failure != null) {
+                    delivered.completeExceptionally(failure)
+                    return@whenComplete
+                }
+                // Force the race where the nested native future is already done when the worker relays it.
+                val ready = value as? CompletableFuture<*> ?: CompletableFuture.completedFuture(Unit)
+                ready.handleAsync({ _, _ -> delivered.complete(value) }, worker).whenComplete { _, dispatchFailure ->
+                    if (dispatchFailure != null) delivered.completeExceptionally(dispatchFailure)
+                }
+            }
+            return delivered
+        }
         override fun <T> compute(task: () -> T): CompletableFuture<T> {
             val capturedGate = gate
             return worker.submit {

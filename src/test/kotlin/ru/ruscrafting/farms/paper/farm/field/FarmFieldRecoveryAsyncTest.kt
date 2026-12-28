@@ -91,6 +91,32 @@ class FarmFieldRecoveryAsyncTest : FunSpec({
         }
     }
 
+    test("worker-delivered cold journals keep release, restore and retirement on the server thread") {
+        FarmAsyncHarness("FieldWorkerDelivery", deliverSyncResultsOnWorker = true).use { h ->
+            val runtime = recoveryFixture(h, 17)
+            val patch = runtime.state.preparationPatch
+            val world = runtime.region.world
+            val soils = patch.map { world.getBlockAt(it.x, it.y, it.z) }
+            val crops = soils.map { it.getRelative(BlockFace.UP).type }
+            val ledger = FarmBlockLedger(h.plugin)
+            val recovery = FarmFieldRecovery(ledger, h.tasks)
+            val release = recovery.process(runtime, patch.size, restoring = false)
+            h.until { release.isDone }
+            release.join() shouldBe FarmPatchReleaseResult(patch.size, true)
+            soils.all { it.type == Material.DIRT && ledger.record(it)?.activeCropData != null } shouldBe true
+
+            runtime.state = runtime.state.copy(phase = FarmPhase.COOLDOWN, preparationReleased = true)
+            val restore = recovery.process(runtime, patch.size, restoring = true)
+            h.until { restore.isDone }
+            restore.join() shouldBe FarmPatchReleaseResult(patch.size, true)
+            soils.map { it.getRelative(BlockFace.UP).type } shouldBe crops
+            val retire = recovery.clearTransient(runtime, patch, runtime.state.sequence)
+            h.until { retire.isDone }
+            retire.join()
+            soils.all { ledger.record(it) == null } shouldBe true
+        }
+    }
+
     test("retired generation rejects delayed preparation without mutating the world") {
         FarmAsyncHarness("FieldRecoveryCancel").use { h ->
             val runtime = recoveryFixture(h)

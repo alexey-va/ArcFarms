@@ -83,6 +83,26 @@ class FarmPatchAutoFinisherAsyncTest : FunSpec({
         }
     }
 
+    test("worker-delivered ledger results keep planting and the next chunk on the native thread") {
+        FarmAsyncHarness("AutoFinishWorkerDelivery", deliverSyncResultsOnWorker = true).use { h ->
+            val fixture = autoFinishFixture(h, "actual", "plant", interleaved = true)
+            val runtime = fixture.runtime
+            val owner = FarmPatchAutoFinisher(fixture.ledger, mockk(relaxed = true), h.tasks)
+            val pending = owner.processAsync(runtime, 2)
+            h.until { pending.isDone }
+            pending.join() shouldBe 2
+
+            val world = runtime.region.world
+            val soils = runtime.state.preparationPatch.take(3).map { world.getBlockAt(it.x, it.y, it.z) }
+            soils.map { it.type } shouldBe listOf(Material.FARMLAND, Material.FARMLAND, Material.DIRT)
+            soils.map { it.getRelative(BlockFace.UP).type } shouldBe listOf(Material.WHEAT, Material.WHEAT, Material.AIR)
+            soils.take(2).forEach { soil ->
+                fixture.ledger.record(soil)?.activeCropData shouldBe soil.getRelative(BlockFace.UP).blockData.asString
+            }
+            fixture.ledger.record(soils.last()) shouldBe null
+        }
+    }
+
     test("a changed shift cancels delayed auto finish before native mutation") {
         FarmAsyncHarness("AutoFinishCancel").use { h ->
             val fixture = autoFinishFixture(h, "actual", "till")

@@ -8,6 +8,13 @@ import ru.ruscrafting.farms.domain.FarmPlotPosition
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import java.util.concurrent.CompletableFuture
 
+/** A journal future may finish on the worker that relays it, even after a synchronous chunk write. */
+internal fun <T, R> CompletableFuture<T>.thenOnServer(
+    tasks: WorksiteTaskPort, token: RuntimeTaskSupervisor.Token, operation: (T) -> CompletableFuture<R>,
+): CompletableFuture<R> = thenCompose { value ->
+    tasks.callSync(token) { operation(value) }.thenCompose { it }
+}
+
 /** Exact native state captured before a journal commit, also used to fence the following mutation. */
 internal data class CapturedFarmBed(
     val position: FarmPlotPosition,
@@ -25,7 +32,7 @@ internal fun FarmBlockLedger.captureBlocksAsync(
     val token = tasks.lifecycleToken()
     val world = chunk.world
     val worldName = world.name
-    return loadAsync(chunk, tasks, isCurrent).thenCompose { loaded ->
+    return loadAsync(chunk, tasks, isCurrent).thenOnServer(tasks, token) { loaded ->
         val captured = arrayListOf<CapturedFarmBed>()
         val iterator = positions.iterator()
         tasks.capture(token, { isCurrent() && this.isCurrent(chunk, loaded) }) {
