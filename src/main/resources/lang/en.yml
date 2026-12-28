@@ -1939,9 +1939,9 @@ mine-lift:
   description: '<color:#e8dfd2>Here: <floor>.<newline>Choose a floor; the cabin departs in 3 seconds.<newline>Spacious freight cabin. Exit onto the landing is automatic.</color>'
   go: '<color:#8ed8b1><floor> ›</color>'
   close: '<white>Close</white>'
-  panel: '<white>Lift · <floor></white><newline><color:#8ed8b1><state></color>'
-  panel-ready: 'Right-click to choose a floor'
-  panel-call: 'Right-click to call the cabin'
+  panel: "<white><lang_or:arc.ui.control.rmb:RMB:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#8ed8b1><state></color>"
+  panel-ready: "Choose floor"
+  panel-call: "Call lift"
   called: '<color:#e8dfd2>Called to <floor>.<newline>Wait beside the control panel.</color>'
   boarding: '<color:#e8dfd2>Destination: <floor>.<newline>Shift to exit before departure.</color>'
   travelling: '<color:#e8dfd2>Lift: <floor> · wait until arrival</color>'

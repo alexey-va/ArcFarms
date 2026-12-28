@@ -8,6 +8,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.ComponentIteratorType
+import net.kyori.adventure.text.TranslatableComponent
 import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.event.HoverEvent
 import net.kyori.adventure.text.format.NamedTextColor
@@ -39,6 +41,34 @@ class ArcFarmsRussianLocaleTest : FunSpec({
             val serialized = GsonComponentSerializer.gson().serialize(component)
             serialized shouldContain "suggest_command"
             serialized shouldContain "/arcfarms admin edit"
+        }
+    }
+
+    for ((language, fallback, call, ready) in listOf(
+        listOf("ru", "ПКМ", "Вызвать лифт", "Выбрать этаж"),
+        listOf("en", "RMB", "Call lift", "Choose floor"),
+    )) {
+        test("$language mine landing has one mouse icon and one action, with floor names in the menu") {
+            val root = russianLocaleRoot()
+            Config(root, "config.yml").also {
+                it.setString("locale.default", language)
+                it.saveStrict()
+            }
+            val settings = ArcFarmsConfig.inspect(root)
+            val locale = ArcFarmsLocale(root) { settings }
+            val floor = locale.renderPath("mine-lift.floors.middle", values = mapOf("number" to Component.text(2)))
+            for ((key, action) in mapOf("panel-call" to call, "panel-ready" to ready)) {
+                val state = locale.renderPath("mine-lift.$key")
+                val label = locale.renderPath("mine-lift.panel", values = mapOf("floor" to floor, "state" to state))
+                plain.serialize(label) shouldBe "$fallback $action"
+                val mouse = label.iterator(ComponentIteratorType.DEPTH_FIRST).asSequence()
+                    .filterIsInstance<TranslatableComponent>().single()
+                mouse.key() shouldBe "arc.ui.control.rmb"
+                mouse.fallback() shouldBe fallback
+                plain.serialize(mouse.arguments().single().asComponent()) shouldBe "\uE53C"
+            }
+            val destination = locale.renderPath("mine-lift.go", values = mapOf("floor" to floor))
+            plain.serialize(destination) shouldContain plain.serialize(floor)
         }
     }
 

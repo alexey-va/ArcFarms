@@ -1939,9 +1939,9 @@ mine-lift:
   description: '<color:#e8dfd2>Сейчас: <floor>.<newline>Выбери ярус — кабина отправится через 3 секунды.<newline>Просторная грузовая кабина. Выход на площадку автоматический.</color>'
   go: '<color:#8ed8b1><floor> ›</color>'
   close: '<white>Закрыть</white>'
-  panel: '<white>Подъёмник · <floor></white><newline><color:#8ed8b1><state></color>'
-  panel-ready: 'ПКМ — выбрать ярус'
-  panel-call: 'ПКМ — вызвать кабину'
+  panel: "<white><lang_or:arc.ui.control.rmb:ПКМ:'<white><bold:false><italic:false></italic></bold></white>'></white> <color:#8ed8b1><state></color>"
+  panel-ready: "Выбрать этаж"
+  panel-call: "Вызвать лифт"
   called: '<color:#e8dfd2>Вызов принят: <floor>.<newline>Дождись кабины у пульта.</color>'
   boarding: '<color:#e8dfd2>Едем: <floor>.<newline>Shift — выйти до отправления.</color>'
   travelling: '<color:#e8dfd2>Подъёмник: <floor> · дождись остановки</color>'
