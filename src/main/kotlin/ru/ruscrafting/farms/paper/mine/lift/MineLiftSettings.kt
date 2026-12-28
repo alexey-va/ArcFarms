@@ -41,7 +41,7 @@ internal enum class MineLiftTheme(
         null,
         Material.IRON_BLOCK,
         Material.IRON_BLOCK,
-        Material.SPRUCE_BUTTON,
+        Material.WAXED_COPPER_BLOCK,
         Material.LANTERN,
         Material.IRON_CHAIN,
         doorTravel = 1.6,

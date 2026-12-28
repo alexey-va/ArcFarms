@@ -1,5 +1,6 @@
 package ru.ruscrafting.farms.paper.mine.lift
 
+import org.bukkit.Material
 import org.bukkit.block.BlockFace
 import kotlin.math.roundToInt
 
@@ -17,18 +18,28 @@ internal data class MineLiftCallButton(val panel: LiftPoint) {
         BlockFace.NORTH -> 180f
         else -> -90f
     }
-    val center = offset(0.002, 1.5)
-    // A vanilla wall button occupies the support-facing edge of a virtual
-    // one-block air cell. Its 6x4x2 pixel model stays full-size and never cuts
-    // into or replaces the real wall block.
-    val displayOrigin = LiftPoint(
-        center.x + facing.modX * .5 - .5,
-        center.y - .5,
-        center.z + facing.modZ * .5 - .5,
+    data class Layer(val material: Material, val origin: LiftPoint, val sx: Double, val sy: Double, val sz: Double)
+
+    // Dimensions and distances from the wall are in sixteenths of a block.
+    // All three faces share the label's centreline and one click target.
+    val layers = listOf(
+        layer(Material.IRON_BLOCK, 7.0, 5.5, back = 0.0, front = .7),
+        layer(Material.POLISHED_BLACKSTONE, 6.0, 4.5, back = .7, front = 1.05),
+        layer(MineLiftTheme.MINE.panelMaterial, 5.0, 3.5, back = 1.05, front = 2.15),
     )
     val interaction = offset(.14, 1.3)
     val label = offset(.035, 2.0).copy(yaw = yaw)
-    val blockData: String = "minecraft:spruce_button[face=wall,facing=${facing.name.lowercase()},powered=false]"
+
+    private fun layer(material: Material, width: Double, height: Double, back: Double, front: Double): Layer {
+        val depth = front - back
+        val sx = (if (facing.modX == 0) width else depth) / 16
+        val sy = height / 16
+        val sz = (if (facing.modZ == 0) width else depth) / 16
+        val center = offset(.002 + (back + front) / 32, BUTTON_HEIGHT)
+        // Full block displays start at their minimum corner and keep zero yaw on every wall.
+        val origin = LiftPoint(center.x - sx / 2, center.y - sy / 2, center.z - sz / 2)
+        return Layer(material, origin, sx, sy, sz)
+    }
 
     private fun offset(normal: Double, height: Double) = LiftPoint(
         panel.x + facing.modX * normal,
@@ -37,6 +48,7 @@ internal data class MineLiftCallButton(val panel: LiftPoint) {
     )
 
     companion object {
+        private const val BUTTON_HEIGHT = 1.5
         const val INTERACTION_WIDTH = .45f
         const val INTERACTION_HEIGHT = .4f
         const val LABEL_SCALE = .65f

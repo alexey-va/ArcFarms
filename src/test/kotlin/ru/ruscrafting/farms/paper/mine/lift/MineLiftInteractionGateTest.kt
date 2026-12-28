@@ -67,18 +67,22 @@ class MineLiftInteractionGateTest : FunSpec({
                 val scene = MineLiftScene(plugin, settings, world)
                 scene.spawn(111.0) { Component.text("Подъёмник") }
                 val buttons = world.entities.filterIsInstance<BlockDisplay>()
-                    .filter { it.block.material == Material.SPRUCE_BUTTON }.sortedByDescending { it.y }
+                    .filter { it.x in 25.0..25.2 && it.z in 39.0..40.0 }
                 val labels = world.entities.filterIsInstance<TextDisplay>().sortedByDescending { it.y }
                 val targets = world.entities.filterIsInstance<Interaction>()
                     .filter { it.uniqueId in scene.panels }.sortedByDescending { it.y }
-                buttons.size shouldBe 3
+                buttons.size shouldBe 9
                 targets.size shouldBe 3
                 labels.size shouldBe 3
                 for (index in heights.indices) {
                     val geometry = MineLiftCallButton(settings.floors[index].panel)
-                    buttons[index].location shouldBe geometry.displayOrigin.location(world)
-                    buttons[index].block.asString shouldBe geometry.blockData
-                    buttons[index].transformation.scale shouldBe org.joml.Vector3f(1f, 1f, 1f)
+                    for (layer in geometry.layers) {
+                        val part = buttons.single { it.location == layer.origin.location(world) }
+                        part.block.material shouldBe layer.material
+                        part.transformation.scale shouldBe org.joml.Vector3f(
+                            layer.sx.toFloat(), layer.sy.toFloat(), layer.sz.toFloat(),
+                        )
+                    }
                     targets[index].location shouldBe geometry.interaction.location(world)
                     targets[index].interactionWidth shouldBe MineLiftCallButton.INTERACTION_WIDTH
                     targets[index].interactionHeight shouldBe MineLiftCallButton.INTERACTION_HEIGHT
@@ -167,13 +171,17 @@ class MineLiftInteractionGateTest : FunSpec({
                 scene.isDoorOpenAt(1) shouldBe true
                 cabinHitbox.location.y shouldBe (89.76 plusOrMinus 0.0001)
 
-                val rails = world.entities.filterIsInstance<BlockDisplay>().filter { it.block.material == Material.IRON_BLOCK }
+                val iron = world.entities.filterIsInstance<BlockDisplay>().filter { it.block.material == Material.IRON_BLOCK }
+                val (rails, frames) = iron.partition { it.transformation.scale.y == .12f }
+                frames.map { it.location }.toSet() shouldBe settings.floors.map {
+                    MineLiftCallButton(it.panel).layers.first().origin.location(world)
+                }.toSet()
                 world.entities.filterIsInstance<BlockDisplay>().count { it.block.material == Material.COPPER_GRATE } shouldBe 0
                 rails.size shouldBe 8
                 rails.all { !it.isGlowing } shouldBe true
                 scene.close()
                 cabinHitbox.isValid shouldBe false
-                rails.all { !it.isValid } shouldBe true
+                iron.all { !it.isValid } shouldBe true
             } finally {
                 paper.close()
             }

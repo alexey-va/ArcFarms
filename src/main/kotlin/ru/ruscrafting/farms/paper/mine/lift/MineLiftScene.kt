@@ -155,9 +155,9 @@ internal class MineLiftScene(private val plugin: Plugin, private val settings: M
                     transformation = transform(0.0, 0.0, 0.0, sx, .7, sz)
                 }
             } else {
-                val button = requireNotNull(wallButton)
-                display(button.displayOrigin.location(world), theme.panelMaterial).apply {
-                    block = org.bukkit.Bukkit.createBlockData(button.blockData)
+                for (layer in requireNotNull(wallButton).layers) {
+                    display(layer.origin.location(world), layer.material).transformation =
+                        transform(0.0, 0.0, 0.0, layer.sx, layer.sy, layer.sz)
                 }
             }
             val labelAt = wallButton?.label?.location(world) ?: floor.panel.location(world).add(0.0, 1.6, 0.0)

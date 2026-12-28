@@ -41,13 +41,14 @@ class MineLiftSettingsTest : FreeSpec({
             settings[0].theme.windowMaterial shouldBe null
             settings[0].theme.doorMaterial shouldBe org.bukkit.Material.IRON_BLOCK
             settings[0].theme.railMaterial shouldBe org.bukkit.Material.IRON_BLOCK
-            settings[0].theme.panelMaterial shouldBe org.bukkit.Material.SPRUCE_BUTTON
+            settings[0].theme.panelMaterial shouldBe org.bukkit.Material.WAXED_COPPER_BLOCK
             settings[0].theme.lightMaterial shouldBe org.bukkit.Material.LANTERN
             settings[0].theme.chainMaterial shouldBe org.bukkit.Material.IRON_CHAIN
             settings[0].theme.doorTravel shouldBe 1.6
             settings[0].theme.enclosed shouldBe false
             settings[0].theme.messagePath("title") shouldBe "mine-lift.title"
             settings[1].theme shouldBe MineLiftTheme.CASINO
+            settings[1].theme.panelMaterial shouldBe org.bukkit.Material.WAXED_CUT_COPPER
             settings[1].theme.shaftClearanceAboveStop shouldBe 5.48
             settings[1].theme.windowMaterial shouldBe org.bukkit.Material.GRAY_STAINED_GLASS
             settings[1].theme.doorTravel shouldBe 1.1
