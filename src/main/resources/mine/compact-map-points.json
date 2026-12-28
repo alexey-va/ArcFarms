@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "gallery": {
     "zone": "old_shafts",
+    "oreExit": {"x":25,"z":33},
     "decks": {"top": 111, "middle": 97, "bottom": 83},
     "ring": [
       {"x":28,"z":43}, {"x":28,"z":35}, {"x":27,"z":35}, {"x":25,"z":33}, {"x":24,"z":31},

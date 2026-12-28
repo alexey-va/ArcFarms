@@ -28,6 +28,10 @@ import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.CuboidRegionGateway
 import ru.ruscrafting.farms.paper.mine.MineRuntimeFactory
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
+import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
+import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
+import ru.ruscrafting.farms.paper.mine.index.MineIndexDefinition
+import ru.ruscrafting.farms.paper.mine.index.MineIndexedTarget
 import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
 import ru.ruscrafting.farms.paper.mine.point.galleryTurn
 import ru.ruscrafting.farms.paper.mine.working.MineDriveBoarding
@@ -38,6 +42,54 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceTarget
 import java.nio.file.Path
 
 class MinePersonalGuidanceMockBukkitTest : FunSpec({
+    test("on the landing the ore order stays visible while guidance avoids the drop, then returns to the vein") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val world = paper.server.addSimpleWorld("rc_atelier_compact_mine")
+            for (x in 1..2) for (z in 1..2) world.getChunkAt(x, z).load()
+            val landing = Location(world, 28.5, 97.0, 43.5)
+            landing.block.getRelative(0, -1, 0).type = Material.SPRUCE_PLANKS
+            val base = mineV2Settings()
+            val settings = base.copy(reference = ZoneReference(world.name, null, CuboidBounds(0, 72, 0, 90, 119, 90)),
+                miningOnly = true, orders = base.orders.map { it.copy(shiftFloor = MineShiftFloor("middle", 96, 109),
+                    resourceRequirements = mapOf("IRON" to 2)) })
+            val runtime = MineRuntimeFactory.build(listOf(settings), emptyMap(), 5_000L, CuboidRegionGateway()).single()
+            val positions = listOf(17 to 42, 18 to 42, 18 to 32, 19 to 32).map { (x, z) ->
+                world.getBlockAt(x, 98, z).type = Material.IRON_ORE
+                MineIndexedTarget(WorksitePosition(world.name, x, 98, z), setOf(MineAnchorRole.MINEABLE))
+            }
+            val index = MineBlockIndex(paper.createSimplePlugin("OreLanding"))
+            index.replaceZone(MineIndexDefinition(settings.id, runtime.region, runtime.mineableMaterials),
+                world.loadedChunks.toList(), positions)
+            val ores = MineOrderOreGuidance(index)
+            val lift = mockk<MineLiftAccess>(relaxed = true)
+            every { lift.floors() } returns listOf(MineLiftAccess.FloorSnapshot("middle", landing.y, landing))
+            val travel = MineShiftArrival(lift, ores, mockk())
+            val config = mockk<ArcFarmsConfig>()
+            every { config.useClientLocale } returns false
+            every { config.defaultLocale } returns "ru"
+            val root = Path.of(requireNotNull(System.getProperty("arcfarms.projectDir"))).resolve("src/main/resources")
+            val source = MineGuidanceSource(MineRuntimeRegistry(), mockk(), ArcFarmsLocale(root) { config },
+                lift = lift, oreGuidance = ores)
+            val plain = PlainTextComponentSerializer.plainText()
+            for (phase in listOf(MinePhase.IDLE, MinePhase.COOLDOWN, MinePhase.MINING)) {
+                runtime.state = MineShiftState(engineVersion = 2, sequence = 18, phase = phase, orderId = "ore_run")
+                (travel.location(runtime, landing).direction.z < -.99) shouldBe true
+            }
+            val miner = paper.server.addPlayer("OreMiner").apply { teleport(landing) }
+            val before = source.view(miner, runtime)
+            before.targets.single().position shouldBe Location(world, 28.5, 97.0, 35.5)
+            plain.serialize(before.subtitle) shouldBe "Идите по стрелке"
+            before.sidebarRows.map(plain::serialize).contains("Железо: 0/2") shouldBe true
+            miner.teleport(Location(world, 25.5, 97.0, 33.5))
+            val after = source.view(miner, runtime)
+            after.targets.single().position shouldBe Location(world, 18.0, 98.5, 34.0)
+            plain.serialize(after.subtitle) shouldBe "Добыча · Железо"
+            runtime.state = runtime.state.copy(minedByMaterial = mapOf("IRON" to 2))
+            miner.teleport(landing)
+            source.view(miner, runtime).targets shouldBe emptyList()
+        }
+    }
+
     test("arrival, turns and the first reachable rail seat describe the same step without repeating titles") {
         MockBukkitTestRuntime.open().use { paper ->
             val world = paper.server.addSimpleWorld("rc_atelier_compact_mine")

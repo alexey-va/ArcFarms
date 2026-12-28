@@ -12,6 +12,26 @@ class MineGalleryPathTest : FunSpec({
     fun at(p: Stop, y: Int = 97) = Location(null, p.x + .5, y.toDouble(), p.z + .5)
     fun door(p: Stop) = map.next(at(p), null, toDoor = true)
 
+    test("the mining route leaves the landing on boards before pointing to ore beyond the open shaft") {
+        val landing = Stop(28, 43)
+        val turn = Stop(28, 35)
+        val west = Stop(27, 35)
+        val exit = Stop(25, 33)
+        val goldAndIron = Location(null, 18.0, 98.5, 42.0)
+        val coal = Location(null, 18.0, 113.5, 30.0)
+        map.towardsOre(at(landing), goldAndIron) shouldBe turn
+        map.towardsOre(at(Stop(24, 43)), goldAndIron) shouldBe landing
+        map.towardsOre(at(Stop(28, 37)), goldAndIron) shouldBe turn
+        map.towardsOre(at(landing, 111), coal) shouldBe turn
+        map.towardsOre(at(turn, 111), coal) shouldBe west
+        map.towardsOre(at(west, 111), coal) shouldBe exit
+        map.towardsOre(at(exit, 111), coal) shouldBe null
+        map.towardsOre(at(exit), at(Stop(18, 34))) shouldBe null
+        map.towardsOre(at(Stop(60, 43)), goldAndIron) shouldBe null
+        map.towardsOre(at(landing, 83), Location(null, 34.0, 83.5, 38.0)) shouldBe null
+        map.towardsOre(at(landing), at(Stop(27, 40))) shouldBe null
+    }
+
     test("a walking miner following successive turns clears the railings from every side of the loop") {
         // Spawn capture 2026-12-28, X=22..72, Z=23..60. Intersection of all three walkable decks.
         // # blocks a standing player, _ permits walking, . also leaves space for a full arrow.

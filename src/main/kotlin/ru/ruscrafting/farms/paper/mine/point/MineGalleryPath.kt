@@ -16,6 +16,7 @@ internal class MineGalleryPath(
     val decks: Map<String, Int> = emptyMap(),
     val ring: List<Stop> = emptyList(),
     val door: List<Stop> = emptyList(),
+    val oreExit: Stop? = null,
 ) {
     data class Stop(val x: Int, val z: Int) {
         fun distanceSquared(at: Location): Double {
@@ -39,6 +40,20 @@ internal class MineGalleryPath(
                 distance[i + 1] = distance[i] + hypot((b.x - a.x).toDouble(), (b.z - a.z).toDouble())
             }
         }
+    }
+
+    /** Western veins are visible across a drop. Leave the lift on the boardwalk, then let the live
+     * ore index take over. Nearby veins on the same side (including the redstone floor) stay direct. */
+    fun towardsOre(at: Location, target: Location): Stop? {
+        val exit = oreExit ?: return null
+        val landing = ring.first()
+        if (at.blockX !in (exit.x - 1)..(landing.x + 2) || at.blockZ !in exit.z..(landing.z + 3) ||
+            (target.x >= exit.x && target.z >= exit.z) || hypot(at.x - target.x, at.z - target.z) <= 5.0) return null
+        // Rejoin the boards first if someone has already walked to the edge of the landing.
+        if (at.x < landing.x + .2 && at.blockZ >= landing.z - 2) return landing
+        val start = ring.indices.minBy { ring[it].distanceSquared(at) }
+        if (start >= ring.indexOf(exit)) return null
+        return ring[start].advance(at, ring[start + 1])
     }
 
     fun next(at: Location, target: Location?, toDoor: Boolean): Stop? {
@@ -75,6 +90,14 @@ internal fun MineRuntime.galleryTurn(at: Location, target: Location?): Location?
     val y = plan.decks[floor.id] ?: return null
     if (!floor.contains(y) || abs(at.y - y) > 2 || target != null && target.world !== at.world) return null
     val incident = state.incident
+    fun loaded(stop: MineGalleryPath.Stop?): Location? {
+        if (stop == null || !at.world.isChunkLoaded(stop.x shr 4, stop.z shr 4)) return null
+        return Location(at.world, stop.x + .5, y.toDouble(), stop.z + .5)
+    }
+    if (incident == null && target != null &&
+        (state.phase == MinePhase.MINING || state.phase == MinePhase.IDLE || state.phase == MinePhase.COOLDOWN)) {
+        return loaded(plan.towardsOre(at, target))
+    }
     val type = incident?.type ?: if (state.phase == MinePhase.EXTRACTION)
         state.incidentSchedule.getOrNull(state.incidentCursor) else null
     val toDoor = when (type) {
@@ -88,7 +111,5 @@ internal fun MineRuntime.galleryTurn(at: Location, target: Location?): Location?
         if (entry.world != at.world.name || entry.y + 1 != y ||
             abs(entry.x - gate.x) > 2 || abs(entry.z - gate.z) > 2) return null
     }
-    val stop = plan.next(at, target, toDoor) ?: return null
-    if (!at.world.isChunkLoaded(stop.x shr 4, stop.z shr 4)) return null
-    return Location(at.world, stop.x + .5, y.toDouble(), stop.z + .5)
+    return loaded(plan.next(at, target, toDoor))
 }

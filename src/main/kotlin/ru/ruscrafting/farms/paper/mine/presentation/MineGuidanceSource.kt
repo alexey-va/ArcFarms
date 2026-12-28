@@ -108,8 +108,8 @@ internal class MineGuidanceSource(
                 if (!route.toLift) add(floor ?: render("route.mine.${runtime.settings.id}", player))
                 add(hint)
                 if (direct || incident != null) bearing(player, route.targets)?.let(::add)
-                if (!route.returning && !route.following) {
-                    if (!direct || active) add(render("scoreboard.progress", player, values))
+                if (!route.returning) {
+                    if (!route.following && (!direct || active)) add(render("scoreboard.progress", player, values))
                     addAll(resourceRows(runtime, player))
                 }
             },
@@ -181,7 +181,7 @@ internal class MineGuidanceSource(
                 val target = WorksiteGuidanceTarget("gallery_turn", ObjectiveTargetRole("gallery_turn"),
                     turn, next.color, arrowTip = turn.clone().add(0.0, 1.25, 0.0),
                     arrowScale = if (turn.distanceSquared(here) < 3.0 * 3.0) .72f else 1.25f)
-                return Route("gallery:${incident?.type}", listOf(target), floor, index + 1, following = true)
+                return Route("gallery:${incident?.type ?: state.phase}", listOf(target), floor, index + 1, following = true)
             }
         }
         val step = when {
@@ -205,7 +205,9 @@ internal class MineGuidanceSource(
 
     private fun bearing(player: Player, targets: List<WorksiteGuidanceTarget>): Component? {
         val target = MineTargetBearing.nearest(player.location, targets) ?: return null
-        if (target.distance <= 2 && target.elevation.absoluteValue <= 1) return render("mine.guidance.nearby", player)
+        if (target.distance <= 2 && target.elevation.absoluteValue <= 1 && targets.none { it.id == "gallery_turn" }) {
+            return render("mine.guidance.nearby", player)
+        }
         val direction = render("mine.guidance.bearing", player, mapOf(
             "arrow" to text(target.arrow), "distance" to text(target.distance),
         ))
