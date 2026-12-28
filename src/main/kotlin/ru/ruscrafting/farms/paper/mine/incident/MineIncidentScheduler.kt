@@ -105,12 +105,19 @@ internal class MineIncidentScheduler(
         if (!runtime.settings.miningOnly) return false
         val full = runtime.state.phase == MinePhase.EXTRACTION
         if (!full && runtime.shiftFloor == null) return false
-        if (missingRequiredLocation(runtime, type)) return true
+        if (missingRequiredLocation(runtime, type)) {
+            logFailure(runtime, type, diagnosticKey(runtime, type))
+            return true
+        }
         if (MineExpeditionEngine.supports(type)) return full && reserveStillFailed(type, attempt, now)
         // A temporary shortage can resolve during mining. Once the cart is full, bound retries
         // even for procedures which never find enough valid targets on this floor.
-        return full && runtime.shiftFloor != null && attempt.failedStarts >= MAX_FAILED_STARTS &&
+        val exhausted = full && runtime.shiftFloor != null && attempt.failedStarts >= MAX_FAILED_STARTS &&
             !workings.transitioning(runtime) && (type !in TRACK_WORK || !workings.placementPending(runtime, type))
+        if (exhausted) {
+            logFailure(runtime, type, "${diagnosticKey(runtime, type)}:retries_exhausted", exhaustedAttempts = attempt.failedStarts)
+        }
+        return exhausted
     }
 
     /** Give a failed reserve its normal retry window. A cold, busy or rebuilding scene is never a failure. */
@@ -136,9 +143,9 @@ internal class MineIncidentScheduler(
     }
 
     fun force(runtime: MineRuntime, type: MineIncidentType, now: Long): Boolean {
-        val key = "${runtime.settings.id}:${runtime.state.sequence}:${runtime.state.incidentCursor}:$type"
+        val key = diagnosticKey(runtime, type)
         if (stateBlocker(runtime, type) != null) {
-            if (diagnosed.add(key)) logFailure(runtime, type)
+            logFailure(runtime, type, key)
             return false
         }
         val started = when (type) {
@@ -159,8 +166,8 @@ internal class MineIncidentScheduler(
         }
         if (started) {
             diagnosed.remove(key)
-        } else if (diagnosed.add(key)) {
-            logFailure(runtime, type)
+        } else {
+            logFailure(runtime, type, key)
         }
         return started
     }
@@ -170,10 +177,10 @@ internal class MineIncidentScheduler(
             return CompletableFuture.completedFuture(force(runtime, type, now))
         }
         if (stateBlocker(runtime, type) != null) return CompletableFuture.completedFuture(false)
-        val key = "${runtime.settings.id}:${runtime.state.sequence}:${runtime.state.incidentCursor}:$type"
+        val key = diagnosticKey(runtime, type)
         return workings.startAsync(runtime, type, now).thenApply { started ->
             if (started) diagnosed.remove(key)
-            else if (diagnosed.add(key)) logFailure(runtime, type)
+            else logFailure(runtime, type, key)
             started
         }
     }
@@ -213,22 +220,36 @@ internal class MineIncidentScheduler(
 
     fun reportPreparationFailure(runtime: MineRuntime, type: MineIncidentType) {
         val report = diagnostics(runtime, type)
-        if (report.rejected.keys.all { it in setOf("search_pending", "chunk_unloaded") }) return
-        val key = "${runtime.settings.id}:${runtime.state.sequence}:${runtime.state.incidentCursor}:$type:${report.rejected.keys}"
-        if (diagnosed.add(key)) logFailure(runtime, type, report)
+        logFailure(runtime, type, "${diagnosticKey(runtime, type)}:${report.rejected.keys}", placement = report)
     }
 
-    private fun logFailure(runtime: MineRuntime, type: MineIncidentType, placement: MineIncidentPlacementReport? = null) {
-        val required = required(type)
-        val blocker = stateBlocker(runtime, type)
-        state.log(
-            Level.WARNING,
+    private fun diagnosticKey(runtime: MineRuntime, type: MineIncidentType): String =
+        "${runtime.settings.id}:${runtime.state.sequence}:${runtime.state.incidentCursor}:$type"
+
+    private fun logFailure(
+        runtime: MineRuntime,
+        type: MineIncidentType,
+        key: String,
+        placement: MineIncidentPlacementReport? = null,
+        exhaustedAttempts: Int? = null,
+    ) {
+        if (key in diagnosed) return
+        val blocker = if (placement == null) stateBlocker(runtime, type) else null
+        val report = placement ?: blocker?.let { MineIncidentPlacementReport(type, required(type), 0, 0, mapOf(it to 1)) }
+            ?: diagnostics(runtime, type)
+        val reasons = report.rejected.keys
+        if (exhaustedAttempts == null && reasons.isNotEmpty() && reasons.all { it in PLACEMENT_WAIT_REASONS }) return
+        if (!diagnosed.add(key)) return
+        val detail = when {
+            placement != null || blocker != null -> report.technical()
+            type == MineIncidentType.CAVE_IN -> caveIn.placementFailure(runtime) ?: report.technical()
+            type in TRACK_WORK -> report.toString()
+            else -> report.technical()
+        }
+        val exhaustion = exhaustedAttempts?.let { "reason=placement_retries_exhausted attempts=$it " }.orEmpty()
+        state.log(Level.WARNING,
             "Mine incident start rejected zone=${runtime.settings.id} sequence=${runtime.state.sequence} " +
-                "type=$type phase=${runtime.state.phase} " +
-                (placement?.technical() ?: blocker?.let { "required=$required usable=0 considered=0 rejected={$it=1}" }
-                    ?: if (type == MineIncidentType.CAVE_IN) caveIn.placementFailure(runtime) ?: diagnostics(runtime, type).technical()
-                    else if (ru.ruscrafting.farms.domain.MineWorkingEngine.supports(type)) workings.diagnostics(runtime, type).toString()
-                    else diagnostics(runtime, type).technical()),
+                "type=$type phase=${runtime.state.phase} $exhaustion$detail",
         )
     }
 
@@ -285,6 +306,9 @@ internal class MineIncidentScheduler(
 
         private const val RETRY_MILLIS = 5_000L
         private const val MAX_FAILED_STARTS = 3
+        private val PLACEMENT_WAIT_REASONS = setOf(
+            "preparation_pending", "search_pending", "warmup_pending", "not_searched", "chunk_unloaded", "floor_machine_chunk_unloaded",
+        )
         private val TRACK_WORK = setOf(MineIncidentType.TRACK_DAMAGE, MineIncidentType.TUNNEL_DRIVE, MineIncidentType.RAIL_EXTENSION)
         private val PHASE_RANK = mapOf(
             MinePhase.PROSPECTING to 0, MinePhase.MINING to 1, MinePhase.LOADING to 2, MinePhase.EXTRACTION to 3,

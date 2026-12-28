@@ -87,7 +87,7 @@ internal class WorksiteGuidancePresenter(
                         yaw = 0f
                         pitch = 0f
                     }
-                    val anchor = WorksiteGuidanceArrows.Anchor(tip, target.color, 2f)
+                    val anchor = WorksiteGuidanceArrows.Anchor(tip, target.color, 2f, target.arrowScale)
                     desired.getOrPut(anchor) { mutableSetOf() } += player.uniqueId
                     continue
                 }

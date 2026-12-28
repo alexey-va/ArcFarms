@@ -7,6 +7,7 @@ import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionPortalPolicy
 import ru.ruscrafting.farms.paper.mine.floorwork.MineFloorActivities
 import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
+import ru.ruscrafting.farms.paper.mine.point.galleryTurn
 
 /** Choose a safe landing and face the first action once, before the travel teleport. */
 internal class MineShiftArrival(
@@ -20,7 +21,8 @@ internal class MineShiftArrival(
         if (!runtime.region.contains(exit) || !floor.contains(exit.blockY) ||
             !MineExpeditionPortalPolicy.safeArrival(exit)) return default
         val landing = exit.clone()
-        val target = focus(runtime, landing) ?: return landing
+        val focus = focus(runtime, landing)
+        val target = runtime.galleryTurn(landing, focus) ?: focus ?: return landing
         if (target.world !== landing.world || !floor.contains(target.blockY)) return landing
         val direction = target.toVector().subtract(landing.toVector()).setY(0)
         if (direction.lengthSquared() > 0) landing.direction = direction

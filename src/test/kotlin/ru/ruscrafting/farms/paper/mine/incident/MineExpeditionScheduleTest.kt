@@ -20,8 +20,10 @@ import ru.ruscrafting.farms.paper.mine.incident.creature.MineCreatureNestInciden
 import ru.ruscrafting.farms.paper.mine.floorwork.MineFloorActivities
 import ru.ruscrafting.farms.paper.mine.working.MineWorkingController
 import ru.ruscrafting.farms.paper.mine.mineV2Settings
+import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.logging.Level
 
 class MineExpeditionScheduleTest : FunSpec({
     lateinit var paper: MockBukkitTestRuntime
@@ -48,13 +50,65 @@ class MineExpeditionScheduleTest : FunSpec({
         resolved.state.incidentCursor shouldBe 1
         MineShiftEngine.extract(resolved.state, scenario.runtime.rules(), null, 3_000L).accepted shouldBe true
         verify(exactly = 0) { scenario.workings.startAsync(any(), any(), any()) }
+        verify(exactly = 1) { scenario.state.log(Level.WARNING, match { "working_points_missing" in it }, null) }
+    }
+
+    test("a selected railway can wait for its prepared scene and start without a warning") {
+        val scenario = RailScenario()
+        scenario.scanning = true
+        scenario.reasons = mapOf("preparation_pending" to 1)
+        scenario.tick(1_000L) shouldBe false
+        scenario.tick(6_000L) shouldBe false
+        scenario.scanning = false
+        every { scenario.workings.startAsync(scenario.runtime, MineIncidentType.RAIL_EXTENSION, 11_000L) } answers {
+            val result = MineShiftEngine.startIncident(scenario.runtime.state, MineIncidentType.RAIL_EXTENSION, 1, 11_000L)
+            scenario.runtime.state = result.state
+            CompletableFuture.completedFuture(result.accepted)
+        }
+        scenario.tick(11_000L) shouldBe true
+        scenario.runtime.state.incident?.type shouldBe MineIncidentType.RAIL_EXTENSION
+        verify(exactly = 0) { scenario.state.log(Level.WARNING, any(), any()) }
+    }
+
+    test("a mixed placement refusal warns once even after an earlier wait") {
+        val scenario = RailScenario()
+        scenario.reasons = mapOf("preparation_pending" to 1)
+        scenario.tick(1_000L) shouldBe false
+        verify(exactly = 0) { scenario.state.log(Level.WARNING, any(), any()) }
+
+        scenario.reasons = mapOf("preparation_pending" to 1, "surface_not_clear" to 2)
+        scenario.tick(6_000L) shouldBe false
+        scenario.tick(11_000L) shouldBe false
+        verify(exactly = 1) {
+            scenario.state.log(Level.WARNING, match { "preparation_pending=1" in it && "surface_not_clear=2" in it }, null)
+        }
+        verify(exactly = 1) { scenario.state.log(Level.WARNING, any(), any()) }
+    }
+
+    test("an exceptional preparation completion still reports its failure during a wait") {
+        val scenario = RailScenario()
+        val preparation = CompletableFuture<Boolean>()
+        val failure = IllegalStateException("test journal failure")
+        scenario.reasons = mapOf("preparation_pending" to 1)
+        every { scenario.workings.startAsync(any(), any(), any()) } returns preparation
+        scenario.tick(1_000L) shouldBe false
+        scenario.tick(6_000L) shouldBe false
+        verify(exactly = 0) { scenario.state.log(Level.WARNING, any(), any()) }
+
+        preparation.completeExceptionally(failure)
+        verify(exactly = 1) {
+            scenario.state.log(Level.WARNING, match { "Mine incident preparation failed" in it },
+                match<Throwable> { it === failure || it.cause === failure })
+        }
     }
 
     test("neither an in-flight start nor a running floor scan times out into a different job") {
         val scenario = RailScenario()
         val before = scenario.runtime.state
         scenario.scanning = true
+        scenario.reasons = mapOf("search_pending" to 1)
         for (now in listOf(1_000L, 6_000L, 11_000L, 16_000L)) scenario.tick(now) shouldBe false
+        verify(exactly = 0) { scenario.state.log(Level.WARNING, any(), any()) }
         val receipt = CompletableFuture<Boolean>()
         scenario.scanning = false
         // A fresh sequence must not inherit the previous slot's failed start count.
@@ -65,16 +119,24 @@ class MineExpeditionScheduleTest : FunSpec({
         verify(exactly = 0) { scenario.machines.start(any(), any(), any()) }
         receipt.complete(false)
         scenario.rejected = true
+        scenario.reasons = mapOf("working_points_missing" to 1)
         scenario.tick(126_000L) shouldBe true
         scenario.runtime.state.incident?.type shouldBe MineIncidentType.FREIGHT_WINCH
     }
 
-    test("an exhausted placement retry eventually rotates to the next job, never to an unrelated floor") {
+    test("exhausted railway retries warn and rotate to a local job even when the last report was a wait") {
         val scenario = RailScenario()
+        scenario.reasons = mapOf("search_pending" to 1, "preparation_pending" to 1)
         for (now in listOf(1_000L, 1_001L, 6_000L, 11_000L)) scenario.tick(now) shouldBe false
+        verify(exactly = 0) { scenario.state.log(Level.WARNING, any(), any()) }
+
         scenario.tick(16_000L) shouldBe true
         scenario.runtime.state.incident?.type shouldBe MineIncidentType.FREIGHT_WINCH
         verify(exactly = 3) { scenario.workings.startAsync(any(), any(), any()) }
+        verify(exactly = 1) {
+            scenario.state.log(Level.WARNING, match { "reason=placement_retries_exhausted attempts=3" in it }, null)
+        }
+        verify(exactly = 1) { scenario.state.log(Level.WARNING, any(), any()) }
     }
 
     test("a failed expedition cannot block extraction forever or award a free incident") {
@@ -121,8 +183,10 @@ class MineExpeditionScheduleTest : FunSpec({
 private class RailScenario {
     val workings = mockk<MineWorkingController>(relaxed = true)
     val machines = mockk<MineFloorActivities>()
+    val state = mockk<WorksiteStatePort>(relaxed = true)
     var rejected = false
     var scanning = false
+    var reasons = mapOf("working_points_missing" to 1)
     private val rail = MineIncidentType.RAIL_EXTENSION
     private val winch = MineIncidentType.FREIGHT_WINCH
     private val settings = mineV2Settings().let { base ->
@@ -138,12 +202,13 @@ private class RailScenario {
     private val scheduler = MineIncidentScheduler(
         caveIn = mockk(), gasLeak = mockk(), flooding = mockk(), trackDamage = mockk(),
         crystal = mockk(), creatures = mockk(), power = mockk(), lostMiner = mockk(), workings = workings,
-        diagnostics = mockk(), state = mockk(relaxed = true), workshop = mockk(), floorActivities = machines,
+        diagnostics = mockk(), state = state, workshop = mockk(), floorActivities = machines,
     )
 
     init {
         every { workings.placementRejected(runtime, rail) } answers { rejected }
         every { workings.placementPending(runtime, rail) } answers { scanning }
+        every { workings.diagnostics(runtime, rail) } answers { MineIncidentPlacementReport(rail, 1, 0, 1, reasons) }
         every { workings.startAsync(runtime, rail, any()) } returns CompletableFuture.completedFuture(false)
         every { machines.start(runtime, winch, any()) } answers {
             val started = MineShiftEngine.startIncident(runtime.state, winch, 3, thirdArg())

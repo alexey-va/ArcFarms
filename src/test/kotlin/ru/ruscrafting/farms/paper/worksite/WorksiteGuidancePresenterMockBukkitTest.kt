@@ -257,7 +257,7 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
             }
             val audience = mockk<WorksiteAudiencePort>(relaxed = true)
             val access = mockk<WorksiteAccessPort>(relaxed = true)
-            val target = WorksiteGuidanceTarget("lift", ObjectiveTargetRole("lift_panel"),
+            var target = WorksiteGuidanceTarget("lift", ObjectiveTargetRole("lift_panel"),
                 Location(mine, 5.5, 65.0, 8.5), Color.AQUA, arrowTip = Location(mine, 5.5, 67.4, 8.5, 90f, 20f))
             val source = object : WorksiteGuidanceSource {
                 override fun participants() = listOf(first, second)
@@ -272,6 +272,11 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
                 verify(exactly = 0) { part.hideFrom(second.uniqueId); part.remove() }
             }
             verify(exactly = 0) { audience.spawnGuidanceDust(any(), any(), any(), any()) }
+            target = target.copy(arrowScale = .62f)
+            repeat(2) { presenter.emitParticles() }
+            parts.size shouldBe 6
+            parts.take(3).forEach { old -> verify(exactly = 1) { old.remove() } }
+            verify { parts[3].transformation = match { it.scale.y == 1.15f * .62f } }
             presenter.clear()
             parts.forEach { part -> verify(exactly = 1) { part.remove() } }
         }

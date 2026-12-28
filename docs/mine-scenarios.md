@@ -1,17 +1,18 @@
 # Mine scenarios
 
-Mine v2 advances one shared ore order through prospecting, mining and loading.
-Incidents interrupt that order; completion resumes the same quota and does not
-create a second payout.
+On Spawn, one shared mining-only order selects one deck, its ore targets and
+its event pool. A late arrival joins the same shift. Finishing an event returns
+the crew to the existing order with its contributions intact. The order pays
+once. Other profiles can still enable prospecting and loading.
+See the [floor rotation and balance](mine-floor-shifts-20261228.md).
 
 ## Supported incidents
 
-The current `MineIncidentScheduler` supports ten player-facing types: the
-seven existing incidents `CAVE_IN`, `GAS_LEAK`, `FLOODING`, `TRACK_DAMAGE`,
-`CRYSTAL_RESONANCE`, `CREATURE_NEST`, `LOST_MINER`, plus `TUNNEL_DRIVE`,
-`RAIL_EXTENSION` and `ORE_WORKSHOP`. `POWER_FAILURE` remains readable in old
-saves and in the enum, but is retired: the scheduler skips it and the manual
-force path rejects it. It is not a current player scenario.
+The Spawn pools include the local incidents below, the physical workings,
+the workshop and the [three expeditions](mine-expeditions.md). Expedition
+entrances and returns stay on the shift floor. Their scenes have separate maps.
+`POWER_FAILURE` remains readable in old saves. The scheduler skips it and the
+manual force path rejects it.
 
 | ID | Player route |
 | --- | --- |
@@ -22,6 +23,8 @@ force path rejects it. It is not a current player scenario.
 | `CRYSTAL_RESONANCE` | Activate the glowing amethyst targets during the interaction window. |
 | `CREATURE_NEST` | Defeat the spawned cave creatures and destroy each glowing nest core. Incident creatures and nests do not drop ordinary loot. |
 | `LOST_MINER` | Find the marked natural-cave entry and click it to enter. Find the miner inside, complete the rescue, and leave through the marked exit. |
+| `FREIGHT_WINCH` | Follow the local controls and pull the rope at the winch on the middle deck. |
+| `DRAINAGE_PUMP` | Operate the pump in the lower service bay. |
 
 The physical incident owners are `MineCaveInIncident`, `MineGasLeakIncident`,
 `MineFloodingIncident`, `MineTrackDamageIncident`, the crystal/creature owners,
@@ -92,13 +95,18 @@ with three slots uses 25, 50 and 75 rather than starting the whole schedule at
 halfway. Bundled mine order pools preserve their existing entries and add the
 three new configured working IDs; a zone may still narrow its pool.
 
-The bundled fallback is
-`src/main/resources/mine/compact-map-points.json`, zone `old_shafts`, world
-`rc_atelier_compact_mine`. Its crusher is `(44.5, 111, 24.5)`. The default
-side-working entrances are `(72.5, 111, 27.5)`, `(72.5, 97, 27.5)` and
-`(72.5, 83, 27.5)`, each with cardinal yaw `-90`. The other fixed stations are
-`ore_input (40.5,111,23.5)`, `ore_furnace (44.5,97,23.5)`,
-`ore_output (40.5,97,23.5)` and `ore_shipping (48.5,97,23.5)`.
+The bundled [compact map](../src/main/resources/mine/compact-map-points.json)
+owns the station coordinates, three entrances and walking routes for zone
+`old_shafts` in `rc_atelier_compact_mine`. The workshop occupies the upper
+deck. The winch and pump use the bays below it.
+
+At the lift exit, the camera, bearing and private farm arrow point along the
+gallery. A miner joining halfway takes the shorter side around the shaft.
+At the doorway the arrow moves below the beam to the rear of the machine.
+The boarding prompt appears within reach of its interaction box. Drivers,
+crew servicing the machine and visitors leaving a finished scene have separate
+targets. To change the layout, walk the bends on all decks and refresh the
+clearance fixture used by `MineGalleryPathTest` from the same world capture.
 
 Administrators capture a player-feet position and cardinal facing with
 `/arcfarms admin point <zone> <kind>`, where `<kind>` is one of

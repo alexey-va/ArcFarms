@@ -1322,6 +1322,7 @@ mine:
     drilling_ark: '<color:#ffc857>Отнесите уголь в котёл</color>'
     dead_factory: '<color:#ffc857>Запустите дробилку</color>'
     take-lift: '<color:#f2fff7>На подъёмнике выберите </color><color:#86dcf1><floor></color>'
+    follow-arrow: '<color:#f2fff7>Идите по стрелке</color>'
     awaiting_event: '<gray>Руда собрана. Готовим задание.</gray>'
     resource_order: '<color:#f2fff7>Добыча · <resource></color>'
     multi_resource_order: '<color:#f2fff7>Добывайте руду по заказу</color>'

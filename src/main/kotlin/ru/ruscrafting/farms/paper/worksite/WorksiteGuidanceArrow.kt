@@ -31,7 +31,7 @@ internal object WorksiteGuidanceArrow {
 
 /** An anchor shared by teammates has a single three-part packet scene and an explicit private audience. */
 internal class WorksiteGuidanceArrows(private val displays: PaperPacketDisplays) {
-    data class Anchor(val at: Location, val color: Color, val range: Float)
+    data class Anchor(val at: Location, val color: Color, val range: Float, val scale: Float = 1.25f)
     private class Arrow(val parts: List<PacketBlockDisplay>, var viewers: Set<UUID> = emptySet()) {
         fun remove() = parts.forEach { it.remove() }
     }
@@ -46,7 +46,7 @@ internal class WorksiteGuidanceArrows(private val displays: PaperPacketDisplays)
             val arrow = active.getOrPut(anchor) {
                 // Keep all three entity IDs while an animal moves or a patch loses its centre cell.
                 val previous = active.keys.asSequence().filter {
-                    it !in desired && it.color == anchor.color && it.range == anchor.range &&
+                    it !in desired && it.color == anchor.color && it.range == anchor.range && it.scale == anchor.scale &&
                         it.at.world === anchor.at.world && it.at.distanceSquared(anchor.at) <= 9.0
                 }.minByOrNull { it.at.distanceSquared(anchor.at) }
                 previous?.let { active.remove(it) }?.also { moving ->
@@ -81,7 +81,7 @@ internal class WorksiteGuidanceArrows(private val displays: PaperPacketDisplays)
         val parts = mutableListOf<PacketBlockDisplay>()
         val block = material(anchor.color).createBlockData()
         try {
-            for (pose in WorksiteGuidanceArrow.parts(1.25f)) {
+            for (pose in WorksiteGuidanceArrow.parts(anchor.scale)) {
                 val part = displays.spawnBlock(anchor.at, block)
                 parts += part
                 part.isVisibleByDefault = false

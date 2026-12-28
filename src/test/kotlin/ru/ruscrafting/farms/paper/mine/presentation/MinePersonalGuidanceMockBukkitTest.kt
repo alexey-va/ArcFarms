@@ -9,10 +9,13 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Color
 import org.bukkit.GameMode
 import org.bukkit.Location
+import org.bukkit.Material
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
+import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.MineShiftFloor
+import ru.ruscrafting.farms.config.ZoneReference
 import ru.ruscrafting.farms.domain.MineIncidentState
 import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.MinePhase
@@ -26,6 +29,8 @@ import ru.ruscrafting.farms.paper.CuboidRegionGateway
 import ru.ruscrafting.farms.paper.mine.MineRuntimeFactory
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
+import ru.ruscrafting.farms.paper.mine.point.galleryTurn
+import ru.ruscrafting.farms.paper.mine.working.MineDriveBoarding
 import ru.ruscrafting.farms.paper.mine.working.WorkingVisit
 import ru.ruscrafting.farms.paper.mine.mineV2Settings
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
@@ -33,6 +38,67 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceTarget
 import java.nio.file.Path
 
 class MinePersonalGuidanceMockBukkitTest : FunSpec({
+    test("arrival, turns and the first reachable rail seat describe the same step without repeating titles") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val world = paper.server.addSimpleWorld("rc_atelier_compact_mine")
+            for (x in 1..4) for (z in 1..2) world.getChunkAt(x, z).load()
+            val landing = Location(world, 28.5, 97.0, 43.5, -90f, 0f)
+            landing.block.getRelative(0, -1, 0).type = Material.STONE
+            landing.block.type = Material.AIR
+            landing.block.getRelative(0, 1, 0).type = Material.AIR
+            val base = mineV2Settings()
+            val settings = base.copy(reference = ZoneReference(world.name, null, CuboidBounds(0, 72, 0, 90, 119, 90)),
+                miningOnly = true, orders = base.orders.map { it.copy(shiftFloor = MineShiftFloor("middle", 91, 103)) })
+            val runtime = MineRuntimeFactory.build(listOf(settings), emptyMap(), 5_000L, CuboidRegionGateway()).single()
+            val gate = MineWorkingPlacement(WorksitePosition(world.name, 72, 96, 27), 3, "middle")
+            val working = MineWorkingState(gate, MineWorkingStage.EXCAVATE)
+            val rail = MineIncidentState(MineIncidentType.RAIL_EXTENSION, 27, working = working)
+            runtime.state = MineShiftState(engineVersion = 2, sequence = 18, phase = MinePhase.INCIDENT,
+                orderId = "ore_run", incident = rail)
+            val lift = mockk<MineLiftAccess>(relaxed = true)
+            every { lift.floors() } returns listOf(MineLiftAccess.FloorSnapshot("middle", landing.y, landing))
+            val travel = MineShiftArrival(lift, mockk(relaxed = true), mockk())
+            val arrival = travel.location(runtime, landing)
+            (arrival.direction.z < -.99) shouldBe true
+            landing.yaw shouldBe -90f
+            val visitor = paper.server.addPlayer("RailMiner").apply { teleport(arrival) }
+            val config = mockk<ArcFarmsConfig>()
+            every { config.useClientLocale } returns false
+            every { config.defaultLocale } returns "ru"
+            val root = Path.of(requireNotNull(System.getProperty("arcfarms.projectDir"))).resolve("src/main/resources")
+            val messages = ArcFarmsLocale(root) { config }
+            val plain = PlainTextComponentSerializer.plainText()
+            val cart = Location(world, 74.5, 97.5, 27.5)
+            val source = MineGuidanceSource(MineRuntimeRegistry(), mockk(), messages, lift = lift,
+                workingTargets = { _, miner -> listOf(MineDriveBoarding.RAIL.target(cart, 270f, 96, miner.eyeLocation)) },
+                workingHint = { _, _, _ -> Component.text("Board") })
+            fun view() = source.view(visitor, runtime)
+            val first = view()
+            first.targets.single().position shouldBe Location(world, 28.5, 97.0, 35.5)
+            plain.serialize(first.subtitle) shouldBe "Идите по стрелке"
+            first.barName shouldBe first.subtitle
+            every { config.defaultLocale } returns "en"
+            plain.serialize(view().subtitle) shouldBe "Follow the arrow"
+            visitor.teleport(Location(world, 46.5, 97.0, 25.5))
+            view().targets.single().position shouldBe Location(world, 51.5, 97.0, 25.5)
+            view().announcementKey shouldBe first.announcementKey
+            visitor.teleport(Location(world, 70.5, 97.0, 28.5))
+            view().targets.single().id shouldBe "working_rail-board"
+            view().announcementKey shouldBe first.announcementKey
+            visitor.teleport(Location(world, 71.5, 97.0, 27.5))
+            plain.serialize(view().subtitle) shouldBe "Board"
+            (view().announcementKey != first.announcementKey) shouldBe true
+            view().targets.single().arrowScale shouldBe .62f
+            runtime.state = runtime.state.copy(incident = rail.copy(working = working.copy(
+                placement = gate.copy(entrance = gate.entrance.copy(x = 12)))))
+            runtime.galleryTurn(landing, cart) shouldBe null
+            runtime.state = runtime.state.copy(phase = MinePhase.EXTRACTION, incident = null,
+                incidentSchedule = listOf(MineIncidentType.RAIL_EXTENSION))
+            travel.location(runtime, landing) shouldBe arrival
+            runtime.galleryTurn(landing.clone().add(0.0, 14.0, 0.0), cart) shouldBe null
+        }
+    }
+
     test("one shared incident routes each miner to the local panel, current station or personal underground step") {
         MockBukkitTestRuntime.open().use { paper ->
             val world = paper.server.addSimpleWorld("world")

@@ -507,8 +507,8 @@ internal class MineWorkingController(
         }
         if (service != null) return railService?.guidance(runtime, player, service) ?: MineDriveCue("preparing")
         if (driver != null) return MineDriveCue("drive-occupied")
-        val key = if (incident.type == MineIncidentType.RAIL_EXTENSION) "rail-board" else "drive-board"
-        return MineDriveCue(key, cart.add(0.0, .7, 0.0))
+        val seat = if (incident.type == MineIncidentType.RAIL_EXTENSION) MineDriveBoarding.RAIL else MineDriveBoarding.DRILL
+        return MineDriveCue(seat.key, cart)
     }
 
     /** A crew member may still be leaving the previous working when the next shift has already started. */
@@ -536,6 +536,9 @@ internal class MineWorkingController(
         val cue = if (participating && isDrive(runtime)) driveCue(runtime, player) else null
         if (cue != null && cue.key != "entry") {
             val at = cue.at ?: return emptyList()
+            MineDriveBoarding.entries.firstOrNull { it.key == cue.key }?.let { seat ->
+                return listOf(seat.target(at, drive.heading(runtime.settings.id), scene.floor, player.eyeLocation))
+            }
             return listOf(WorksiteGuidanceTarget("working_${cue.key}", ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole("working"),
                 at, org.bukkit.Color.fromRGB(255, 183, 65)))
         }

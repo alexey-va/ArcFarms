@@ -1322,6 +1322,7 @@ mine:
     drilling_ark: '<color:#ffc857>Bring coal to the boiler</color>'
     dead_factory: '<color:#ffc857>Start the crusher</color>'
     take-lift: '<color:#f2fff7>Take the lift to </color><color:#86dcf1><floor></color>'
+    follow-arrow: '<color:#f2fff7>Follow the arrow</color>'
     awaiting_event: '<gray>Ore collected. Preparing the next task.</gray>'
     resource_order: '<color:#f2fff7>Mine <resource></color>'
     multi_resource_order: '<color:#f2fff7>Mine the ore listed in the order</color>'

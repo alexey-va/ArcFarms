@@ -16,6 +16,8 @@ import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.floorwork.MineFloorActivities
 import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
+import ru.ruscrafting.farms.paper.mine.point.galleryTurn
+import ru.ruscrafting.farms.paper.mine.working.MineDriveBoarding
 import ru.ruscrafting.farms.paper.mine.working.WorkingVisit
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
@@ -63,7 +65,7 @@ internal class MineGuidanceSource(
         val floor = route.floor?.let { render("mine-lift.floors.${it.id}", player, mapOf("number" to text(route.number))) }
         val active = runtime.state.phase == MinePhase.MINING || runtime.state.phase == MinePhase.INCIDENT
         val direct = runtime.settings.miningOnly
-        val showCount = !direct || active && !route.toLift && !route.returning
+        val showCount = !direct || active && !route.toLift && !route.returning && !route.following
         val resource = resourceSummary(resources, player)
         val cooldownValues = if (runtime.state.phase == MinePhase.COOLDOWN) {
             mapOf("seconds" to text(WorksiteCooldownTimer.remainingSeconds(runtime.state.cooldownEndsAt, clock())))
@@ -75,6 +77,7 @@ internal class MineGuidanceSource(
             route.returnHint != null -> render(route.returnHint, player)
             route.riding && floor != null -> floor
             route.toLift && floor != null -> render("mine.guidance.take-lift", player, mapOf("floor" to floor))
+            route.following -> render("mine.guidance.follow-arrow", player)
             else -> workingHint(runtime, player, clock()) ?: render("mine.guidance.$action", player, resourceValues + cooldownValues)
         }
         val values = resourceValues + cooldownValues + mapOf(
@@ -105,7 +108,7 @@ internal class MineGuidanceSource(
                 if (!route.toLift) add(floor ?: render("route.mine.${runtime.settings.id}", player))
                 add(hint)
                 if (direct || incident != null) bearing(player, route.targets)?.let(::add)
-                if (!route.returning) {
+                if (!route.returning && !route.following) {
                     if (!direct || active) add(render("scoreboard.progress", player, values))
                     addAll(resourceRows(runtime, player))
                 }
@@ -124,6 +127,7 @@ internal class MineGuidanceSource(
         val toLift: Boolean = false,
         val riding: Boolean = false,
         val returnHint: String? = null,
+        val following: Boolean = false,
     ) {
         val returning get() = returnHint != null
     }
@@ -171,6 +175,15 @@ internal class MineGuidanceSource(
             .filter { it.loaded && it.position.world === here.world &&
                 (underground || working || runtime.onShiftFloor(it.position.blockY)) }
             .minWithOrNull(compareBy({ it.position.distanceSquared(here) }, { it.id }))
+        if (next != null && !working && !underground && floorId != null) {
+            val turn = runtime.galleryTurn(here, next.position)
+            if (turn != null) {
+                val target = WorksiteGuidanceTarget("gallery_turn", ObjectiveTargetRole("gallery_turn"),
+                    turn, next.color, arrowTip = turn.clone().add(0.0, 1.25, 0.0),
+                    arrowScale = if (turn.distanceSquared(here) < 3.0 * 3.0) .72f else 1.25f)
+                return Route("gallery:${incident?.type}", listOf(target), floor, index + 1, following = true)
+            }
+        }
         val step = when {
             incident == null -> state.phase.name
             else -> "${incident.type}:${incident.objectiveNonce}:$underground:$working"
@@ -185,7 +198,9 @@ internal class MineGuidanceSource(
             target.copy(color = if (entrance) LIFT_COLOR else target.color,
                 arrowTip = target.arrowTip ?: target.position.clone().add(0.0, height, 0.0))
         }
-        return Route(step, listOfNotNull(marker), floor, index + 1)
+        val approaching = marker?.role == MineDriveBoarding.APPROACH
+        return Route(if (approaching) "gallery:${incident?.type}" else step, listOfNotNull(marker),
+            floor, index + 1, following = approaching)
     }
 
     private fun bearing(player: Player, targets: List<WorksiteGuidanceTarget>): Component? {

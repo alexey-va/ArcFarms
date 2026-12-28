@@ -25,8 +25,10 @@ internal data class WorksiteGuidanceTarget(
     val bright: Boolean = false,
     /** A private arrow replaces the particle column, leaving the interaction point and bearing unchanged. */
     val arrowTip: Location? = null,
+    val arrowScale: Float = 1.25f,
 ) {
     init {
+        require(arrowScale.isFinite() && arrowScale > 0) { "Guidance arrow scale must be positive" }
         require(particleSize > 0f && particleSize.isFinite()) { "Guidance particle size must be positive" }
         require(columnParticles in 1..64) { "Guidance column particle count is invalid" }
         require(columnStep in 0.05..2.0) { "Guidance column step is invalid" }

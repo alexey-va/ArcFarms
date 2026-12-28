@@ -62,8 +62,9 @@ internal class MineDriveRig(private val plugin: Plugin, private val tasks: Works
             // boarding target inside the chassis envelope so repair clicks
             // reach their own markers instead of the carrier interaction.
             it.isPersistent = false
-            it.interactionWidth = if (rail) 1.45f else 2.5f
-            it.interactionHeight = if (rail) 1.35f else 2.1f
+            val boarding = if (rail) MineDriveBoarding.RAIL else MineDriveBoarding.DRILL
+            it.interactionWidth = boarding.width
+            it.interactionHeight = boarding.height
             it.isResponsive = true
             it.persistentDataContainer.set(tag, PersistentDataType.STRING, runtime.settings.id)
             it.persistentDataContainer.set(generationKey, PersistentDataType.STRING, generation)
