@@ -6,6 +6,10 @@ build 277, ARC, ArcCore and PacketEvents. The Mineflayer clients use
 Minecraft 26.3 protocol 777. These tests exercise server behavior and packets.
 They do not render the Minecraft client.
 
+Start the disposable ARC Redis from the workflow on port 6379. In a separate
+terminal, run `REDISCLI_AUTH=e2e-secret sh src/test/e2e/fixtures/arc-chat-glyph-catalog.sh`
+to keep the glyph catalog available to ARC's full runtime profile.
+
 ```bash
 bash ../arc-core/.github/actions/paper-e2e/prepare.sh
 TEST_TIMEOUT=90000 bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright --shared-client plugwrightTest
@@ -44,7 +48,7 @@ Mine and mine-lift E2E scenarios are removed while those mechanics are unfinishe
 The disposable E2E configuration has no mine zones. Production mine code and
 unit/integration coverage are unchanged.
 
-Networking is disabled. Other incident variants and cross-server state are not
+ArcFarms networking is disabled. Other incident variants and cross-server state are not
 covered by this suite. These disposable quotas do not change production rates:
 vault and tokens remain unchanged; the tests assert XP and item rewards in
 their own units without assigning a coin value to either.

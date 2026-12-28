@@ -1,3 +1,8 @@
-enabled: false
+# Only ARC uses this disposable Redis for the full profile's glyph catalog.
+enabled: true
+host: 127.0.0.1
+port: 6379
+username: default
+password: e2e-secret
 server-name: e2e
 main-server: false
