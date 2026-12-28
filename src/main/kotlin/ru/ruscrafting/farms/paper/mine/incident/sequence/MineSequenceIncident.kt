@@ -13,7 +13,9 @@ import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
 import ru.ruscrafting.farms.paper.mine.incident.blockType
 import ru.ruscrafting.farms.paper.mine.incident.orderMineIncidentPositions
+import ru.ruscrafting.farms.paper.mine.incident.incidentHeights
 import ru.ruscrafting.farms.paper.mine.incident.isIncidentSurface
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentTarget
 import ru.ruscrafting.farms.paper.mine.incident.entity.hasMineObjectiveMarkerSpace
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
@@ -40,9 +42,9 @@ internal abstract class MineSequenceIncident(
 
     fun use(runtime: MineRuntime, targetId: String, player: org.bukkit.entity.Player, timingAccepted: Boolean = true): Boolean {
         runtime.state.incident ?: return false
-        if (!active(runtime) || !timingAccepted) return false
+        if (!active(runtime) || !timingAccepted || runtime.shiftFloor != null && !runtime.onShiftFloor(player.location.blockY)) return false
         val target = runtime.state.objective?.targets?.firstOrNull { it.id == targetId } ?: return false
-        if (!actionable(target.position)) return false
+        if (!runtime.isLocalIncidentTarget(type, target.position) || !actionable(target.position)) return false
         val result = incidents.completeTarget(runtime, targetId, player)
         if (result.accepted) player.playSound(player.location, successSound, 0.75f, 1.0f)
         return result.accepted
@@ -85,12 +87,15 @@ internal abstract class MineSequenceIncident(
     private fun candidates(runtime: MineRuntime, required: Int): List<ObjectiveTargetCandidate> =
         orderMineIncidentPositions(
             runtime,
-            (candidateStock?.candidates(runtime, type) ?: index.loadedTargets(runtime.settings.id, anchorRole).take(32))
+            (candidateStock?.candidates(runtime, type) ?: index.loadedTargets(runtime.settings.id, anchorRole, runtime.incidentHeights).take(32))
                 .filter {
+                    val valid = runtime.isLocalIncidentTarget(type, it) &&
                         index.isLiveTarget(runtime.settings.id, it, anchorRole, runtime.railMaterials) &&
                         (!requireStructuralSurface || runtime.isIncidentSurface(it)) &&
                         (!requireDirectClickSpace || hasMineObjectiveMarkerSpace(it)) &&
                         (!isCrystalTarget() || it.blockType()?.name?.endsWith("AMETHYST_CLUSTER") == true)
+                    if (!valid) candidateStock?.discard(runtime, type, it)
+                    valid
                 },
             required * runtime.rules().targetMultiplier * 2,
             type.ordinal.toLong() + 1L,

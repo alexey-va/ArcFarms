@@ -16,15 +16,18 @@ import ru.ruscrafting.farms.domain.FarmCareType
 import ru.ruscrafting.farms.domain.FarmIncidentType
 import ru.ruscrafting.farms.domain.FarmPhase
 import ru.ruscrafting.farms.domain.FarmShiftState
+import ru.ruscrafting.farms.paper.farm.FarmFieldPoiVisibility
 import ru.ruscrafting.farms.paper.farm.incident.pest.FarmPestIncident
 import ru.ruscrafting.farms.paper.fixtures.FarmIncidentScenarioFixture
 import ru.ruscrafting.farms.paper.fixtures.requiredMockBukkitScenario
+import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceArrow
+import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceArrows
 import kotlin.math.abs
 
 class FarmGuidanceArrowTest : FunSpec({
     test("the tip is grounded at its billboard pivot at every scale") {
         for (size in listOf(.5f, 1f, 1.25f)) {
-            val parts = FarmGuidanceArrow.parts(size)
+            val parts = WorksiteGuidanceArrow.parts(size)
             parts.size shouldBe 3
             val corners = parts.flatMap { pose ->
                 buildList {
@@ -43,12 +46,12 @@ class FarmGuidanceArrowTest : FunSpec({
 
     test("two workers share exactly one steady arrow, losing access or finishing retires only their own guides") {
         requiredMockBukkitScenario { FarmIncidentScenarioFixture.open().use { fixture ->
-            val owner = FarmGuidanceArrows(fixture.displays)
+            val owner = WorksiteGuidanceArrows(fixture.displays)
             val first = fixture.paper.addPlayer("Scout").uniqueId
             val second = fixture.paper.addPlayer("Farmer").uniqueId
             val tip = Location(fixture.world, 12.5, 68.0, 12.5)
             val color = Color.fromRGB(0xBE52D6)
-            val anchor = FarmGuidanceArrows.Anchor(tip, color, 1f)
+            val anchor = WorksiteGuidanceArrows.Anchor(tip, color, FarmFieldPoiVisibility.fullField(1f))
             val parts = mutableListOf<PacketBlockDisplay>()
             every { fixture.displays.spawnBlock(any(), any()) } answers {
                 mockk<PacketBlockDisplay>(relaxed = true) { every { isValid } returns true }.also(parts::add)

@@ -76,15 +76,22 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
         return lift?.excludesEvent(org.bukkit.Location(world, position.x + .5, position.y + 1.0, position.z + .5)) != true
     }
 
-    fun targets(zoneId: String, role: MineAnchorRole): Set<WorksitePosition> = collectTargets(zoneId, role, false)
+    fun targets(zoneId: String, role: MineAnchorRole, heights: IntRange? = null): Set<WorksitePosition> =
+        collectTargets(zoneId, role, false, heights)
 
-    fun loadedTargets(zoneId: String, role: MineAnchorRole): Set<WorksitePosition> = collectTargets(zoneId, role, true)
+    fun loadedTargets(zoneId: String, role: MineAnchorRole, heights: IntRange? = null): Set<WorksitePosition> =
+        collectTargets(zoneId, role, true, heights)
 
     /**
      * Snapshot loaded chunk order. A flood pass can pause indefinitely with a full reserve, so it
      * pins only the current chunk and opens the others on demand. A null step yields to the clock.
      */
-    fun incidentTargets(zoneId: String, role: MineAnchorRole, flooding: Boolean = false): Iterator<WorksitePosition?> {
+    fun incidentTargets(
+        zoneId: String,
+        role: MineAnchorRole,
+        flooding: Boolean = false,
+        heights: IntRange? = null,
+    ): Iterator<WorksitePosition?> {
         val roots = targetsByZone[zoneId]?.mapNotNull { (chunk, entries) ->
             if (entries.isEmpty() || Bukkit.getWorld(chunk.world)?.isChunkLoaded(chunk.x, chunk.z) != true) return@mapNotNull null
             chunk to (if (flooding) null else entries.build())
@@ -95,7 +102,7 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
             for ((chunk, snapshot) in roots) {
                 val entries = snapshot ?: targetsByZone[zoneId]?.get(chunk)?.build() ?: continue
                 for ((packed, roles) in entries) {
-                    if (roles and mask != 0) {
+                    if (roles and mask != 0 && (heights == null || packed shr 8 in heights)) {
                         val point = position(chunk, packed)
                         if (allowsEvent(point)) {
                             yield(point)
@@ -133,11 +140,13 @@ internal class MineBlockIndex(private val plugin: Plugin, private val lift: ru.r
         }
     }
 
-    private fun collectTargets(zoneId: String, role: MineAnchorRole, loadedOnly: Boolean): Set<WorksitePosition> = buildSet {
+    private fun collectTargets(
+        zoneId: String, role: MineAnchorRole, loadedOnly: Boolean, heights: IntRange?,
+    ): Set<WorksitePosition> = buildSet {
         val mask = 1 shl role.ordinal
         targetsByZone[zoneId]?.forEach { (chunk, entries) ->
             if (loadedOnly && Bukkit.getWorld(chunk.world)?.isChunkLoaded(chunk.x, chunk.z) != true) return@forEach
-            entries.build().forEach { (packed, roles) -> if (roles and mask != 0) {
+            entries.build().forEach { (packed, roles) -> if (roles and mask != 0 && (heights == null || packed shr 8 in heights)) {
                 val p = position(chunk, packed)
                 if (role == MineAnchorRole.PROSPECT || role == MineAnchorRole.MINEABLE || allowsEvent(p)) add(p)
             } }

@@ -4,6 +4,17 @@ import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.MineOrder
 import ru.ruscrafting.farms.domain.MineResource
 
+/** Height of the work area, including its floor and ceiling. The id also selects the lift stop. */
+data class MineShiftFloor(val id: String, val minY: Int, val maxY: Int) {
+    init {
+        require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,47}")) && minY <= maxY) {
+            "Invalid mine floor $id ($minY..$maxY)"
+        }
+    }
+
+    fun contains(y: Int): Boolean = y in minY..maxY
+}
+
 data class MineOrderSettings(
     val id: String,
     val prospectingRequired: Int,
@@ -15,6 +26,7 @@ data class MineOrderSettings(
     /** Canonical order fields.  Legacy exact-material fields above remain readable. */
     val miningResources: Set<String> = emptySet(),
     val resourceRequirements: Map<String, Int> = emptyMap(),
+    val shiftFloor: MineShiftFloor? = null,
 ) {
     val requestedResources: Set<String> by lazy {
         MineResource.normalizeSet(miningResources + miningMaterials + miningRequirements.keys + resourceRequirements.keys)

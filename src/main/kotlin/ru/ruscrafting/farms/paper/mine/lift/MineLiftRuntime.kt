@@ -414,10 +414,12 @@ internal class MineLiftRuntime(
     /** Read-only configured floor facts for maintenance planning; values come from the loaded settings. */
     override fun excludesEvent(point: Location): Boolean = settings.excludesEvent(point)
 
+    override fun isRiding(playerId: UUID): Boolean = playerId in riders
+
     override fun floors(): List<MineLiftAccess.FloorSnapshot> {
         val config = settings
         val world = Bukkit.getWorld(config.world) ?: return emptyList()
-        return config.floors.map { MineLiftAccess.FloorSnapshot(it.id, it.y, it.exit.location(world)) }
+        return config.floors.map { MineLiftAccess.FloorSnapshot(it.id, it.y, it.exit.location(world), it.panel.location(world)) }
     }
 
     @EventHandler(ignoreCancelled = true)

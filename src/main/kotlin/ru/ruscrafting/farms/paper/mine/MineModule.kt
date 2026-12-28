@@ -1,6 +1,7 @@
 package ru.ruscrafting.farms.paper.mine
 
 import ru.ruscrafting.farms.paper.worksite.captureLoadedChunks
+import ru.ruscrafting.farms.paper.worksite.canReceiveGuidance
 import org.bukkit.Chunk
 import org.bukkit.entity.Player
 import org.bukkit.block.Block
@@ -87,12 +88,16 @@ internal class MineModule(
     private val clock: () -> Long,
     private val veins: ru.ruscrafting.farms.paper.mine.mining.MineVeinController,
     private val pickaxes: MinePickaxeSupply,
+    private val lift: ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess?,
+    private val shiftArrival: ru.ruscrafting.farms.paper.mine.presentation.MineShiftArrival,
 ) : WorksiteModule<MineShiftState>, WorksiteBlockBreakHandler, WorksiteBlockBreakGuard, WorksiteBlockDamageHandler, WorksiteBlockPlaceHandler, ru.ruscrafting.farms.paper.WorksiteBucketFillHandler,
     WorksiteBlockInteractHandler, WorksitePlayerInteractHandler,
     WorksiteMoveHandler, WorksiteEntityInteractHandler, WorksiteEntityDeathHandler, WorksiteEntityDamageHandler, WorksiteFastVisualHandler,
     WorksiteParticipantOwner, WorksiteServiceItemOwner, WorksiteGuidanceHandler, WorksiteTeleportRetention, WorksiteTemporaryBlockOwner,
     ru.ruscrafting.farms.paper.WorksiteMovementGuard, ru.ruscrafting.farms.paper.WorksiteParticipantRecoveryOwner {
     override val kind: ActivityKind = ActivityKind.MINE
+
+    override fun arrival(default: Location): Location = registry.at(default)?.let { shiftArrival.location(it, default) } ?: default
     override val zoneCount: Int get() = registry.size
     val pendingBlockCount: Int get() = recovery.pendingCount
 
@@ -126,13 +131,13 @@ internal class MineModule(
         registry.snapshot().forEach { runtime ->
             tasks.guarded("mine_v2:${runtime.settings.id}") {
                 transitions.apply(runtime, MineShiftEngine.tick(runtime.state, runtime.rules(), now), null)
-                val participants = runtime.region.world.players.filter {
-                    registry.forAudience(it.location) === runtime && access.hasAccess(it, runtime.settings.permission) && !access.isAdminEditing(it)
-                }
-                participants.forEach { pickaxes.ensure(runtime, it) }
+                val nearby = runtime.region.world.players.filter { eligible(runtime, it) }
                 if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.IDLE) {
-                    participants.firstOrNull()?.let { prospecting.autoStart(runtime, it) }
+                    nearby.firstOrNull()?.let { prospecting.autoStart(runtime, it) }
                 }
+                // Visitors on other floors need a route. Only miners on site start jobs or receive supplies.
+                val participants = nearby.filter { onSite(runtime, it) }
+                participants.forEach { pickaxes.ensure(runtime, it) }
                 incidents.tick(runtime, now, participants)
                 extraction.completeMiningOrder(runtime)
                 extraction.reconcile(runtime)
@@ -144,6 +149,14 @@ internal class MineModule(
 
     override fun canAccess(player: Player): Boolean =
         registry.snapshot().any { access.hasAccess(player, it.settings.permission) }
+
+    private fun eligible(runtime: MineRuntime, player: Player): Boolean =
+        player.canReceiveGuidance(access) && !player.isDead && registry.forAudience(player.location) === runtime &&
+            access.hasAccess(player, runtime.settings.permission)
+
+    private fun onSite(runtime: MineRuntime, player: Player): Boolean =
+        runtime.shiftFloor == null || (runtime.onShiftFloor(player.location.blockY) && runtime.region.contains(player.location) &&
+            lift?.isRiding(player.uniqueId) != true)
 
     override fun onBreakHigh(event: BlockBreakEvent): Boolean =
         !access.isAdminEditing(event.player) && (incidents.onBreak(event) || mining.onBreakHigh(event))
@@ -238,8 +251,7 @@ internal class MineModule(
         registry.snapshot().forEach { runtime ->
             if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.MINING &&
                 !incidents.blocksOreSupply(runtime) &&
-                runtime.region.world.players.any { registry.forAudience(it.location) === runtime &&
-                    access.hasAccess(it, runtime.settings.permission) && !access.isAdminEditing(it) }) {
+                runtime.region.world.players.any { eligible(runtime, it) && onSite(runtime, it) }) {
                 tasks.guarded("mine_v2_supply:${runtime.settings.id}") { veins.tick(runtime, clock(), supplyBudget) }
             }
         }
@@ -307,6 +319,7 @@ internal class MineModule(
     }
 
     override fun beforeReload(reason: String) {
+        guidance.clear()
         mining.clear()
         incidents.beforeReload()
         veins.clear()
@@ -317,6 +330,7 @@ internal class MineModule(
     }
 
     override fun cleanup(reason: String) {
+        guidance.clear()
         mining.clear()
         veins.clear()
         worldWarmup.cleanup()

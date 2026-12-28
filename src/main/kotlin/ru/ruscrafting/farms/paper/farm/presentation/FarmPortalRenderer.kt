@@ -15,6 +15,7 @@ import ru.arc.paper.display.PacketDisplayAudienceGroup
 import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.particle.PaperViewerParticles
 import ru.ruscrafting.farms.domain.FarmIncidentType
+import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceArrow
 import kotlin.math.PI
 import kotlin.math.sqrt
 
@@ -69,7 +70,7 @@ internal object FarmPortalRenderer {
         wall(-half + RIM, half - RIM, width - RIM * 2, RIM)
         val scale = minOf(1f, width * .7f, height * .4f)
         val tip = minOf(1.3f, height * .4f)
-        for (pose in FarmGuidanceArrow.parts(scale)) {
+        for (pose in WorksiteGuidanceArrow.parts(scale)) {
             add(Beam(Transformation(Vector3f(pose.translation).add(0f, tip, 0f), pose.leftRotation,
                 pose.scale, pose.rightRotation), Display.Billboard.VERTICAL))
         }

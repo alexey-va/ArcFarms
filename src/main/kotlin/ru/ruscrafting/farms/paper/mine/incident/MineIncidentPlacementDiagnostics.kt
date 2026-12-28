@@ -17,7 +17,8 @@ internal data class MineIncidentPlacementReport(
 
 internal class MineIncidentPlacementDiagnostics(private val index: MineBlockIndex, private val stock: MineIncidentCandidateStock? = null) {
     fun report(runtime: MineRuntime, type: MineIncidentType, required: Int): MineIncidentPlacementReport {
-        return stock?.report(runtime, type, required) ?: MineIncidentPlacementReport(type, required, 0, 0,
+        val candidateMinimum = if (type == MineIncidentType.GAS_LEAK) required * runtime.settings.targetMultiplier else required
+        return stock?.report(runtime, type, candidateMinimum) ?: MineIncidentPlacementReport(type, candidateMinimum, 0, 0,
             mapOf("preparation_pending" to 1))
     }
 

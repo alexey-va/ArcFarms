@@ -21,6 +21,7 @@ import ru.ruscrafting.farms.paper.mine.incident.orderMineIncidentPositions
 import ru.ruscrafting.farms.paper.mine.incident.canFloodFrom
 import ru.ruscrafting.farms.paper.mine.incident.blockType
 import ru.ruscrafting.farms.paper.mine.incident.floodFootprint
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentPosition
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
 import ru.ruscrafting.farms.paper.mine.recovery.MineIncidentBlockJournal
 import java.util.UUID
@@ -68,7 +69,8 @@ internal class MineFloodingIncident(
 
     fun allowsFlow(from: org.bukkit.Location, to: org.bukkit.Location): Boolean {
         val runtime = registry.at(from) ?: return false
-        if (!active(runtime) || from.world !== to.world) return false
+        if (!active(runtime) || from.world !== to.world || !runtime.onShiftFloor(from.blockY) ||
+            !runtime.onShiftFloor(to.blockY)) return false
         val owned = journal.positions(runtime, INCIDENT_ID).toSet()
         return WorksitePosition(from.world.name, from.blockX, from.blockY, from.blockZ) in owned &&
             WorksitePosition(to.world.name, to.blockX, to.blockY, to.blockZ) in owned
@@ -79,7 +81,7 @@ internal class MineFloodingIncident(
         val stock = candidateStock ?: return false
         val available = stock.candidates(runtime, type).filter { position ->
             val valid = runtime.canFloodFrom(position, index)
-            if (!valid) stock.discardFloodCandidate(runtime, position)
+            if (!valid) stock.discard(runtime, type, position)
             valid
         }
         val position = orderMineIncidentPositions(runtime, available, 1, 0xF100DL).firstOrNull() ?: return false
@@ -137,6 +139,13 @@ internal class MineFloodingIncident(
             ?.takeIf { it.status != ObjectiveTargetStatus.COMPLETED } ?: return 0
         // The journal is the exact footprint of this one breach. Never expand it after a scoop.
         val existing = waterPositions(runtime)
+        if (!validLocation(runtime, target.position) || existing.any { !validLocation(runtime, it) }) {
+            journal.restore(runtime, INCIDENT_ID)
+            clearSession(runtime)
+            incidents.abort(runtime)
+            state.log(Level.WARNING, "Mine flood footprint excluded zone=${runtime.settings.id} sequence=${runtime.state.sequence}")
+            return 0
+        }
         if (existing.isNotEmpty()) {
             val session = sessions.getOrPut(key, ::Session)
             session.water = null
@@ -165,7 +174,7 @@ internal class MineFloodingIncident(
             return 0
         }
         val missing = runtime.floodFootprint(target.position).mapIndexedNotNull { ordinal, position ->
-            if (position.blockType() == Material.AIR) ordinal to position else null
+            if (validLocation(runtime, position) && position.blockType() == Material.AIR) ordinal to position else null
         }
         if (missing.isNotEmpty() && pendingPreparations.add(key)) journal.prepareAll(runtime, INCIDENT_ID, missing, Material.WATER).whenComplete { prepared, failure ->
             pendingPreparations.remove(key)
@@ -194,7 +203,7 @@ internal class MineFloodingIncident(
     fun guidancePosition(runtime: MineRuntime): Location? {
         if (!active(runtime)) return null
         val water = sessions[incidentKey(runtime)]?.water ?: return null
-        if (water.blockType() != Material.WATER) return null
+        if (!validLocation(runtime, water) || water.blockType() != Material.WATER) return null
         return Location(runtime.region.world, water.x + 0.5, water.y + 0.5, water.z + 0.5)
     }
 
@@ -205,7 +214,8 @@ internal class MineFloodingIncident(
 
     private fun drainAt(runtime: MineRuntime, clicked: WorksitePosition, player: Player) {
         if (access.isAdminEditing(player) || !access.hasAccess(player, runtime.settings.permission) ||
-            player.gameMode == org.bukkit.GameMode.SPECTATOR || clicked.blockType() != Material.WATER) return
+            player.gameMode == org.bukkit.GameMode.SPECTATOR || !validLocation(runtime, clicked) ||
+            clicked.blockType() != Material.WATER) return
         val target = runtime.state.objective?.targets?.singleOrNull()
             ?.takeIf { it.status != ObjectiveTargetStatus.COMPLETED } ?: return
         val scope = incidentKey(runtime)
@@ -246,15 +256,17 @@ internal class MineFloodingIncident(
         // Every potential flow cell is durable before the first source receives a physics update.
         val positions = journal.positions(runtime, INCIDENT_ID)
         val source = positions.firstOrNull() ?: return
-        positions.drop(1).forEach { point ->
-            Bukkit.getWorld(point.world)?.getBlockAt(point.x, point.y, point.z)?.setType(Material.AIR, false)
-        }
-        Bukkit.getWorld(source.world)?.getBlockAt(source.x, source.y, source.z)?.let { block ->
-            block.setType(Material.AIR, false)
-            block.setType(Material.WATER, true)
-            sessions.getOrPut(incidentKey(runtime), ::Session).water = source
-        }
+        val world = runtime.region.world
+        if (positions.any { !validLocation(runtime, it) || !world.isChunkLoaded(it.x shr 4, it.z shr 4) }) return
+        positions.drop(1).forEach { point -> world.getBlockAt(point.x, point.y, point.z).setType(Material.AIR, false) }
+        val block = world.getBlockAt(source.x, source.y, source.z)
+        block.setType(Material.AIR, false)
+        block.setType(Material.WATER, true)
+        sessions.getOrPut(incidentKey(runtime), ::Session).water = source
     }
+
+    private fun validLocation(runtime: MineRuntime, position: WorksitePosition): Boolean =
+        runtime.isLocalIncidentPosition(position) && index.allowsEvent(position)
 
     private companion object {
         const val INCIDENT_ID = "flooding"

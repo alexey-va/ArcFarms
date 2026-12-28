@@ -11,6 +11,7 @@ import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentTarget
 import ru.ruscrafting.farms.paper.mine.incident.sequence.MineSequenceIncident
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
@@ -44,7 +45,8 @@ internal class MineGasLeakIncident(
             return
         }
         val targets = runtime.state.objective?.targets.orEmpty()
-            .filter { it.status != ru.ruscrafting.farms.domain.worksite.ObjectiveTargetStatus.COMPLETED }
+            .filter { it.status != ru.ruscrafting.farms.domain.worksite.ObjectiveTargetStatus.COMPLETED &&
+                runtime.isLocalIncidentTarget(MineIncidentType.GAS_LEAK, it.position) }
         if (targets.isEmpty()) {
             sessions.remove(runtime.settings.id)
             return
@@ -65,7 +67,7 @@ internal class MineGasLeakIncident(
             Location(runtime.region.world, target.position.x + 0.5, target.position.y + 1.0, target.position.z + 0.5)
         }
         if (hazardDue) viewers.forEach { (player, at) ->
-            if (player.gameMode != GameMode.CREATIVE && points.any { it.distanceSquared(at) <= HAZARD_RADIUS_SQUARED }) {
+            if (runtime.onShiftFloor(at.blockY) && player.gameMode != GameMode.CREATIVE && points.any { it.distanceSquared(at) <= HAZARD_RADIUS_SQUARED }) {
                 player.damage(HIT_DAMAGE)
                 player.addPotionEffect(PotionEffect(PotionEffectType.NAUSEA, NAUSEA_DURATION_TICKS, 0, true, false, true))
             }

@@ -33,7 +33,12 @@ internal object MineDriveMotion {
         forward,
         relativeHeading,
         if (rail && version >= 10) HALF_WIDTH + 1.0 else HALF_WIDTH,
-    )
+    ).let { sweep ->
+        // The extra sleeper-service cutter does not project behind the rig into the old doorway.
+        // The actual chassis is still checked independently against every boundary cell.
+        if (rail && version >= 11) sweep.filterTo(linkedSetOf()) { (s, f) -> f > 1 || abs(s) <= 1 }
+        else sweep
+    }
 
     private fun swept(side: Double, forward: Double, relativeHeading: Float, halfWidth: Double): Set<Pair<Int, Int>> {
         val angle = Math.toRadians(relativeHeading.toDouble())

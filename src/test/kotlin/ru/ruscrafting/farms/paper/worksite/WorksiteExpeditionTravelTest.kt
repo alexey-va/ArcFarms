@@ -29,6 +29,32 @@ class WorksiteExpeditionTravelTest : FunSpec({
         }
     }
 
+    test("a runner stays registered inside the working while the entrance write is pending") {
+        requiredMockBukkitScenario {
+            FarmIncidentScenarioFixture.open().use { scenario ->
+                val player = scenario.paper.addPlayer("RunningMiner")
+                val surface = Location(scenario.world, 12.5, 65.0, 12.5)
+                val inside = surface.clone().add(7.0, 0.0, 0.0)
+                player.teleport(surface)
+                every { scenario.port.runSync(any(), any()) } answers { secondArg<() -> Unit>()(); true }
+                val queued = scenario.deferCompute()
+                val travel = travel(scenario)
+                travel.enterOnFoot(request(player, surface, inside)) { player.location.x in 12.0..40.0 }
+                player.teleport(inside)
+                queued.removeAt(0)()
+                travel.record(player)?.sequence shouldBe 4
+                player.location shouldBe inside
+                travel.quit(player)
+                travel.recover(player)
+                queued.removeAt(0)()
+                player.location shouldBe surface
+                queued.removeAt(0)()
+                travel.retains(player) shouldBe false
+                FarmBurrowReturnRepository(scenario.plugin.dataFolder.toPath(), DIR).load(player.uniqueId) shouldBe null
+            }
+        }
+    }
+
     test("repeated entry is rejected while the first session is retained") {
         requiredMockBukkitScenario {
             FarmIncidentScenarioFixture.open().use { scenario ->

@@ -105,6 +105,7 @@ internal class MineLiftRuntimeManager(
     override fun excludesEvent(point: org.bukkit.Location): Boolean = excludedShafts.any { it.excludesEvent(point) }
 
     override fun floors(): List<MineLiftAccess.FloorSnapshot> = runtimes["main"]?.floors().orEmpty()
+    override fun isRiding(playerId: UUID): Boolean = riderOwners[playerId] == "main"
 
     override fun beginMaintenance(ownerKey: String): Boolean = runtimes["main"]?.beginMaintenance(ownerKey) == true
 

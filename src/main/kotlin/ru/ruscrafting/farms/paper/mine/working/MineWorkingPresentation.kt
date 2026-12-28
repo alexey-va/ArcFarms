@@ -158,8 +158,8 @@ internal class MineWorkingPresentation(
     }
 
     fun reconcileReturn(runtime: MineRuntime, scene: MineWorkingScene, completed: Boolean) {
-        if(!MineDriveLayout.machine(scene.plan.type,scene.plan.placement)) return
-        val target=MineWorkingTarget("return-lift",MineDriveLayout.returnPoint(scene.plan.placement),"return-lift")
+        val point = scene.returnHead() ?: return
+        val target = MineWorkingTarget("return-lift", point, "return-lift")
         returnTargets[runtime.settings.id]=target
         returnMarkers.reconcile("working-return:${runtime.settings.id}",listOf(
             ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionMarkers.Target(target.id,target.position.location(runtime.region.world),

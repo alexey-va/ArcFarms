@@ -109,7 +109,7 @@ internal class ActivityTravelService(
             audience.sendChat(player, MessageKey.TRAVEL_FAILED)
             return
         }
-        val location = Location(world, destination.x, destination.y, destination.z, destination.yaw, destination.pitch)
+        val location = auxiliary.arrival(kind, Location(world, destination.x, destination.y, destination.z, destination.yaw, destination.pitch))
         val lifecycle = tasks.lifecycleToken()
         player.teleportAsync(location).whenComplete { success, failure ->
             if (!access.isOperational()) return@whenComplete
@@ -125,7 +125,7 @@ internal class ActivityTravelService(
                     debug.event(
                         "travel_arrived", "player" to player.name, "activity" to kind,
                         "server" to destination.server, "world" to destination.world,
-                        "x" to destination.x, "y" to destination.y, "z" to destination.z,
+                        "x" to location.x, "y" to location.y, "z" to location.z,
                     )
                     audience.sendActionBar(player, MessageKey.TRAVEL_ARRIVED)
                 }

@@ -86,6 +86,8 @@ internal class MineTransitionCoordinator(
 
     private fun announceIncident(runtime: MineRuntime) {
         val type = runtime.state.incident?.type ?: return
+        // The guidance presenter issues the title for each miner's own approach or work step.
+        if (runtime.settings.miningOnly) return audience.warningBurst(runtime.region)
         val id = type.name.lowercase()
         audience.players(runtime.region).forEach { player ->
             val title = locale?.renderPath("mine.incident-name.$id", player) ?: Component.text(id)

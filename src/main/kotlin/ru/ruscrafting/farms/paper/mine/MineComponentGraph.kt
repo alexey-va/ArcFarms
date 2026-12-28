@@ -67,6 +67,7 @@ internal class MineComponentGraph(
     private val tickets: MineChunkTicket = MineChunkTicketRegistry(plugin),
     creatureNavigation: ru.ruscrafting.farms.paper.mine.incident.creature.MineCreatureNavigation = ru.ruscrafting.farms.paper.mine.incident.creature.PaperMineCreatureNavigation,
     blockDataDecoder: ru.ruscrafting.farms.paper.platform.FarmBlockDataDecoder = ru.ruscrafting.farms.paper.platform.PaperFarmBlockDataDecoder,
+    displays: ru.arc.paper.display.PaperPacketDisplays? = null,
 ) {
     internal val registry = MineRuntimeRegistry()
     val recovery = MineBlockRecoveryController(journal, ports.access, ports.state, ports.tasks, clock)
@@ -162,8 +163,11 @@ internal class MineComponentGraph(
             java.nio.file.Path.of("data/recovery/mine-working-returns")),
         ports.access, ports.state, ports.tasks, clock,
         driveController,
-        { runtime -> lift?.floors()?.filter { it.exit.world === runtime.region.world }?.sortedByDescending { it.y }
-            ?.let { floors -> (floors.getOrNull(1) ?: floors.firstOrNull())?.exit?.clone() } },
+        { runtime, floorId -> lift?.floors()?.firstOrNull {
+            it.id == floorId && it.exit.world === runtime.region.world
+        }?.exit?.takeIf { runtime.region.contains(it) &&
+            ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionPortalPolicy.safeArrival(it)
+        }?.clone() },
         railDriveService,
     )
     private val expeditionWorld = ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionWorld(
@@ -189,6 +193,7 @@ internal class MineComponentGraph(
         registry, caveIn, trackDamage, gasLeak, crystalResonance, flooding, powerFailure, creatureNest, lostMiner, objectiveMarkers,
         incidents, incidentScheduler, incidentJournal, workings, workshop, ports.access, expeditions, candidateStock, floorActivities,
     )
+    private val oreGuidance = ru.ruscrafting.farms.paper.mine.presentation.MineOrderOreGuidance(index)
     val guidance = MineGuidanceSource(
         registry, ports.audience, locale, extraction::guidanceTarget, { extraction.routeFor(it)?.finalIndex ?: 1 }, clock,
         { runtime, player, now -> crystalResonance.hint(runtime, player) ?: floorActivities.guidanceHint(runtime, player) ?: expeditions.guidanceHint(runtime, player, now) ?: if (runtime.state.incident?.type == ru.ruscrafting.farms.domain.MineIncidentType.ORE_WORKSHOP)
@@ -197,7 +202,7 @@ internal class MineComponentGraph(
             floorActivities.guidanceTargets(runtime, player) else if (runtime.state.incident?.type?.let(ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionEngine::supports) == true)
             expeditions.guidanceTargets(runtime, player) else if (runtime.state.incident?.type == ru.ruscrafting.farms.domain.MineIncidentType.ORE_WORKSHOP)
             workshop.guidanceTargets(runtime, player) else workings.guidanceTargets(runtime, player) },
-        expeditions::participants, expeditions::runtimeFor, ru.ruscrafting.farms.paper.mine.presentation.MineOrderOreGuidance(index),
+        expeditions::participants, expeditions::runtimeFor, oreGuidance,
         liveTarget = { runtime, id, role ->
             when (role.value) {
                 "creature" -> creatureNest.guidancePosition(runtime, id)
@@ -205,8 +210,11 @@ internal class MineComponentGraph(
                 else -> null
             }
         },
+        lift = lift,
+        access = ports.access,
+        workingVisit = workings::visit,
     )
-    private val guidancePresenter = WorksiteGuidancePresenter(ports.audience, ports.access, guidance)
+    private val guidancePresenter = WorksiteGuidancePresenter(ports.audience, ports.access, guidance, displays = displays)
     val prospecting = MineProspectingController(
         registry, index, recovery, transitions, ports.access, ports.audience, clock, loading::canStage,
     ) { runtime, player ->
@@ -234,7 +242,8 @@ internal class MineComponentGraph(
     )
     val module = MineModule(
         regions, ports.access, ports.audience, ports.tasks, ports.state, transitions, registry, recovery, index, tickets, worldWarmup, prospecting, mining, loading, extraction, cartScene,
-        incidentSet, guidancePresenter, admin, clock, veins, pickaxes,
+        incidentSet, guidancePresenter, admin, clock, veins, pickaxes, lift,
+        ru.ruscrafting.farms.paper.mine.presentation.MineShiftArrival(lift, oreGuidance, floorActivities),
     )
 
     internal val mutableRuntimeCollectionCount: Int = 1

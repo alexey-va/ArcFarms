@@ -25,8 +25,7 @@ import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityEffects
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityKind
 import ru.ruscrafting.farms.paper.mine.incident.orderMineIncidentPositions
-import ru.ruscrafting.farms.paper.mine.incident.interiorMineIncidentPositions
-import ru.ruscrafting.farms.paper.mine.incident.isIncidentSurface
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentPosition
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
@@ -112,7 +111,8 @@ internal class MineCreatureNestIncident(
         if (identity.kind !in OWNED_KINDS) return false
         event.isCancelled = true
         val runtime = registry.byId(identity.zoneId) ?: return true
-        if (!active(runtime) || runtime.state.sequence != identity.sequence || !runtime.region.contains(event.entity.location)) return true
+        if (!active(runtime) || runtime.state.sequence != identity.sequence ||
+            !runtime.onShiftFloor(event.entity.location.blockY) || !runtime.region.contains(event.entity.location)) return true
         val attacker = (event as? EntityDamageByEntityEvent)?.playerDamager() ?: return true
         if (!access.hasAccess(attacker, runtime.settings.permission)) return true
         when (identity.kind) {
@@ -132,14 +132,15 @@ internal class MineCreatureNestIncident(
         event.drops.clear()
         event.droppedExp = 0
         val killer = event.entity.killer
-        if (killer != null && access.hasAccess(killer, runtime.settings.permission) && runtime.region.contains(event.entity.location)) {
+        if (killer != null && access.hasAccess(killer, runtime.settings.permission) &&
+            runtime.onShiftFloor(event.entity.location.blockY) && runtime.region.contains(event.entity.location)) {
             defeat(runtime, identity.targetId, killer)
         }
         return true
     }
 
     fun reconcileChunk(runtime: MineRuntime, chunk: Chunk): Int {
-        if (!active(runtime)) return 0
+        if (!active(runtime) || incidents.hasExcludedTargets(runtime)) return 0
         val pending = runtime.state.objective?.targets.orEmpty().filter { it.status != ObjectiveTargetStatus.COMPLETED }
         reconcileKind(runtime, chunk, MineIncidentEntityKind.CREATURE, pending.filter { it.role.value == CREATURE_ROLE }
             .associate { it.id to it.position } + broods[key(runtime)]?.points.orEmpty())
@@ -154,7 +155,7 @@ internal class MineCreatureNestIncident(
 
     /** Hot-tick safety net: only missing tracked UUIDs cause an exact loaded objective chunk reconcile. */
     fun reconcileMissing(runtime: MineRuntime): Int {
-        if (!active(runtime)) return 0
+        if (!active(runtime) || incidents.hasExcludedTargets(runtime)) return 0
         val missing = runtime.state.objective?.targets.orEmpty().filter { target ->
             if (target.status == ObjectiveTargetStatus.COMPLETED) return@filter false
             kinds(target.role.value).any { kind -> tracked(runtime, kind)[target.id]?.let(effects::entity) == null }
@@ -169,7 +170,7 @@ internal class MineCreatureNestIncident(
     }
 
     fun tick(runtime: MineRuntime, players: Collection<Player>, now: Long) {
-        if (!active(runtime)) return
+        if (!active(runtime) || incidents.hasExcludedTargets(runtime)) return
         val objective = runtime.state.objective ?: return
         val brood = broods.getOrPut(key(runtime)) { Brood(nextBirth = now + 10_000L) }
         brood.points.keys.removeIf { tracked(runtime, MineIncidentEntityKind.CREATURE)[it]?.let(effects::entity)?.isValid != true }
@@ -178,12 +179,14 @@ internal class MineCreatureNestIncident(
             val nest = objective.targets.firstOrNull { target ->
                 target.role.value == NEST_ROLE && target.status != ObjectiveTargetStatus.COMPLETED &&
                     brood.points.keys.count { it.startsWith("${target.id}_brood_") } < 2 &&
-                    players.any { it.world === runtime.region.world && kotlin.math.abs(it.location.y - target.position.y - 1) <= 3.25 }
+                    runtime.onShiftFloor(target.position.y + 1) &&
+                    players.any { it.world === runtime.region.world && runtime.onShiftFloor(it.location.blockY) &&
+                        kotlin.math.abs(it.location.y - target.position.y - 1) <= 3.25 }
             }
             if (nest != null) {
                 val id = "${nest.id}_brood_${brood.births++}"
                 val point = nest.position.copy(y = nest.position.y + 1)
-                if (runtime.region.world.isChunkLoaded(point.x shr 4, point.z shr 4)) {
+                if (index.allowsEvent(point) && runtime.region.world.isChunkLoaded(point.x shr 4, point.z shr 4)) {
                     brood.points[id] = point
                     val entity = effects.spawn(runtime, MineIncidentEntityKind.CREATURE, id, point)
                     tracked(runtime, MineIncidentEntityKind.CREATURE)[id] = entity
@@ -250,9 +253,13 @@ internal class MineCreatureNestIncident(
             required,
             0xCEEA7L xor runtime.state.incidentCursor.toLong(),
         ).filter { center ->
-            (-2..2).all { dx -> (-2..2).all { dz -> dx * dx + dz * dz > 4 ||
-                index.isLiveTarget(runtime.settings.id, center.copy(x = center.x + dx, z = center.z + dz), MineAnchorRole.NEST, runtime.railMaterials)
+            val creature = center.copy(y = center.y + 1)
+            val valid = runtime.isLocalIncidentPosition(creature) && index.allowsEvent(creature) && (-2..2).all { dx -> (-2..2).all { dz ->
+                dx * dx + dz * dz > 4 || index.isLiveTarget(runtime.settings.id,
+                    center.copy(x = center.x + dx, z = center.z + dz), MineAnchorRole.NEST, runtime.railMaterials)
             } }
+            if (!valid) candidateStock?.discard(runtime, MineIncidentType.CREATURE_NEST, center)
+            valid
         }.take(required)
         return positions.flatMapIndexed { order, position ->
             listOf(

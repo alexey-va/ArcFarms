@@ -17,6 +17,7 @@ import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.domain.FarmPointPosition
 import ru.ruscrafting.farms.paper.ActivityBarKey
 import ru.ruscrafting.farms.paper.FarmRuntime
+import ru.ruscrafting.farms.paper.farm.FarmFieldPoiVisibility
 import ru.ruscrafting.farms.paper.farm.FarmPointProvider
 import ru.ruscrafting.farms.paper.farm.care.FarmCareController
 import ru.ruscrafting.farms.paper.farm.delivery.FarmDeliveryController
@@ -28,6 +29,7 @@ import ru.ruscrafting.farms.paper.farm.placement.FarmSurfacePolicy
 import ru.ruscrafting.farms.paper.toFarmPlotPosition
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
 import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
+import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceArrows
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
 import java.util.UUID
 import kotlin.math.PI
@@ -54,7 +56,7 @@ internal class FarmGuidanceController(
     private val targets = FarmGuidanceTargets(care, delivery, special, points, harvest, pests, frost,
         missingBedThreshold = { settings().missingBedHighlightThreshold })
     private val compass = FarmCompass(access, audience, targets)
-    private val arrows = FarmGuidanceArrows(displays)
+    private val arrows = WorksiteGuidanceArrows(displays)
 
     fun updateCompass(expectedBars: MutableSet<ActivityBarKey>) {
         if (settings().bossbars) compass.update(runtimes(), expectedBars) else compass.clear()
@@ -69,7 +71,7 @@ internal class FarmGuidanceController(
     }
 
     fun emit() {
-        val desired = mutableMapOf<FarmGuidanceArrows.Anchor, MutableSet<UUID>>()
+        val desired = mutableMapOf<WorksiteGuidanceArrows.Anchor, MutableSet<UUID>>()
         for (runtime in runtimes()) tasks.guarded("farm_guidance:${runtime.settings.id}") {
             harvest.clearInactive(runtime)
             val players = audience.players(runtime.region).filter {
@@ -92,7 +94,7 @@ internal class FarmGuidanceController(
                             val tip = guide.at.clone().add(0.0, requireNotNull(guide.arrowHeight), 0.0)
                             tip.yaw = 0f
                             tip.pitch = 0f
-                            val anchor = FarmGuidanceArrows.Anchor(tip, guide.color, runtime.settings.displayViewRange)
+                            val anchor = WorksiteGuidanceArrows.Anchor(tip, guide.color, FarmFieldPoiVisibility.fullField(runtime.settings.displayViewRange))
                             desired.getOrPut(anchor) { mutableSetOf() } += player.uniqueId
                         }
                 }

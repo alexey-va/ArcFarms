@@ -184,6 +184,31 @@ class MineOreWorkshopControllerMockBukkitTest : FunSpec({
         runtime.state.incident!!.working!!.stage shouldBe MineWorkingStage.LOAD
     }
 
+    test("a running crusher never credits inspect mode or a player on the floor below") {
+        val world = paper.server.addSimpleWorld("shift_crusher")
+        val plugin = paper.createSimplePlugin("ShiftCrusher")
+        val runtime = activeRuntime(world, MineWorkingStage.CRUSH)
+        val order = runtime.settings.orders.first().copy(shiftFloor = ru.ruscrafting.farms.config.MineShiftFloor("top", 110, 130))
+        runtime.settings = runtime.settings.copy(miningOnly = true, orders = listOf(order))
+        runtime.state = runtime.state.copy(orderId = order.id)
+        val operator = paper.server.addPlayer("CrusherOperator")
+        val observer = paper.server.addPlayer("OtherFloor")
+        var inspecting = false
+        val controller = controller(plugin, runtime, inspecting = { inspecting && it == operator })
+        controller.reconcile(runtime, now = 1_000L)
+        val drive = roleEntity(world, "crusher_drive")
+        operator.teleport(drive.location.clone().add(0.0, .8, 0.0))
+        controller.onInteractEntity(PlayerInteractEntityEvent(operator, drive, EquipmentSlot.HAND), listOf(runtime)) shouldBe true
+        runtime.state.incident!!.working!!.completed shouldBe setOf(0)
+        inspecting = true
+        observer.teleport(stationPoints(world).getValue("furnace").subtract(0.0, 10.0, 0.0))
+        controller.tick(runtime, listOf(observer), 5_000L)
+        runtime.state.incident!!.working!!.completed shouldBe setOf(0)
+        observer.teleport(stationPoints(world).getValue("furnace"))
+        controller.tick(runtime, listOf(observer), 5_050L)
+        runtime.state.incident!!.working!!.completed shouldBe setOf(0, 1)
+    }
+
     test("one drive click starts a four-second grind and a three-second transfer") {
         val world = paper.server.addSimpleWorld("workshop_crusher")
         val plugin = paper.createSimplePlugin("MineOreWorkshopCrusherTest")
@@ -482,6 +507,7 @@ private fun controller(
     pointSource: () -> Map<String, Location> = { stationPoints(runtime.region.world) },
     nowSource: () -> Long = { 1_000L },
     workCalls: MutableList<MineShiftState> = mutableListOf(),
+    inspecting: (org.bukkit.entity.Player) -> Boolean = { false },
 ): MineOreWorkshopController {
     val incidents = mockk<MineIncidentCoordinator>()
     every { incidents.work(any(), any(), any(), any()) } answers {
@@ -499,6 +525,7 @@ private fun controller(
     }
     val access = mockk<WorksiteAccessPort>(relaxed = true)
     every { access.isAdminEditing(any()) } returns false
+    every { access.isAdminInspecting(any()) } answers { inspecting(firstArg()) }
     every { access.hasAccess(any(), any()) } returns true
     every { access.allowInteraction(any(), any()) } returns true
     val state = mockk<WorksiteStatePort>(relaxed = true)

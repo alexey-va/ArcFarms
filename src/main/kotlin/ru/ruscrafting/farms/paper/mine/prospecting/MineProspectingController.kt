@@ -101,6 +101,7 @@ internal class MineProspectingController(
         val objective = if (rules.miningOnly) null
         else plan(runtime, MineAnchorRole.PROSPECT, "prospecting", rules.prospectingQuota, started.state.sequence)
         transitions.apply(runtime, started.copy(state = started.state.copy(objective = objective)), player)
+        if (rules.miningOnly) return true // The presenter owns personal titles, including late arrivals.
         audience.broadcast(
             listOf(runtime.region),
             MessageKey.MINE_STARTED,

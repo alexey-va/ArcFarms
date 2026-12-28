@@ -3,10 +3,15 @@ package ru.ruscrafting.farms.paper.worksite
 import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
 import org.bukkit.Color
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.entity.Player
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
 import java.util.UUID
+
+internal fun Player.canReceiveGuidance(access: WorksiteAccessPort?): Boolean =
+    isOnline && gameMode != GameMode.SPECTATOR && access?.isAdminEditing(this) != true &&
+        access?.isAdminInspecting(this) != true
 
 internal data class WorksiteGuidanceTarget(
     val id: String,
@@ -18,6 +23,8 @@ internal data class WorksiteGuidanceTarget(
     val columnParticles: Int = 8,
     val columnStep: Double = 0.32,
     val bright: Boolean = false,
+    /** A private arrow replaces the particle column, leaving the interaction point and bearing unchanged. */
+    val arrowTip: Location? = null,
 ) {
     init {
         require(particleSize > 0f && particleSize.isFinite()) { "Guidance particle size must be positive" }
@@ -38,6 +45,8 @@ internal data class WorksiteGuidanceView(
     val sidebarRows: List<Component> = listOf(barName),
     val quietProgress: Boolean = false,
     val screenTitles: Boolean = true,
+    /** A stable, per-viewer navigation step. Counters, moving targets and timing cues stay in the HUD. */
+    val announcementKey: String? = null,
 ) {
     init {
         require(runtimeKey.isNotBlank()) { "Worksite guidance runtime key cannot be blank" }

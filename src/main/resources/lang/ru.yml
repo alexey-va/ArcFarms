@@ -146,6 +146,7 @@ admin:
       near_player: '<red><count> — слишком близко к игроку</red>'
       near_lift: '<red><count> — слишком близко к лифту</red>'
       journalled_block: '<red><count> — блок уже ожидает восстановления</red>'
+      outside_shift_floor: '<red><count> — площадка выходит за границы этажа смены</red>'
       outside_region: '<red><count> — объём выходит за регион шахты</red>'
       missing_stone_or_ore_ceiling: '<red><count> — каменный или рудный потол накрывает меньше 12 из 20 колонн кучи</red>'
       missing_solid_floor: '<red><count> — снизу нет сплошного твёрдого пола</red>'
@@ -158,6 +159,8 @@ admin:
       async_scan_failed: '<red><count> — фоновый поиск завершился с ошибкой; подробности в журнале</red>'
       state_transition_rejected: '<red><count> — состояние смены изменилось до установки завала</red>'
       in_place_implementation_missing: '<red><count> — для события нет реализации прямо в шахте</red>'
+      incident_not_on_shift_floor: '<red><count> — событие недоступно на этаже этой смены</red>'
+      floor_machine_wrong_floor: '<red><count> — механизм находится на другом этаже</red>'
       floor_machine_point_missing: <red><count> — не задана точка механизма</red>
       floor_machine_outside_region: <red><count> — площадка выходит за регион шахты</red>
       floor_machine_chunk_unloaded: <red><count> — чанк площадки не загружен</red>
@@ -1254,9 +1257,10 @@ mine:
   started: "<color:#45c8f5>Шахтная экспедиция</color> <color:#707a76>•</color> <route>"
   order-paused: '<yellow>Продолжите добычу после текущего события или подготовки заказа.</yellow>'
   managed-required: '<yellow>Добывайте ресурсы, указанные в заказе.</yellow>'
-  resource-complete: '<yellow>Этот ресурс уже собран. Отправляйтесь на другой ярус за оставшимися.</yellow>'
+  wrong-floor: '<yellow>Смена на другом этаже. Идите по стрелке к подъёмнику.</yellow>'
+  resource-complete: '<yellow>Этой руды уже достаточно. Добывайте оставшуюся руду по заказу.</yellow>'
   resource-completed: '<color:#55d98b><bold><resource> — собрано</bold></color>'
-  resource-completed-subtitle: '<color:#f2fff7>Отправляйтесь на другой ярус за оставшимися ресурсами</color>'
+  resource-completed-subtitle: '<color:#f2fff7>Продолжайте добычу по заказу</color>'
   pickaxe-required: '<red>Для работы в шахте нужна кирка.</red>'
   service-pickaxe: '<color:#ffc857>Шахтёрская кирка</color>'
   service-track-kit: '<color:#ffc857>Рельсовый ремонтный набор</color>'
@@ -1317,8 +1321,9 @@ mine:
     last_descent: '<color:#ffc857>Зайдите на платформу</color>'
     drilling_ark: '<color:#ffc857>Отнесите уголь в котёл</color>'
     dead_factory: '<color:#ffc857>Запустите дробилку</color>'
-    resource_order: '<color:#f2fff7>Добывайте: <resource></color>'
-    multi_resource_order: '<color:#f2fff7>Соберите ресурсы со всех ярусов</color>'
+    take-lift: '<color:#f2fff7>На подъёмнике выберите </color><color:#86dcf1><floor></color>'
+    resource_order: '<color:#f2fff7>Добыча · <resource></color>'
+    multi_resource_order: '<color:#f2fff7>Добывайте руду по заказу</color>'
     resource-progress: '<gray><resource>:</gray> <white><done>/<total></white>'
     completion_pending: '<gray>Завершение заказа</gray>'
     idle: '<gray>Подготовка выработки — заказ начнётся автоматически</gray>'
@@ -1567,7 +1572,8 @@ mine:
       factory_install: '<color:#f2fff7>Подкатите отливку к прессу и дождитесь рабочего хода</color>'
       complete: '<color:#f2fff7>Экспедиция завершена — выход подсвечен</color>'
   working:
-    return-lift: '<color:#55d98b>ПКМ по голове · вернуться к лифту на втором этаже</color>'
+    return-foot: '<color:#55d98b>Вернитесь ко входу по стрелке</color>'
+    return-lift: '<color:#55d98b>ПКМ по голове · вернуться к подъёмнику</color>'
     closing-warning: '<color:#ffad42>Выработка закрывается через <seconds> сек. Вернитесь ко входу.</color>'
     entry: '<color:#f2fff7>Войдите пешком в отмеченную боковую выработку с этажа <floor></color>'
     preparing: '<color:#b8c8c0>Боковая выработка готовится. Подождите безопасного прохода.</color>'
@@ -1653,7 +1659,7 @@ mine:
       shipping: '<color:#55d98b>Точка отгрузки</color>'
   floorwork:
     winch:
-      travel: '<color:#ffc857>Грузовой портал на среднем ярусе</color>'
+      travel: '<color:#ffc857>Подойдите к грузовой лебёдке</color>'
       hook: "<color:#ffc857>ПКМ по замку на грузе · закрепить стропы</color>"
       rope: '<color:#f2fff7>Встаньте у медной дорожки · ПКМ по рукояти</color>'
       pull: <color:#ffc857>Отступайте по медной дорожке · натяжение <percent>%</color>
@@ -1662,7 +1668,7 @@ mine:
       unload: "<color:#55d98b>ПКМ по ящику в конце роликов · принять груз</color>"
       busy: "<color:#f2fff7>Другой шахтёр управляет грузовым порталом</color>"
     pump:
-      travel: "<color:#45c8f5>Спуститесь к водоотливной станции на нижнем ярусе</color>"
+      travel: '<color:#45c8f5>Подойдите к насосу</color>'
       pipe: <color:#45c8f5>ПКМ по медному патрубку на подставке</color>
       socket: <color:#f2fff7>Поднесите патрубок к разрыву трубы · ПКМ</color>
       handle: "<color:#f2fff7>Встаньте на дорожку перед насосом · ПКМ по рукояти</color>"
@@ -1864,7 +1870,7 @@ phase:
 
 dialog:
   expedition:
-    idle: '<color:#e8dfd2>Добывайте руду по заказу. Во время смены может открыться </color><color:#86dcf1>экспедиция</color>.'
+    idle: '<color:#e8dfd2>Вся смена на одном этаже. Добывайте руду из заказа. Во время события </color><color:#86dcf1>идите к стрелке.</color>'
     preparing: '<color:#e8dfd2>Экспедиция «<name>»</color> <color:#f4d87a>· портал готовится</color>'
     ready: '<color:#e8dfd2>Экспедиция «<name>»</color> <color:#9bd48d>· портал открыт</color>'
     travel: 'К порталу'

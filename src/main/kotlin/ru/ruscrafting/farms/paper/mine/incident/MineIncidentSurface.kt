@@ -4,11 +4,25 @@ import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.block.BlockFace
+import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
 import kotlin.math.abs
+
+internal val MineRuntime.incidentHeights: IntRange?
+    get() = shiftFloor?.let { it.minY..it.maxY }
+
+internal fun MineRuntime.isLocalIncidentPosition(position: WorksitePosition): Boolean =
+    position.world == region.world.name && onShiftFloor(position.y)
+
+internal fun MineRuntime.isLocalIncidentTarget(type: MineIncidentType, position: WorksitePosition): Boolean =
+    isLocalIncidentPosition(position) && when (type) {
+        MineIncidentType.GAS_LEAK, MineIncidentType.LOST_MINER ->
+            onShiftFloor(position.y + 1)
+        else -> true
+    }
 
 /** Keeps generated incident scenes on the mine's structural stone and ores, never on authored decor. */
 internal fun MineRuntime.isIncidentSurface(position: WorksitePosition): Boolean =
@@ -20,7 +34,8 @@ internal fun WorksitePosition.blockType(): Material? = Bukkit.getWorld(world)
     ?.type
 
 internal fun MineRuntime.canFloodFrom(anchor: WorksitePosition, index: MineBlockIndex): Boolean {
-    if (!index.isLiveTarget(settings.id, anchor, MineAnchorRole.NEST, railMaterials) || !isIncidentSurface(anchor)) return false
+    if (!isLocalIncidentPosition(anchor) || !index.isLiveTarget(settings.id, anchor, MineAnchorRole.NEST, railMaterials) ||
+        !isIncidentSurface(anchor)) return false
     val cells = floodFootprint(anchor)
     return cells.size >= 20 && cells.all { index.allowsEvent(it) && it.blockType() == Material.AIR }
 }
@@ -32,7 +47,9 @@ private const val FLOOD_WIDTH = FLOOD_RADIUS * 2 + 1
 /** A bounded lake that starts at an exposed wall breach and follows the actual walkable stone floor. */
 internal fun MineRuntime.floodFootprint(anchor: WorksitePosition, limit: Int = 30): List<WorksitePosition> {
     require(limit in 1..64) { "Flood footprint limit is invalid" }
-    val world = Bukkit.getWorld(anchor.world) ?: return emptyList()
+    if (!isLocalIncidentPosition(anchor)) return emptyList()
+    val world = region.world
+    if (!world.isChunkLoaded(anchor.x shr 4, anchor.z shr 4)) return emptyList()
     // Prefer a wall opening. Old floor indexes use the air block above the anchor.
     var originX = anchor.x
     var originY = anchor.y + 1
@@ -40,7 +57,7 @@ internal fun MineRuntime.floodFootprint(anchor: WorksitePosition, limit: Int = 3
     for (face in FLOOD_DIRECTIONS) {
         val x = anchor.x + face.modX
         val z = anchor.z + face.modZ
-        if (!world.isChunkLoaded(x shr 4, z shr 4)) continue
+        if (anchor.y <= world.minHeight || !world.isChunkLoaded(x shr 4, z shr 4)) continue
         val type = world.getBlockAt(x, anchor.y, z).type
         if ((type == Material.AIR || type == Material.WATER) && world.getBlockAt(x, anchor.y - 1, z).type.isSolid) {
             originX = x
@@ -49,6 +66,8 @@ internal fun MineRuntime.floodFootprint(anchor: WorksitePosition, limit: Int = 3
             break
         }
     }
+
+    if (!onShiftFloor(originY) || originY !in (world.minHeight + 1) until world.maxHeight) return emptyList()
 
     // Queue relative cells once. Every reachable cell is within this fixed grid.
     val queue = IntArray(FLOOD_WIDTH * FLOOD_WIDTH)

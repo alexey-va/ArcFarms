@@ -69,6 +69,7 @@ internal class MineVersionedModule(
     rewardGrants: WorksiteRewardGrantService? = null,
     lift: MineLiftAccess? = null,
     points: ru.ruscrafting.farms.paper.mine.point.MinePointService? = null,
+    displays: ru.arc.paper.display.PaperPacketDisplays? = null,
 ) : WorksiteModule<MineShiftState>, WorksiteBlockBreakHandler, WorksiteBlockBreakGuard, WorksiteBlockDamageHandler, WorksiteBlockPlaceHandler, ru.ruscrafting.farms.paper.WorksiteBucketFillHandler,
     WorksiteBlockInteractHandler, WorksitePlayerInteractHandler,
     WorksiteMoveHandler, WorksiteGuidanceHandler, WorksiteFastVisualHandler, WorksiteServiceItemOwner,
@@ -82,6 +83,7 @@ internal class MineVersionedModule(
             rewardGrants = rewardGrants,
             lift = lift,
             points = points,
+            displays = displays,
         ).module
     } else {
         MineController(
@@ -157,6 +159,7 @@ internal class MineVersionedModule(
     override fun tick(now: Long) = delegate.tick(now)
     override fun isAvailable(): Boolean = delegate.isAvailable()
     override fun canAccess(player: Player): Boolean = delegate.canAccess(player)
+    override fun arrival(default: Location): Location = delegate.arrival(default)
     override fun activateLoadedState() = delegate.activateLoadedState()
     override fun reconcileChunk(chunk: Chunk) = delegate.reconcileChunk(chunk)
     fun onEntitiesLoad(chunk: Chunk, entities: List<org.bukkit.entity.Entity>) {

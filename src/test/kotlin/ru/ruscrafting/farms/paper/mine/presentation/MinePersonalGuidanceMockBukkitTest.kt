@@ -1,0 +1,157 @@
+package ru.ruscrafting.farms.paper.mine.presentation
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Color
+import org.bukkit.GameMode
+import org.bukkit.Location
+import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.ruscrafting.farms.config.ArcFarmsConfig
+import ru.ruscrafting.farms.config.ArcFarmsLocale
+import ru.ruscrafting.farms.config.MineShiftFloor
+import ru.ruscrafting.farms.domain.MineIncidentState
+import ru.ruscrafting.farms.domain.MineIncidentType
+import ru.ruscrafting.farms.domain.MinePhase
+import ru.ruscrafting.farms.domain.MineShiftState
+import ru.ruscrafting.farms.domain.MineWorkingPlacement
+import ru.ruscrafting.farms.domain.MineWorkingStage
+import ru.ruscrafting.farms.domain.MineWorkingState
+import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
+import ru.ruscrafting.farms.domain.worksite.WorksitePosition
+import ru.ruscrafting.farms.paper.CuboidRegionGateway
+import ru.ruscrafting.farms.paper.mine.MineRuntimeFactory
+import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
+import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
+import ru.ruscrafting.farms.paper.mine.working.WorkingVisit
+import ru.ruscrafting.farms.paper.mine.mineV2Settings
+import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
+import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceTarget
+import java.nio.file.Path
+
+class MinePersonalGuidanceMockBukkitTest : FunSpec({
+    test("one shared incident routes each miner to the local panel, current station or personal underground step") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val world = paper.server.addSimpleWorld("world")
+            world.getChunkAt(0, 0).load()
+            val above = paper.server.addPlayer("UpperMiner").apply { teleport(Location(world, 5.5, 80.0, 5.5)) }
+            val here = paper.server.addPlayer("MiddleMiner").apply { teleport(Location(world, 5.5, 64.0, 5.5)) }
+            val below = paper.server.addPlayer("LowerMiner").apply { teleport(Location(world, 5.5, 52.0, 5.5)) }
+            val base = mineV2Settings()
+            val settings = base.copy(miningOnly = true, orders = base.orders.map {
+                it.copy(shiftFloor = MineShiftFloor("middle", 58, 71), resourceRequirements = mapOf("IRON" to 2))
+            })
+            val runtime = MineRuntimeFactory.build(listOf(settings), emptyMap(), 5_000L, CuboidRegionGateway()).single()
+            val registry = MineRuntimeRegistry().apply { replace(listOf(runtime)) }
+            runtime.state = MineShiftState(engineVersion = 2, sequence = 4, phase = MinePhase.INCIDENT, orderId = "ore_run",
+                incident = MineIncidentState(MineIncidentType.FREIGHT_WINCH, required = 4, objectiveNonce = 12))
+            fun stop(id: String, y: Double) = MineLiftAccess.FloorSnapshot(id, y, Location(world, 2.5, y, 4.5),
+                panel = Location(world, 3.5, y, 2.5))
+            val stops = listOf(stop("upper", 80.0), stop("middle", 64.0), stop("bottom", 52.0))
+            val lift = mockk<MineLiftAccess>()
+            every { lift.floors() } returns stops
+            every { lift.isRiding(any()) } returns false
+            val access = mockk<WorksiteAccessPort>(relaxed = true)
+            every { access.hasAccess(any(), any()) } returns true
+            val root = Path.of(requireNotNull(System.getProperty("arcfarms.projectDir"))).resolve("src/main/resources")
+            val config = mockk<ArcFarmsConfig>()
+            every { config.useClientLocale } returns false
+            every { config.defaultLocale } returns "ru"
+            val messages = ArcFarmsLocale(root) { config }
+            val plain = PlainTextComponentSerializer.plainText()
+            val station = WorksiteGuidanceTarget("crank", ObjectiveTargetRole("winch"), Location(world, 8.5, 64.0, 5.5), Color.YELLOW)
+            var insideExpedition = false
+            var insideWorking = false
+            var exit: WorkingVisit.Exit? = null
+            val source = MineGuidanceSource(registry, mockk(), messages, lift = lift, access = access,
+                expeditionRuntime = { if (insideExpedition && it == above) runtime else null },
+                workingVisit = { _, player -> if (insideWorking && player == above) exit ?: WorkingVisit.Active else null },
+                workingHint = { mine, _, _ -> mine.state.incident?.let { Component.text("Turn the crank") } },
+                workingTargets = { _, player ->
+                    if (player == above && (insideWorking || insideExpedition)) listOf(station.copy(
+                        id = "scene", position = Location(world, 6.5, 80.0, 6.5)))
+                    else listOf(station, station.copy(id = "further", position = Location(world, 12.5, 64.0, 5.5)))
+                })
+            val incoming = requireNotNull(source.view(above.uniqueId))
+            incoming.screenTitles shouldBe true
+            plain.serialize(incoming.subtitle) shouldBe "На подъёмнике выберите 2 · Зелёные глубины"
+            every { config.defaultLocale } returns "en"
+            plain.serialize(requireNotNull(source.view(above.uniqueId)).subtitle) shouldBe "Take the lift to 2 · Lush depths"
+            every { config.defaultLocale } returns "ru"
+            incoming.targets.single().position shouldBe stops.first().panel
+            incoming.targets.single().arrowTip shouldBe Location(world, 3.5, 82.7, 3.25)
+            incoming.targets shouldBe source.particleTargets(above)
+            source.particleTargets(below).single().position shouldBe stops.last().panel
+            every { lift.isRiding(above.uniqueId) } returns true
+            val riding = requireNotNull(source.view(above.uniqueId))
+            riding.targets shouldBe emptyList()
+            riding.screenTitles shouldBe false
+            plain.serialize(riding.subtitle) shouldBe "2 · Зелёные глубины"
+            every { lift.isRiding(above.uniqueId) } returns false
+            val onSite = requireNotNull(source.view(here.uniqueId))
+            onSite.targets.single().id shouldBe "crank"
+            onSite.targets.single().arrowTip shouldBe Location(world, 8.5, 65.8, 5.5)
+            plain.serialize(onSite.subtitle) shouldBe "Turn the crank"
+            (onSite.announcementKey != incoming.announcementKey) shouldBe true
+            below.teleport(here.location)
+            source.particleTargets(below) shouldBe onSite.targets
+            fun checkExcluded() {
+                source.participants().contains(below) shouldBe false
+                source.view(below.uniqueId) shouldBe null
+                source.particleTargets(below) shouldBe emptyList()
+            }
+            below.gameMode = GameMode.SPECTATOR
+            checkExcluded()
+            below.gameMode = GameMode.SURVIVAL
+            every { access.isAdminEditing(below) } returns true
+            checkExcluded()
+            every { access.isAdminEditing(below) } returns false
+            every { access.isAdminInspecting(below) } returns true
+            checkExcluded()
+            every { access.isAdminInspecting(below) } returns false
+            every { access.hasAccess(below, any()) } returns false
+            checkExcluded()
+
+            runtime.state = runtime.state.copy(incident = MineIncidentState(MineIncidentType.DEAD_FACTORY, required = 3))
+            insideExpedition = true
+            source.particleTargets(above).single().id shouldBe "scene"
+            insideExpedition = false
+            source.particleTargets(above).single().position shouldBe stops.first().panel
+            val working = MineWorkingState(MineWorkingPlacement(WorksitePosition("world", 8, 63, 5), 1, "middle"),
+                MineWorkingStage.EXCAVATE)
+            runtime.state = runtime.state.copy(incident = MineIncidentState(MineIncidentType.TUNNEL_DRIVE, required = 3, working = working))
+            insideWorking = true
+            source.particleTargets(above).single().id shouldBe "scene"
+            runtime.state = runtime.state.copy(phase = MinePhase.MINING, incident = null)
+            exit = WorkingVisit.Exit(above.location.clone().add(4.0, 0.0, 0.0), viaHead = true)
+            val returning = requireNotNull(source.view(above.uniqueId))
+            returning.targets.single().position shouldBe exit.at
+            returning.subtitle shouldBe messages.renderPath("mine.working.return-lift", above)
+            returning.barName shouldBe returning.subtitle
+            returning.sidebarRows.size shouldBe 3
+            exit = exit.copy(viaHead = false)
+            requireNotNull(source.view(above.uniqueId)).subtitle shouldBe messages.renderPath("mine.working.return-foot", above)
+            plain.serialize(requireNotNull(source.view(here.uniqueId)).subtitle) shouldBe "Добыча · Железо"
+            insideWorking = false
+            source.particleTargets(above).single().position shouldBe stops.first().panel
+
+            runtime.state = runtime.state.copy(phase = MinePhase.EXTRACTION,
+                incidentSchedule = listOf(MineIncidentType.FREIGHT_WINCH), incidentCursor = 0)
+            source.particleTargets(above).single().position shouldBe stops.first().panel
+            runtime.state = runtime.state.copy(incidentCursor = 1)
+            source.particleTargets(above) shouldBe emptyList()
+
+            for (phase in listOf(MinePhase.EXTRACTION, MinePhase.COOLDOWN, MinePhase.IDLE)) {
+                runtime.state = runtime.state.copy(phase = phase, incident = null)
+                val view = requireNotNull(source.view(here.uniqueId))
+                view.screenTitles shouldBe false
+                view.targets shouldBe emptyList()
+                view.barName shouldBe view.subtitle
+                view.sidebarRows.size shouldBe 2
+            }
+        }
+    }
+})

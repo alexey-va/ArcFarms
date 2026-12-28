@@ -1135,6 +1135,16 @@ data class MineZoneSettings(
             }
         }) { "Basic mine $id orders must request available mining resources" }
         require(engineVersion == 1 || orders.isNotEmpty()) { "Mine V2 zone $id has no orders" }
+        val floors = orders.mapNotNull { it.shiftFloor }.distinct().sortedBy { it.minY }
+        if (floors.isNotEmpty()) {
+            require(engineVersion == 2 && miningOnly && orders.all { it.shiftFloor != null }) {
+                "Mine $id requires a floor on every mining-only V2 order"
+            }
+            require(floors.distinctBy { it.id }.size == floors.size &&
+                floors.zipWithNext().all { (lower, upper) -> lower.maxY < upper.minY }) {
+                "Mine $id has conflicting or overlapping shift floors"
+            }
+        }
         require(orders.all { it.incidentTypes.size >= incidentCountMax }) {
             "Mine zone $id order has fewer incidents than incident-count-max"
         }
@@ -2539,6 +2549,10 @@ class ArcFarmsConfig private constructor(
                 val engineVersion = section.int("engine-version", 1).checked("mine engine-version", 1, 2)
                 val incidentCountMin = section.int("incident-count-min", 3).checked("mine incident-count-min", 1, 5)
                 val incidentCountMax = section.int("incident-count-max", 5).checked("mine incident-count-max", 1, 5)
+                val floors = section.keys("shift-floors").associateWith { floorId ->
+                    val floor = section.section("shift-floors.$floorId")
+                    MineShiftFloor(floorId, floor.int("min-y"), floor.int("max-y"))
+                }
                 val orders = section.keys("orders").sorted().map { orderId ->
                     validateId(orderId, "mine order")
                     val order = section.section("orders.$orderId")
@@ -2563,6 +2577,10 @@ class ArcFarmsConfig private constructor(
                     }
                     MineOrderSettings(
                         id = orderId,
+                        shiftFloor = if (floors.isEmpty()) null else {
+                            val floorId = order.string("floor")
+                            requireNotNull(floors[floorId]) { "Unknown mine floor '$floorId' in $id/$orderId" }
+                        },
                         miningMaterials = miningMaterials,
                         miningRequirements = miningRequirements,
                         miningResources = miningResources,

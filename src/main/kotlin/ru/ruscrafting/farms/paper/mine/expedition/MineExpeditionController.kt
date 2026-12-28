@@ -70,6 +70,7 @@ internal class MineExpeditionController(
 
     private fun entrances(runtime: MineRuntime) = surfacePoint(runtime)?.let {
         MineExpeditionPortalPolicy.entrances(it, runtime.region, lift?.floors().orEmpty())
+            .filter { gate -> runtime.onShiftFloor(gate.at.blockY) }
     }.orEmpty()
 
     private fun nearestGate(runtime: MineRuntime, origin: Location) =
@@ -110,7 +111,7 @@ internal class MineExpeditionController(
         }
     }
 
-    fun configured(runtime: MineRuntime): Boolean = surfacePoint(runtime) != null
+    fun configured(runtime: MineRuntime): Boolean = entrances(runtime).isNotEmpty()
     fun available(type: MineIncidentType): Boolean = world.available(type)
 
     fun start(runtime: MineRuntime, type: MineIncidentType, now: Long): Boolean {

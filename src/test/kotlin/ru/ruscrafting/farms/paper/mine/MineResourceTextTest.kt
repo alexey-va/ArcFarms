@@ -39,6 +39,6 @@ class MineResourceTextTest : FunSpec({
         plain.serialize(locale.render(MessageKey.MINE_RESOURCE_COMPLETED, player, mapOf("resource" to resource))) shouldBe
             "Железо — собрано"
         plain.serialize(locale.render(MessageKey.MINE_RESOURCE_COMPLETED_SUBTITLE, player)) shouldBe
-            "Отправляйтесь на другой ярус за оставшимися ресурсами"
+            "Продолжайте добычу по заказу"
     }
 })

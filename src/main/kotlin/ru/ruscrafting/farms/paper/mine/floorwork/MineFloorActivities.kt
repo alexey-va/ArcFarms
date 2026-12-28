@@ -2,7 +2,6 @@ package ru.ruscrafting.farms.paper.mine.floorwork
 
 import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
-import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.NamespacedKey
 import org.bukkit.Particle
@@ -23,6 +22,7 @@ import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentPlacementReport
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
+import ru.ruscrafting.farms.paper.worksite.canReceiveGuidance
 import ru.ruscrafting.farms.paper.worksite.WorksiteCarryable
 import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceTarget
 import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
@@ -338,18 +338,19 @@ internal class MineFloorActivities(
         current != null && it.type == current.type && it.sequence == runtime.state.sequence && it.nonce == current.objectiveNonce
     }
 
-    private fun anchor(runtime: MineRuntime, type: MineIncidentType): Location? = points(runtime, point(type))?.takeIf {
+    internal fun anchor(runtime: MineRuntime, type: MineIncidentType): Location? = points(runtime, point(type))?.takeIf {
         it.world === runtime.region.world && runtime.region.contains(it)
     }
 
     private fun usable(runtime: MineRuntime, player: Player, anchor: Location, radius: Double): Boolean =
-        player.isOnline && !player.isDead && player.gameMode != GameMode.SPECTATOR && !access.isAdminEditing(player) &&
+        player.canReceiveGuidance(access) && !player.isDead && runtime.onShiftFloor(player.location.blockY) &&
             access.hasAccess(player, runtime.settings.permission) && runtime.region.contains(player.location) &&
             player.world === anchor.world && abs(player.location.y - anchor.y) < 2 &&
             player.location.distanceSquared(anchor) <= radius * radius
 
     private fun placementFailure(runtime: MineRuntime, type: MineIncidentType): String? {
         val at = anchor(runtime, type) ?: return "floor_machine_point_missing"
+        if (!runtime.onShiftFloor(at.blockY)) return "floor_machine_wrong_floor"
         val bounds = MineFloorActivityGeometry.bounds(type)
         val corners = listOf(bounds.minX, bounds.maxX).flatMap { x ->
             listOf(bounds.minZ, bounds.maxZ).map { z -> MineFloorActivityScene.at(at, Vector3f(x, 0f, z)) }

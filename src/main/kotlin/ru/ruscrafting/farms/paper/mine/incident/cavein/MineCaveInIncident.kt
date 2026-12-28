@@ -8,6 +8,7 @@ import org.bukkit.entity.Player
 import org.bukkit.event.block.BlockBreakEvent
 import ru.ruscrafting.farms.config.MessageKey
 import ru.ruscrafting.farms.config.CuboidBounds
+import ru.ruscrafting.farms.config.MineShiftFloor
 import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.MinePhase
 import ru.ruscrafting.farms.domain.placement.WorksitePlacementPlanner
@@ -17,11 +18,14 @@ import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetCandidate
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetStatus
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
+import ru.ruscrafting.farms.paper.ActivityRegion
 import ru.ruscrafting.farms.paper.MaterialRules
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentPlacementReport
+import ru.ruscrafting.farms.paper.mine.incident.incidentHeights
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentPosition
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityEffects
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityKind
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
@@ -65,28 +69,47 @@ internal class MineCaveInIncident(
     private val loggedBlockedTargets = mutableSetOf<String>()
 
     private val reserves = mutableMapOf<String, Pair<Footprint, SearchResult>>()
+    private val scopes = mutableMapOf<String, SearchScope>()
+
+    private fun scope(runtime: MineRuntime): SearchScope {
+        val zoneId = runtime.settings.id
+        return scopes[zoneId]?.takeIf { it.current(runtime) } ?: run {
+            cancelPending(zoneId)
+            placementFailures.remove(zoneId)
+            placementReports.remove(zoneId)
+            retryAfter.remove(zoneId)
+            SearchScope(runtime, runtime.region, runtime.state.sequence, runtime.shiftFloor).also { scopes[zoneId] = it }
+        }
+    }
 
     fun prewarm(runtime: MineRuntime, now: Long) {
-        if (runtime.state.incident != null || runtime.state.phase == MinePhase.IDLE || reserves.containsKey(runtime.settings.id)) return
+        scope(runtime)
+        if (runtime.state.incident != null || runtime.state.phase in setOf(MinePhase.IDLE, MinePhase.COOLDOWN) ||
+            reserves.containsKey(runtime.settings.id)) return
         search(runtime, now)
     }
 
     fun start(runtime: MineRuntime, now: Long): Boolean {
+        scope(runtime)
         val (footprint, report) = reserves.remove(runtime.settings.id) ?: return false
-        if (rubbleIssue(runtime, footprint) != null) return false
+        val issue = rubbleIssue(runtime, footprint)
+        if (issue != null) {
+            rejectSearch(runtime, now, report.copy(rejected = mapOf(issue to 1)))
+            return false
+        }
         return beginIncident(runtime, footprint, report, now)
     }
 
     private fun search(runtime: MineRuntime, now: Long): Boolean {
         val zoneId = runtime.settings.id
         pendingSearches[zoneId]?.let { pending ->
-            if (pending.sequence == runtime.state.sequence) return true
+            if (pending.scope.current(runtime)) return true
             pendingSearches.remove(zoneId, pending)
         }
         if (now < retryAfter.getOrDefault(zoneId, 0L)) return false
 
         val world = runtime.region.world
-        val indexedAnchors = index.targets(zoneId, MineAnchorRole.NEST)
+        val indexedAnchors = index.targets(zoneId, MineAnchorRole.NEST, runtime.incidentHeights)
         // MineWorldWarmup owns bounded full-region retention. Until it reaches this zone,
         // never submit a cold all-index snapshot: the async scanner can only inspect loaded chunks.
         val anchors = indexedAnchors.filter { world.isChunkLoaded(it.x shr 4, it.z shr 4) }
@@ -106,13 +129,13 @@ internal class MineCaveInIncident(
         }
         val search = PendingSearch(
             runtime = runtime,
-            sequence = runtime.state.sequence,
+            scope = scope(runtime),
             requestedAt = now,
             anchors = anchors,
             bounds = runtime.region.bounds,
             caveCeilingMaterials = runtime.caveCeilingMaterials.toSet(),
             participants = world.players.asSequence()
-                .filter { runtime.region.contains(it.location) }
+                .filter { runtime.onShiftFloor(it.location.blockY) && runtime.region.contains(it.location) }
                 .map { ParticipantPoint(it.location.x, it.location.y, it.location.z) }
                 .toList(),
             liftPoints = lift?.floors().orEmpty().mapNotNull { floor ->
@@ -168,15 +191,19 @@ internal class MineCaveInIncident(
         return true
     }
 
-    fun placementFailure(zoneId: String): String? = placementFailures[zoneId]
+    fun placementFailure(runtime: MineRuntime): String? {
+        scope(runtime)
+        return placementFailures[runtime.settings.id]
+    }
 
     fun diagnostics(runtime: MineRuntime): MineIncidentPlacementReport {
+        scope(runtime)
         placementReports[runtime.settings.id]?.let { return it }
         val pending = pendingSearches[runtime.settings.id]
         return MineIncidentPlacementReport(
             MineIncidentType.CAVE_IN, RUBBLE_BLOCKS, 0,
-            pending?.anchors?.size ?: index.loadedTargets(runtime.settings.id, MineAnchorRole.NEST).size,
-            if (pending == null) emptyMap() else mapOf("search_pending" to 1),
+            pending?.anchors?.size ?: 0,
+            mapOf("search_pending" to 1),
         )
     }
 
@@ -259,6 +286,13 @@ internal class MineCaveInIncident(
             return 0
         }
         val existing = journal.positions(runtime, INCIDENT_ID).toSet()
+        if (targets.any { !allowsRubble(runtime, it.position) } || existing.any { !allowsRubble(runtime, it) }) {
+            journal.restore(runtime, INCIDENT_ID)
+            effects.cleanup(runtime, MineIncidentEntityKind.CAVE_IN_MARKER)
+            incidents.abort(runtime)
+            state.log(Level.WARNING, "Mine cave-in footprint excluded zone=${runtime.settings.id} sequence=${runtime.state.sequence}")
+            return 0
+        }
         val missing = mutableListOf<Pair<Int, WorksitePosition>>()
         var replayRejected = false
         var replayPending = false
@@ -328,6 +362,7 @@ internal class MineCaveInIncident(
         placementFailures.remove(runtime.settings.id)
         placementReports.remove(runtime.settings.id)
         retryAfter.remove(runtime.settings.id)
+        scopes.remove(runtime.settings.id)
         loggedBlockedTargets.removeIf { it.startsWith("${runtime.settings.id}:") }
         effects.cleanup(runtime, MineIncidentEntityKind.CAVE_IN_MARKER)
         return journal.restore(runtime, INCIDENT_ID)
@@ -335,6 +370,7 @@ internal class MineCaveInIncident(
 
     fun cancelPending(zoneId: String) {
         pendingSearches.remove(zoneId)
+        reserves.remove(zoneId)
     }
 
     private fun failSearch(search: PendingSearch, failure: Throwable) {
@@ -358,7 +394,7 @@ internal class MineCaveInIncident(
         val selected = result.candidates.asSequence().mapNotNull { anchor ->
             if (anchorIssue(runtime, anchor) != null) return@mapNotNull null
             footprints(runtime.state.sequence, anchor) { column ->
-                ceilingPosition(runtime.region.bounds, runtime.caveCeilingMaterials, anchor, column)
+                ceilingPosition(runtime.region.bounds, runtime.shiftFloor, runtime.caveCeilingMaterials, anchor, column)
             }
                 .firstOrNull { rubbleIssue(runtime, it) == null }
         }.firstOrNull()
@@ -392,7 +428,7 @@ internal class MineCaveInIncident(
 
     private fun searchStillCurrent(search: PendingSearch): Boolean {
         val runtime = search.runtime
-        val current = pendingSearches[runtime.settings.id] === search && runtime.state.sequence == search.sequence &&
+        val current = pendingSearches[runtime.settings.id] === search && search.scope.current(runtime) &&
             runtime.state.incident == null && runtime.state.phase != MinePhase.IDLE
         if (!current) pendingSearches.remove(runtime.settings.id, search)
         return current
@@ -411,7 +447,7 @@ internal class MineCaveInIncident(
                 continue
             }
             val footprints = footprints(search.sequence, anchor) { column ->
-                ceilingPosition(search.bounds, search.caveCeilingMaterials, anchor, column, snapshot::type)
+                ceilingPosition(search.bounds, search.scope.floor, search.caveCeilingMaterials, anchor, column, snapshot::type)
             }
             val footprintIssues = footprints.map { footprint -> snapshotRubbleIssue(search, snapshot, footprint) }
             if (footprintIssues.any { it == null }) {
@@ -421,6 +457,7 @@ internal class MineCaveInIncident(
             }
             val reason = when {
                 "journalled_block" in footprintIssues -> "journalled_block"
+                "outside_shift_floor" in footprintIssues -> "outside_shift_floor"
                 "outside_region" in footprintIssues -> "outside_region"
                 "chunk_unloaded" in footprintIssues -> "chunk_unloaded"
                 "missing_stone_or_ore_ceiling" in footprintIssues -> "missing_stone_or_ore_ceiling"
@@ -460,6 +497,7 @@ internal class MineCaveInIncident(
         val occupied = footprint.blocks + footprint.marker
         val checked = occupied + footprint.roof
         val bounds = search.bounds
+        if (search.scope.floor?.let { floor -> checked.any { !floor.contains(it.y) } } == true) return "outside_shift_floor"
         if (checked.any { it.x !in bounds.minX..bounds.maxX || it.y !in bounds.minY..bounds.maxY ||
                 it.z !in bounds.minZ..bounds.maxZ }) return "outside_region"
         if (checked.any { snapshot.type(it) == null }) return "chunk_unloaded"
@@ -471,6 +509,7 @@ internal class MineCaveInIncident(
     }
 
     private fun anchorIssue(runtime: MineRuntime, anchor: WorksitePosition): String? {
+        if (!runtime.isLocalIncidentPosition(anchor)) return "outside_shift_floor"
         val world = Bukkit.getWorld(anchor.world) ?: return "world_unavailable"
         if (!world.isChunkLoaded(anchor.x shr 4, anchor.z shr 4)) return "chunk_unloaded"
         if (!index.isLiveTarget(runtime.settings.id, anchor, MineAnchorRole.NEST, runtime.railMaterials)) return "anchor_changed"
@@ -485,6 +524,8 @@ internal class MineCaveInIncident(
     private fun rubbleIssue(runtime: MineRuntime, footprint: Footprint): String? {
         val occupied = footprint.blocks + footprint.marker
         val checked = occupied + footprint.roof
+        if (checked.any { !runtime.isLocalIncidentPosition(it) }) return "outside_shift_floor"
+        if (occupied.any { !allowsRubble(runtime, it) }) return "near_lift"
         if (checked.any { !runtime.region.contains(it.location()) }) return "outside_region"
         if (checked.any { !it.loaded() }) return "chunk_unloaded"
         if (footprint.blocks.any { recovery.containsPosition(it.key()) }) return "journalled_block"
@@ -493,6 +534,9 @@ internal class MineCaveInIncident(
         if (occupied.any { it.block()?.type != Material.AIR }) return "footprint_occupied"
         return null
     }
+
+    private fun allowsRubble(runtime: MineRuntime, position: WorksitePosition): Boolean =
+        runtime.isLocalIncidentPosition(position) && lift?.excludesEvent(position.location()) != true
 
     private fun footprints(
         sequence: Long,
@@ -548,6 +592,7 @@ internal class MineCaveInIncident(
 
     private fun ceilingPosition(
         bounds: CuboidBounds,
+        floor: MineShiftFloor?,
         caveCeilingMaterials: Set<Material>,
         anchor: WorksitePosition,
         column: WorksitePosition,
@@ -555,6 +600,7 @@ internal class MineCaveInIncident(
     ): WorksitePosition? {
         for (dy in MIN_ROOF_HEIGHT..MAX_ROOF_HEIGHT) {
             val position = column.copy(y = anchor.y + dy)
+            if (floor?.contains(position.y) == false) return null
             if (position.x !in bounds.minX..bounds.maxX || position.y !in bounds.minY..bounds.maxY ||
                 position.z !in bounds.minZ..bounds.maxZ) return null
             val material = typeAt(position) ?: return null
@@ -637,9 +683,14 @@ internal class MineCaveInIncident(
         }
     }
 
+    private class SearchScope(val runtime: MineRuntime, val region: ActivityRegion, val sequence: Long, val floor: MineShiftFloor?) {
+        fun current(runtime: MineRuntime): Boolean = this.runtime === runtime && region === runtime.region &&
+            sequence == runtime.state.sequence && floor == runtime.shiftFloor
+    }
+
     private data class PendingSearch(
         val runtime: MineRuntime,
-        val sequence: Long,
+        val scope: SearchScope,
         val requestedAt: Long,
         val anchors: List<WorksitePosition>,
         val bounds: CuboidBounds,
@@ -647,7 +698,9 @@ internal class MineCaveInIncident(
         val participants: List<ParticipantPoint>,
         val liftPoints: List<ParticipantPoint>,
         val recoveryPositions: Set<String>,
-    )
+    ) {
+        val sequence get() = scope.sequence
+    }
 
     private data class Footprint(
         val blocks: List<WorksitePosition>,

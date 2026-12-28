@@ -4,6 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
@@ -19,6 +20,7 @@ import org.bukkit.inventory.ItemStack
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.MessageKey
+import ru.ruscrafting.farms.config.MineShiftFloor
 import ru.ruscrafting.farms.config.ZoneReference
 import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.MinePhase
@@ -33,6 +35,7 @@ import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityKind
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineIndexDefinition
 import ru.ruscrafting.farms.paper.mine.index.MineIndexedTarget
+import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
 import java.util.UUID
 
 class MineBasicCycleMockBukkitTest : FunSpec({
@@ -47,6 +50,87 @@ class MineBasicCycleMockBukkitTest : FunSpec({
 
     beforeEach { paper = MockBukkitTestRuntime.open() }
     afterEach { paper.close() }
+
+    test("arrival and late join share the shift floor, blocked exits fall back and the next order moves only after completion") {
+        val world = paper.server.addSimpleWorld("world")
+        val default = Location(world, 11.5, 80.0, 5.5)
+        val lower = Location(world, 4.5, 60.0, 5.5)
+        val upper = Location(world, 4.5, 80.0, 5.5)
+        world.getChunkAt(0, 0).load()
+        world.isChunkLoaded(0, 0) shouldBe true
+        for (landing in listOf(lower, upper)) {
+            landing.block.getRelative(0, -1, 0).type = Material.STONE
+            landing.block.type = Material.AIR
+            landing.block.getRelative(0, 1, 0).type = Material.AIR
+        }
+        val lift = mockk<MineLiftAccess>(relaxed = true) {
+            every { floors() } returns listOf(MineLiftAccess.FloorSnapshot("top", upper.y, upper),
+                MineLiftAccess.FloorSnapshot("bottom", lower.y, lower))
+        }
+        val base = miningOnlySettings()
+        val first = base.orders.first().copy(shiftFloor = MineShiftFloor("bottom", 50, 69))
+        val second = first.copy(id = "second", shiftFloor = MineShiftFloor("top", 70, 90))
+        val settings = base.copy(orders = listOf(first, second))
+        val graph = testMineComponentGraph(paper.createSimplePlugin("MineArrival"), CuboidRegionGateway(),
+            immediateMinePort(), clock = { 1_000L }, journal = ImmediateMineJournal(), lift = lift)
+        graph.module.rebuild(listOf(settings), emptyMap(), 5_000L)
+        val runtime = requireNotNull(graph.registry.byId(settings.id))
+        graph.module.arrival(default) shouldBe lower
+        val seam = listOf(9, 10).map { x ->
+            world.getBlockAt(x, 60, 5).also {
+                it.type = Material.STONE
+                it.getRelative(0, 1, 0).type = Material.AIR
+            }
+        }
+        graph.index.replaceZone(MineIndexDefinition(settings.id, runtime.region, setOf(Material.STONE)),
+            listOf(world.getChunkAt(0, 0)),
+            seam.map { MineIndexedTarget(it.position(), setOf(MineAnchorRole.MINEABLE)) })
+        val facing = graph.module.arrival(default)
+        facing.toVector() shouldBe lower.toVector()
+        (facing.direction.x > .95) shouldBe true
+        lower.yaw shouldBe 0f
+        runtime.state = runtime.state.copy(phase = MinePhase.MINING, orderId = first.id, sequence = 1)
+        graph.module.arrival(default) shouldBe facing
+        runtime.state = runtime.state.copy(phase = MinePhase.EXTRACTION)
+        graph.module.arrival(default) shouldBe lower
+        lower.block.getRelative(0, 1, 0).type = Material.STONE
+        graph.module.arrival(default) shouldBe default
+        lower.block.getRelative(0, 1, 0).type = Material.AIR
+        lower.block.getRelative(0, -1, 0).type = Material.MAGMA_BLOCK
+        graph.module.arrival(default) shouldBe default
+        runtime.state = runtime.state.copy(phase = MinePhase.COOLDOWN)
+        graph.module.arrival(default) shouldBe upper
+        val outside = Location(world, 22.5, 80.0, 5.5)
+        graph.module.arrival(outside) shouldBe outside
+    }
+
+    test("any matching ore on the shift floor counts while ore or a miner across a floor boundary cannot contribute") {
+        val world = paper.server.addSimpleWorld("world")
+        val player = paper.server.addPlayer("FloorMiner")
+        player.teleport(Location(world, 5.5, 64.0, 5.5))
+        player.inventory.setItemInMainHand(ItemStack(Material.IRON_PICKAXE))
+        val base = miningOnlySettings()
+        val settings = base.copy(orders = base.orders.map {
+            it.copy(miningRequired = 100, miningMaterials = setOf("IRON_ORE"), shiftFloor = MineShiftFloor("top", 64, 90))
+        })
+        val graph = graph(paper, settings)
+        val runtime = requireNotNull(graph.registry.byId(settings.id))
+        val local = world.getBlockAt(6, 64, 5).also { it.type = Material.IRON_ORE }
+        val other = world.getBlockAt(6, 63, 5).also { it.type = Material.IRON_ORE }
+        graph.index.replaceZone(MineIndexDefinition(settings.id, runtime.region, setOf(Material.IRON_ORE)),
+            listOf(world.getChunkAt(0, 0)),
+            listOf(local, other).map { MineIndexedTarget(it.position(), setOf(MineAnchorRole.MINEABLE)) })
+        graph.module.tick(1_000L)
+        graph.breakManagedOre(other, player).isCancelled shouldBe true
+        other.type shouldBe Material.IRON_ORE
+        player.teleport(Location(world, 5.5, 63.0, 5.5))
+        graph.breakManagedOre(local, player).isCancelled shouldBe true
+        runtime.state.contributors shouldBe emptyMap()
+        player.teleport(Location(world, 5.5, 64.0, 5.5))
+        graph.breakManagedOre(local, player).isCancelled shouldBe false
+        runtime.state.mined shouldBe 1
+        runtime.state.contributors shouldBe mapOf(player.uniqueId to 1)
+    }
 
     test("idle mine guidance is available outside the region and auto-starts for a nearby miner") {
         val world = paper.server.addSimpleWorld("world")

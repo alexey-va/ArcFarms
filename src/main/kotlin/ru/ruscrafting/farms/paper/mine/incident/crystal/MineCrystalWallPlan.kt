@@ -11,6 +11,7 @@ import ru.ruscrafting.farms.domain.mine.crystal.MineCrystalState
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.incident.blockType
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentPosition
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
 import ru.ruscrafting.farms.paper.mine.recovery.MineBlockRecoveryController
@@ -33,7 +34,7 @@ internal class MineCrystalWallPlan(private val index: MineBlockIndex, private va
         if (issue != null) return Search(crystals, centre, emptyList(), issue)
         val at = Location(runtime.region.world, centre.x, centre.y, centre.z)
         val indexed = index.nearbyTargets(runtime.settings.id, MineAnchorRole.SUPPORT, at, 28)
-            .filter { it.y in (crystals.minOf { p -> p.y } + 1)..(crystals.minOf { p -> p.y } + 4) }
+            .filter { runtime.isLocalIncidentPosition(it) && it.y in (crystals.minOf { p -> p.y } + 1)..(crystals.minOf { p -> p.y } + 4) }
             .sortedBy { Vector3d(it.x + .5, it.y + .5, it.z + .5).distanceSquared(centre) }
         return Search(crystals, centre, indexed).also { search ->
             val bounds = runtime.region.bounds
@@ -100,6 +101,7 @@ internal class MineCrystalWallPlan(private val index: MineBlockIndex, private va
 
     private fun eligibilityIssue(runtime: MineRuntime, position: WorksitePosition): String? {
         if (position.world != runtime.region.world.name) return "world_unavailable"
+        if (!runtime.onShiftFloor(position.y)) return "outside_shift_floor"
         if (!index.allowsEvent(position)) return "near_lift"
         if (recovery.containsPosition("${position.world}:${position.x}:${position.y}:${position.z}")) return "journalled_block"
         val type = position.blockType() ?: return "chunk_unloaded"
@@ -112,6 +114,7 @@ internal class MineCrystalWallPlan(private val index: MineBlockIndex, private va
 
     private fun groupIssue(runtime: MineRuntime, crystals: List<WorksitePosition>, centre: Vector3d): String? {
         if (crystals.size != 4 || crystals.maxOf { it.y } - crystals.minOf { it.y } > 2) return "crystal_group_missing"
+        if (crystals.any { !runtime.isLocalIncidentPosition(it) }) return "outside_shift_floor"
         val nodes = crystals.map(::tip)
         if (nodes.any { it.distance(centre) > 18.0 }) return "crystal_group_missing"
         return nodes.firstNotNullOfOrNull { beamIssue(runtime, it, centre) }
@@ -129,6 +132,7 @@ internal class MineCrystalWallPlan(private val index: MineBlockIndex, private va
         for (i in 1..steps) {
             val p = Vector3d(from).lerp(to, i.toDouble() / steps)
             val position = WorksitePosition(runtime.region.world.name, floor(p.x).toInt(), floor(p.y).toInt(), floor(p.z).toInt())
+            if (!runtime.onShiftFloor(position.y)) return "outside_shift_floor"
             if (!index.allowsEvent(position)) return "near_lift"
             if (!runtime.region.contains(Location(runtime.region.world, p.x, p.y, p.z))) return "outside_region"
             val type = position.blockType() ?: return "chunk_unloaded"

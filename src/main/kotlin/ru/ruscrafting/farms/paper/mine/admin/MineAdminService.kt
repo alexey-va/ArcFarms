@@ -78,7 +78,8 @@ internal class MineAdminService(
         val runtime = registry.byId(zoneId) ?: return false
         val phase = runtime.state.phase
         if (phase != ru.ruscrafting.farms.domain.MinePhase.IDLE &&
-            !(runtime.settings.miningOnly && phase == ru.ruscrafting.farms.domain.MinePhase.MINING)) return false
+            !(runtime.settings.miningOnly && (phase == ru.ruscrafting.farms.domain.MinePhase.MINING ||
+                phase == ru.ruscrafting.farms.domain.MinePhase.EXTRACTION && runtime.state.incident == null))) return false
         reindexes[zoneId] = reindexJob(runtime)
         reindexFailures.remove(zoneId)
         reindexProgress[zoneId] = 0

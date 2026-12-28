@@ -1,0 +1,273 @@
+{
+  "version": 1,
+  "title": "ArcFarms · одна смена на одном этаже · 28.12.2026",
+  "assumptions": [
+    "До изменения профиля old_shafts. ArcFarms d64d9c3, ops f990289e2. На Спавне включена 0.47.48. Суммы, перерыв, число руд и событий не меняются.",
+    "Оценка чувствительности для работающих смен. В сохранении №18 при полной добыче событие не размещалось. Ожидающий игрок не получает награду до завершения. Оценивать прежний темп по этому ожиданию нельзя.",
+    "Сценарии low/base/high. Играют 0,5/1/2 часа в день, по 1/2/4 человека в смене. 120/360/720 зачтённых руд в час добычи на участника, 8/4/2 минуты на событие, отдых 60 секунд. Дополнительный поиск этажа занимал условные 1,5/1/0,5 минуты, теперь 0. Не хронометраж.",
+    "Длительность цикла в минутах равна 54,5 × 60 / (скорость × размер группы) + событие + отдых + поиск этажа. На каждый из четырёх заказов приходится четверть завершений. Все участники с вкладом. Без привязки к уровню и без суточной квоты.",
+    "База 200 монет и 300 XP с вероятностью 100%. Один из наборов miner/redstone/gem/rich с весами 50/30/15/5. Предметы и XP не конвертируются. Отдельные выплаты предприятия, EcoJobs, закупки и продажа предметов в расчёт не включены. Без временных бустов.",
+    "ARC classic, 168 ч, limit 100, 1797844563439–1798449363440. В журнале 0 операций, 0 валют, 0 ожидающих записи, 1 попытка. Недостаточно для оценки фактического темпа, источников и концентрации. Статус закупок enforce сам по себе ничего не добавляет к доходу."
+  ],
+  "participants": [
+    1,
+    5,
+    15
+  ],
+  "currencies": {
+    "vault": {
+      "minor_per_unit": 100,
+      "flows": [
+        {
+          "id": "coal_order",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml, WorksiteRewardGrantService",
+          "basis": "56 руд, 1 событие. Сложность 138%. Полная выплата каждому участнику с вкладом.",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "276",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.198675",
+              "1.422925",
+              "6.47191"
+            ]
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "276",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.206897",
+              "1.572052",
+              "7.254408"
+            ]
+          }
+        },
+        {
+          "id": "crystal_order",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml, WorksiteRewardGrantService",
+          "basis": "48 руд, 1 событие. Сложность 134%. Полная выплата каждому участнику с вкладом.",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "268",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.198675",
+              "1.422925",
+              "6.47191"
+            ]
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "268",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.206897",
+              "1.572052",
+              "7.254408"
+            ]
+          }
+        },
+        {
+          "id": "deep_alloy",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml, WorksiteRewardGrantService",
+          "basis": "50 руд, 1 событие. Сложность 135%. Полная выплата каждому участнику с вкладом.",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "270",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.198675",
+              "1.422925",
+              "6.47191"
+            ]
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "270",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.206897",
+              "1.572052",
+              "7.254408"
+            ]
+          }
+        },
+        {
+          "id": "foundry_order",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml, WorksiteRewardGrantService",
+          "basis": "64 руд, 1 событие. Сложность 142%. Полная выплата каждому участнику с вкладом.",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "284",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.198675",
+              "1.422925",
+              "6.47191"
+            ]
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "284",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.206897",
+              "1.572052",
+              "7.254408"
+            ]
+          }
+        }
+      ]
+    },
+    "player_xp": {
+      "minor_per_unit": 1,
+      "flows": [
+        {
+          "id": "coal_order",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml, WorksiteRewardGrantService",
+          "basis": "56 руд, 1 событие. Сложность 138%. Полная выплата каждому участнику с вкладом.",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "414",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.198675",
+              "1.422925",
+              "6.47191"
+            ]
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "414",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.206897",
+              "1.572052",
+              "7.254408"
+            ]
+          }
+        },
+        {
+          "id": "crystal_order",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml, WorksiteRewardGrantService",
+          "basis": "48 руд, 1 событие. Сложность 134%. Полная выплата каждому участнику с вкладом.",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "402",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.198675",
+              "1.422925",
+              "6.47191"
+            ]
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "402",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.206897",
+              "1.572052",
+              "7.254408"
+            ]
+          }
+        },
+        {
+          "id": "deep_alloy",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml, WorksiteRewardGrantService",
+          "basis": "50 руд, 1 событие. Сложность 135%. Полная выплата каждому участнику с вкладом.",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "405",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.198675",
+              "1.422925",
+              "6.47191"
+            ]
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "405",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.206897",
+              "1.572052",
+              "7.254408"
+            ]
+          }
+        },
+        {
+          "id": "foundry_order",
+          "kind": "mint",
+          "source": "classic/plugins/ArcFarms/config.yml, WorksiteRewardGrantService",
+          "basis": "64 руд, 1 событие. Сложность 142%. Полная выплата каждому участнику с вкладом.",
+          "before": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "426",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.198675",
+              "1.422925",
+              "6.47191"
+            ]
+          },
+          "after": {
+            "enabled": true,
+            "amount_per_event": {
+              "value": "426",
+              "unit": "major"
+            },
+            "events_per_player_day": [
+              "0.206897",
+              "1.572052",
+              "7.254408"
+            ]
+          }
+        }
+      ]
+    },
+    "tokens": {
+      "minor_per_unit": 1,
+      "flows": []
+    }
+  }
+}

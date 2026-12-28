@@ -37,6 +37,7 @@ internal interface WorksiteModule<S> : RuntimeComponent {
     fun tick(now: Long)
     fun isAvailable(): Boolean = zoneCount > 0
     fun canAccess(player: Player): Boolean
+    fun arrival(default: Location): Location = default
 }
 
 /** Optional event capabilities keep the central listener independent of concrete worksites. */
@@ -185,6 +186,8 @@ internal class WorksiteModuleRegistry(
     fun isAvailable(kind: ActivityKind): Boolean = modulesByKind[kind]?.isAvailable() == true
 
     fun canAccess(player: Player, kind: ActivityKind): Boolean = modulesByKind[kind]?.canAccess(player) == true
+
+    fun arrival(kind: ActivityKind, default: Location): Location = modulesByKind[kind]?.arrival(default) ?: default
 
     fun onBreakHigh(kind: ActivityKind, event: BlockBreakEvent): Boolean =
         (modulesByKind[kind] as? WorksiteBlockBreakHandler)?.onBreakHigh(event) == true

@@ -1,4 +1,4 @@
-package ru.ruscrafting.farms.paper.farm.presentation
+package ru.ruscrafting.farms.paper.worksite
 
 import org.bukkit.Color
 import org.bukkit.Location
@@ -9,13 +9,12 @@ import org.joml.Quaternionf
 import org.joml.Vector3f
 import ru.arc.paper.display.PacketBlockDisplay
 import ru.arc.paper.display.PaperPacketDisplays
-import ru.ruscrafting.farms.paper.farm.FarmFieldPoiVisibility
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.sqrt
 
 /** One vertical billboard pivot at the tip. The raised shaft keeps the joins free of coplanar faces. */
-internal object FarmGuidanceArrow {
+internal object WorksiteGuidanceArrow {
     fun parts(scale: Float = 1f): List<Transformation> = buildList {
         fun beam(x: Float, y: Float, width: Float, height: Float, depth: Float, tilt: Float) {
             val rotation = Quaternionf().rotateZ(tilt)
@@ -31,7 +30,7 @@ internal object FarmGuidanceArrow {
 }
 
 /** An anchor shared by teammates has a single three-part packet scene and an explicit private audience. */
-internal class FarmGuidanceArrows(private val displays: PaperPacketDisplays) {
+internal class WorksiteGuidanceArrows(private val displays: PaperPacketDisplays) {
     data class Anchor(val at: Location, val color: Color, val range: Float)
     private class Arrow(val parts: List<PacketBlockDisplay>, var viewers: Set<UUID> = emptySet()) {
         fun remove() = parts.forEach { it.remove() }
@@ -64,6 +63,15 @@ internal class FarmGuidanceArrows(private val displays: PaperPacketDisplays) {
         }
     }
 
+    fun releasePlayer(playerId: UUID) {
+        active.entries.removeIf { (_, arrow) ->
+            if (playerId !in arrow.viewers) return@removeIf false
+            arrow.viewers = arrow.viewers - playerId
+            if (arrow.viewers.isEmpty()) arrow.remove() else arrow.parts.forEach { it.hideFrom(playerId) }
+            arrow.viewers.isEmpty()
+        }
+    }
+
     fun clear() {
         active.values.forEach(Arrow::remove)
         active.clear()
@@ -73,14 +81,14 @@ internal class FarmGuidanceArrows(private val displays: PaperPacketDisplays) {
         val parts = mutableListOf<PacketBlockDisplay>()
         val block = material(anchor.color).createBlockData()
         try {
-            for (pose in FarmGuidanceArrow.parts(1.25f)) {
+            for (pose in WorksiteGuidanceArrow.parts(1.25f)) {
                 val part = displays.spawnBlock(anchor.at, block)
                 parts += part
                 part.isVisibleByDefault = false
                 part.billboard = Display.Billboard.VERTICAL
                 part.transformation = pose
                 part.teleportDuration = 4
-                part.viewRange = FarmFieldPoiVisibility.fullField(anchor.range)
+                part.viewRange = anchor.range
                 part.brightness = Display.Brightness(15, 15)
                 part.glowColorOverride = anchor.color
                 part.isGlowing = true

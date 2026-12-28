@@ -4,6 +4,8 @@ import org.bukkit.Bukkit
 import org.bukkit.Chunk
 import org.bukkit.GameMode
 import org.bukkit.Location
+import org.bukkit.World
+import ru.ruscrafting.farms.config.MineShiftFloor
 import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerInteractEntityEvent
 import ru.ruscrafting.farms.domain.MineIncidentType
@@ -16,8 +18,7 @@ import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityEffects
 import ru.ruscrafting.farms.paper.mine.incident.entity.MineIncidentEntityKind
-import ru.ruscrafting.farms.paper.mine.incident.isIncidentSurface
-import ru.ruscrafting.farms.paper.mine.incident.orderMineIncidentPositions
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentTarget
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
 import ru.ruscrafting.farms.paper.worksite.WorksitePlayerReleaseReason
@@ -47,30 +48,57 @@ internal class MineLostMinerIncident(
     private val completedExitEntrances = mutableMapOf<String, MutableSet<UUID>>()
     private val completedExitHitboxes = mutableMapOf<String, MutableSet<UUID>>()
 
-    private val preparedTargets = mutableMapOf<String, WorksitePosition>()
-    private val nextPreparationAt = mutableMapOf<String,Long>()
-    private val candidateCursor = mutableMapOf<String,Int>()
+    private class Preparation(val world: World, val sequence: Long, val floor: MineShiftFloor?) {
+        var target: WorksitePosition? = null
+        var nextAt = 0L
+        var cursor = 0
+
+        fun current(runtime: MineRuntime) = world === runtime.region.world && sequence == runtime.state.sequence &&
+            floor == runtime.shiftFloor
+    }
+
+    private val preparations = mutableMapOf<String, Preparation>()
+
+    private fun preparation(runtime: MineRuntime): Preparation {
+        val zone = runtime.settings.id
+        val previous = preparations[zone]
+        if (previous != null && previous.current(runtime)) return previous
+        if (previous?.target != null) maze.beginRestore(previous.world, zone, previous.sequence)
+        return Preparation(runtime.region.world, runtime.state.sequence, runtime.shiftFloor).also { preparations[zone] = it }
+    }
+
+    private fun allowsEntrance(runtime: MineRuntime, position: WorksitePosition): Boolean =
+        runtime.isLocalIncidentTarget(MineIncidentType.LOST_MINER, position) && index.allowsEvent(position)
 
     fun prewarm(runtime: MineRuntime, now: Long) {
-        if (now < (nextPreparationAt[key(runtime)] ?: 0L) || active(runtime) || transitioning(runtime)) return
-        nextPreparationAt[key(runtime)] = now + 1_000
-        preparedTargets[key(runtime)]?.takeUnless(index::allowsEvent)?.let { preparedTargets.remove(key(runtime)) }
-        val target = preparedTargets[key(runtime)] ?: candidateStock?.candidates(runtime, MineIncidentType.LOST_MINER)?.let { values ->
-            if(values.isEmpty()) null else values[(candidateCursor[key(runtime)] ?: 0).mod(values.size)]
-        }?.also {
-            preparedTargets[key(runtime)] = it
-        } ?: return
+        if (active(runtime)) return
+        if (!runtime.allowsOrderIncident(MineIncidentType.LOST_MINER)) {
+            val zone = runtime.settings.id
+            val previous = preparations.remove(zone)
+            if (previous?.target != null) maze.beginRestore(previous.world, zone, previous.sequence)
+            return
+        }
+        val preparation = preparation(runtime)
+        if (now < preparation.nextAt || transitioning(runtime)) return
+        preparation.nextAt = now + 1_000
+        if (preparation.target?.let { !allowsEntrance(runtime, it) } == true) {
+            preparation.target = null
+            maze.beginRestore(preparation.world, runtime.settings.id, preparation.sequence)
+            return
+        }
+        val target = preparation.target ?: candidateStock?.candidates(runtime, MineIncidentType.LOST_MINER)?.let { values ->
+            if (values.isEmpty()) null else values[preparation.cursor.mod(values.size)]
+        }?.also { preparation.target = it } ?: return
         val result = maze.ensure(runtime, target)
         if (result.first == MineLostMinerMazeEnsureResult.UNAVAILABLE) {
-            preparedTargets.remove(key(runtime))
-            candidateCursor[key(runtime)]=(candidateCursor[key(runtime)] ?: 0)+1
+            preparation.target = null
+            preparation.cursor++
         }
     }
 
     fun start(runtime: MineRuntime, now: Long): Boolean {
-        if (transitioning(runtime)) return false
-        val target = preparedTargets[key(runtime)] ?: return false
-        if (!index.allowsEvent(target) || maze.scene(runtime)?.ready != true) return false
+        val target = preparation(runtime).target ?: return false
+        if (transitioning(runtime) || !allowsEntrance(runtime, target) || maze.scene(runtime)?.ready != true) return false
         val candidates = listOf(ObjectiveTargetCandidate("lost_miner_1", target, ObjectiveTargetRole("lost_miner"), 0))
         if (!incidents.start(runtime, MineIncidentType.LOST_MINER, 1, now, candidates)) return false
         reconcileMissing(runtime)
@@ -190,12 +218,12 @@ internal class MineLostMinerIncident(
     }
 
     fun activateLoadedState() {
-        maze.reconcileLoaded(retainLegacy = ::active) { zoneId, sequence -> registry.byId(zoneId)?.state?.sequence == sequence }
+        maze.reconcileLoaded(retainLegacy = ::active, active = ::retainJournal)
         registry.snapshot().filter(::active).forEach(::reconcileMissing)
     }
 
     fun onChunkLoad(chunk: Chunk) {
-        maze.onChunkLoad(chunk, retainLegacy = ::active) { zoneId, sequence -> activeOrRetained(zoneId, sequence) || registry.byId(zoneId)?.state?.sequence == sequence }
+        maze.onChunkLoad(chunk, retainLegacy = ::active, active = ::retainJournal)
     }
 
     fun reconcileChunk(runtime: MineRuntime, chunk: Chunk): Int {
@@ -204,12 +232,13 @@ internal class MineLostMinerIncident(
 
             return 0
         }
+        val target = runtime.state.objective?.targets?.firstOrNull() ?: return 0
+        if (!allowsEntrance(runtime, target.position)) return 0
         val scene = maze.scene(runtime) ?: run {
             reconcileMissing(runtime)
             maze.scene(runtime)
         } ?: return 0
         if (!scene.ready) return 0
-        val target = runtime.state.objective?.targets?.firstOrNull() ?: return 0
         val entryTargets = mapOf(target.id to target.position, "exit:${target.id}" to
             WorksitePosition(scene.world.name, scene.start.blockX, scene.start.blockY - 1, scene.start.blockZ))
         effects.reconcileChunk(runtime, chunk, MineIncidentEntityKind.MINER_MAZE_ENTRANCE, entryTargets)
@@ -236,12 +265,17 @@ internal class MineLostMinerIncident(
     fun reconcileMissing(runtime: MineRuntime): Int {
         if (completedScenes.containsKey(key(runtime))) return 0
         if (!active(runtime)) return 0
+        val target = runtime.state.objective?.targets?.firstOrNull() ?: return 0
+        if (!allowsEntrance(runtime, target.position)) {
+            retire(runtime)
+            incidents.abort(runtime)
+            return 0
+        }
         purgeMissing(runtime)
         if (sceneComplete(runtime)) {
             maze.scene(runtime)?.let { creatures.reconcile(runtime, it) }
             return canonicalCount(runtime)
         }
-        val target = runtime.state.objective?.targets?.firstOrNull() ?: return 0
         val (result, scene) = maze.ensure(runtime, target.position)
         if (result == MineLostMinerMazeEnsureResult.UNAVAILABLE) {
             retire(runtime)
@@ -257,7 +291,7 @@ internal class MineLostMinerIncident(
     }
 
     fun cleanup(runtime: MineRuntime) {
-        if (!active(runtime) && key(runtime) in preparedTargets) return
+        if (!active(runtime) && preparations[runtime.settings.id]?.takeIf { it.current(runtime) }?.target != null) return
         completedScenes.values.filter { it.zoneId == runtime.settings.id }.toList().forEach { retireCompleted(runtime, it) }
         completedScenes.remove(key(runtime))
         completedExitEntrances.keys.removeIf { it.substringBefore(':') == runtime.settings.id }
@@ -266,7 +300,7 @@ internal class MineLostMinerIncident(
     }
 
     fun clearQueues() {
-        preparedTargets.clear(); nextPreparationAt.clear(); candidateCursor.clear()
+        preparations.clear()
         maze.clearQueues()
         miners.clear()
         entrances.clear()
@@ -279,7 +313,7 @@ internal class MineLostMinerIncident(
     }
 
     private fun retire(runtime: MineRuntime) {
-        preparedTargets.remove(key(runtime))
+        preparations[runtime.settings.id]?.takeIf { it.current(runtime) }?.target = null
         creatures.cleanup(runtime)
         returnEntrants(runtime, skipSpectators = false)
         miners.remove(key(runtime))?.let(effects::remove)
@@ -303,10 +337,21 @@ internal class MineLostMinerIncident(
         }
     }
 
+    private fun retainJournal(zoneId: String, sequence: Long): Boolean = activeOrRetained(zoneId, sequence) ||
+        registry.byId(zoneId)?.let { runtime ->
+            runtime.state.sequence == sequence && runtime.allowsOrderIncident(MineIncidentType.LOST_MINER)
+        } == true
+
     private fun recordActive(record: MineLostMinerMazeJournalRecord): Boolean = activeOrRetained(record.zoneId, record.sequence)
 
-    private fun activeOrRetained(zoneId: String, sequence: Long): Boolean =
-        active(zoneId, sequence) || "$zoneId:$sequence" in preparedTargets || completedScenes["$zoneId:$sequence"]?.sequence == sequence
+    private fun activeOrRetained(zoneId: String, sequence: Long): Boolean {
+        if (active(zoneId, sequence) || completedScenes["$zoneId:$sequence"]?.sequence == sequence) return true
+        val runtime = registry.byId(zoneId) ?: return false
+        return preparations[zoneId]?.let { preparation ->
+            preparation.sequence == sequence && preparation.current(runtime) && preparation.target != null &&
+                runtime.allowsOrderIncident(MineIncidentType.LOST_MINER)
+        } == true
+    }
 
     private fun active(zoneId: String, sequence: Long): Boolean =
         registry.byId(zoneId)?.let { it.state.sequence == sequence && active(it) } == true
@@ -315,7 +360,7 @@ internal class MineLostMinerIncident(
         runtime.state.phase == MinePhase.INCIDENT && runtime.state.incident?.type == MineIncidentType.LOST_MINER
 
     private fun retainCompletedScene(runtime: MineRuntime, scene: MineLostMinerMazeScene, targetId: String) {
-        preparedTargets.remove(key(runtime))
+        preparations[runtime.settings.id]?.takeIf { it.current(runtime) }?.target = null
         val completedAt = clock()
         completedScenes[key(runtime)] = CompletionGrace(
             runtime.settings.id, runtime.state.sequence, targetId, scene, completedAt,
@@ -425,16 +470,6 @@ internal class MineLostMinerIncident(
             dx * dx + dy * dy + dz * dz <= CLEANUP_DISTANCE_SQUARED
         }
     }
-
-    private fun candidates(runtime: MineRuntime, required: Int): List<ObjectiveTargetCandidate> =
-        orderMineIncidentPositions(
-            runtime,
-            candidateStock?.candidates(runtime, MineIncidentType.LOST_MINER).orEmpty(),
-            required * runtime.rules().targetMultiplier * 2,
-            0x1057L,
-        ).mapIndexed { order, position ->
-            ObjectiveTargetCandidate("lost_miner_${order + 1}", position, ObjectiveTargetRole("lost_miner"), order.toLong())
-        }
 
     private fun key(runtime: MineRuntime) = "${runtime.settings.id}:${runtime.state.sequence}"
 

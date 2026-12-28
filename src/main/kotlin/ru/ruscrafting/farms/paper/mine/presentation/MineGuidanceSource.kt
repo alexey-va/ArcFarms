@@ -8,16 +8,22 @@ import org.bukkit.Location
 import org.bukkit.entity.Player
 import ru.ruscrafting.farms.config.ArcFarmsLocale
 import ru.ruscrafting.farms.domain.MinePhase
+import ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionEngine
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetStatus
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
-import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
+import ru.ruscrafting.farms.paper.mine.floorwork.MineFloorActivities
+import ru.ruscrafting.farms.paper.mine.lift.MineLiftAccess
+import ru.ruscrafting.farms.paper.mine.working.WorkingVisit
+import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
+import ru.ruscrafting.farms.paper.worksite.WorksiteAudiencePort
+import ru.ruscrafting.farms.paper.worksite.WorksiteCooldownTimer
 import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceSource
 import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceTarget
 import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceView
-import ru.ruscrafting.farms.paper.worksite.WorksiteCooldownTimer
+import ru.ruscrafting.farms.paper.worksite.canReceiveGuidance
 import java.util.UUID
 import kotlin.math.absoluteValue
 
@@ -34,10 +40,13 @@ internal class MineGuidanceSource(
     private val expeditionRuntime: (Player) -> MineRuntime? = { null },
     private val oreGuidance: MineOrderOreGuidance? = null,
     private val liveTarget: (MineRuntime, String, ObjectiveTargetRole) -> Location? = { _, _, _ -> null },
+    private val lift: MineLiftAccess? = null,
+    private val access: WorksiteAccessPort? = null,
+    private val workingVisit: (MineRuntime, Player) -> WorkingVisit? = { _, _ -> null },
 ) : WorksiteGuidanceSource {
-    override fun participants(): Collection<Player> = registry.snapshot().flatMap { runtime ->
-        runtime.region.world.players.filter { runtimeFor(it) === runtime }
-    }.plus(expeditionParticipants()).distinctBy(Player::getUniqueId)
+    override fun participants(): Collection<Player> = registry.snapshot().map { it.region.world }.distinct()
+        .flatMap { it.players }.plus(expeditionParticipants()).distinctBy(Player::getUniqueId)
+        .filter { runtimeFor(it) != null }
 
     override fun view(playerId: UUID): WorksiteGuidanceView? {
         val player = Bukkit.getPlayer(playerId) ?: return null
@@ -47,26 +56,37 @@ internal class MineGuidanceSource(
 
     internal fun view(player: Player, runtime: MineRuntime): WorksiteGuidanceView {
         val (done, total) = progress(runtime)
-        val action = actionKey(runtime)
+        val resources = if (runtime.state.phase == MinePhase.MINING) runtime.remainingResources() else emptySet()
+        val action = actionKey(runtime, resources)
         val incident = runtime.state.incident
-        val resource = if (runtime.state.phase == MinePhase.MINING) resourceSummary(runtime, player) else Component.empty()
+        val route = route(player, runtime)
+        val floor = route.floor?.let { render("mine-lift.floors.${it.id}", player, mapOf("number" to text(route.number))) }
+        val active = runtime.state.phase == MinePhase.MINING || runtime.state.phase == MinePhase.INCIDENT
+        val direct = runtime.settings.miningOnly
+        val showCount = !direct || active && !route.toLift && !route.returning
+        val resource = resourceSummary(resources, player)
         val cooldownValues = if (runtime.state.phase == MinePhase.COOLDOWN) {
             mapOf("seconds" to text(WorksiteCooldownTimer.remainingSeconds(runtime.state.cooldownEndsAt, clock())))
         } else {
             emptyMap()
         }
         val resourceValues = mapOf("resource" to resource)
-        val hint = workingHint(runtime, player, clock()) ?: render("mine.guidance.$action", player, resourceValues + cooldownValues)
-        val targets = targets(player, runtime)
+        val hint = when {
+            route.returnHint != null -> render(route.returnHint, player)
+            route.riding && floor != null -> floor
+            route.toLift && floor != null -> render("mine.guidance.take-lift", player, mapOf("floor" to floor))
+            else -> workingHint(runtime, player, clock()) ?: render("mine.guidance.$action", player, resourceValues + cooldownValues)
+        }
         val values = resourceValues + cooldownValues + mapOf(
             "done" to text(done), "total" to text(total),
             "action" to hint,
         )
         return WorksiteGuidanceView(
             "mine:${runtime.settings.id}", progressVersion(runtime),
-            if (incident != null) render("mine.incident-name.$action", player) else render("mine.guidance.title", player, values),
+            if (incident != null && !route.returning) render("mine.incident-name.$action", player)
+            else render("mine.guidance.title", player, values),
             hint,
-            render("mine.guidance.bar", player, values),
+            if (showCount) render("mine.guidance.bar", player, values) else hint,
             barProgress(runtime, done, total),
             when (runtime.state.phase) {
                 MinePhase.INCIDENT -> when {
@@ -77,21 +97,97 @@ internal class MineGuidanceSource(
                 MinePhase.COOLDOWN -> BossBar.Color.YELLOW
                 else -> BossBar.Color.BLUE
             },
-            targets,
-            quietProgress = runtime.settings.miningOnly,
-            screenTitles = runtime.state.phase != MinePhase.INCIDENT,
+            route.targets,
+            quietProgress = direct,
+            screenTitles = if (direct) active && !route.riding else runtime.state.phase != MinePhase.INCIDENT,
+            announcementKey = if (direct) "${runtime.state.sequence}:${route.step}" else null,
             sidebarRows = buildList {
-                add(render("route.mine.${runtime.settings.id}", player))
+                if (!route.toLift) add(floor ?: render("route.mine.${runtime.settings.id}", player))
                 add(hint)
-                if (incident != null) bearing(player, targets)?.let(::add)
-                add(render("scoreboard.progress", player, values))
-                addAll(resourceRows(runtime, player))
+                if (direct || incident != null) bearing(player, route.targets)?.let(::add)
+                if (!route.returning) {
+                    if (!direct || active) add(render("scoreboard.progress", player, values))
+                    addAll(resourceRows(runtime, player))
+                }
             },
         )
     }
 
     override fun particleTargets(player: Player): List<WorksiteGuidanceTarget> =
-        runtimeFor(player)?.let { targets(player, it) }.orEmpty()
+        runtimeFor(player)?.let { route(player, it).targets }.orEmpty()
+
+    private data class Route(
+        val step: String,
+        val targets: List<WorksiteGuidanceTarget>,
+        val floor: MineLiftAccess.FloorSnapshot? = null,
+        val number: Int = 0,
+        val toLift: Boolean = false,
+        val riding: Boolean = false,
+        val returnHint: String? = null,
+    ) {
+        val returning get() = returnHint != null
+    }
+
+    /** The HUD and the private arrow must describe the same reachable step, including late arrivals. */
+    private fun route(player: Player, runtime: MineRuntime): Route {
+        val state = runtime.state
+        if (!runtime.settings.miningOnly) return Route("legacy", targets(player, runtime))
+        val underground = expeditionRuntime(player) === runtime
+        val visit = if (underground) null else workingVisit(runtime, player)
+        if (visit is WorkingVisit.Exit) {
+            val at = visit.at
+            val target = WorksiteGuidanceTarget("working_exit", ObjectiveTargetRole("working_exit"), at,
+                LIFT_COLOR, at.world.isChunkLoaded(at.blockX shr 4, at.blockZ shr 4),
+                arrowTip = at.clone().add(0.0, if (visit.viaHead) 1.8 else 2.4, 0.0))
+            return Route("leave_working", listOf(target),
+                returnHint = if (visit.viaHead) "mine.working.return-lift" else "mine.working.return-foot")
+        }
+        val working = visit == WorkingVisit.Active
+        val awaitingEvent = state.phase == MinePhase.EXTRACTION && state.incidentCursor < state.incidentSchedule.size
+        if (state.phase != MinePhase.MINING && state.phase != MinePhase.INCIDENT && !awaitingEvent)
+            return Route(state.phase.name, emptyList())
+        val incident = state.incident
+        val here = player.location
+        val floorId = runtime.shiftFloor?.id
+        val floors = if (floorId == null || underground || working) emptyList() else
+            lift?.floors().orEmpty().filter { it.exit.world === here.world }
+        val index = floors.indexOfFirst { it.id == floorId }
+        val floor = floors.getOrNull(index)
+        val riding = floor != null && lift?.isRiding(player.uniqueId) == true
+        if (floor != null && (!runtime.onShiftFloor(here.blockY) || riding)) {
+            val source = floors.minBy { (it.y - here.y).absoluteValue }
+            val panel = source.panel.takeIf { !riding && it.world === here.world }
+            val target = panel?.let {
+                // The panel is the wall plane. Keep the whole rotating arrow in front of it and above its two-line label.
+                val tip = it.clone().apply {
+                    pitch = 0f
+                    add(direction.multiply(.75)).add(0.0, 2.7, 0.0)
+                }
+                WorksiteGuidanceTarget("lift_${source.id}", ObjectiveTargetRole("lift_panel"), it,
+                    LIFT_COLOR, it.world.isChunkLoaded(it.blockX shr 4, it.blockZ shr 4), arrowTip = tip)
+            }
+            return Route("lift:${floor.id}", listOfNotNull(target), floor, index + 1, toLift = true, riding = riding)
+        }
+        val next = targets(player, runtime).asSequence()
+            .filter { it.loaded && it.position.world === here.world &&
+                (underground || working || runtime.onShiftFloor(it.position.blockY)) }
+            .minWithOrNull(compareBy({ it.position.distanceSquared(here) }, { it.id }))
+        val step = when {
+            incident == null -> state.phase.name
+            else -> "${incident.type}:${incident.objectiveNonce}:$underground:$working"
+        }
+        val marker = next?.let { target ->
+            val entrance = target.id == "expedition_entry"
+            val height = when {
+                entrance -> 3.8
+                target.role.value in TALL_TARGETS -> 2.6
+                else -> 1.8
+            }
+            target.copy(color = if (entrance) LIFT_COLOR else target.color,
+                arrowTip = target.arrowTip ?: target.position.clone().add(0.0, height, 0.0))
+        }
+        return Route(step, listOfNotNull(marker), floor, index + 1)
+    }
 
     private fun bearing(player: Player, targets: List<WorksiteGuidanceTarget>): Component? {
         val target = MineTargetBearing.nearest(player.location, targets) ?: return null
@@ -106,8 +202,7 @@ internal class MineGuidanceSource(
         )))
     }
 
-    private fun resourceSummary(runtime: MineRuntime, player: Player): Component {
-        val resources = runtime.currentOrder()?.requestedResources.orEmpty()
+    private fun resourceSummary(resources: Set<String>, player: Player): Component {
         return resources.map { resourceName(it, player) }.foldIndexed(Component.empty()) { index, result, resource ->
             result.append(if (index == 0) Component.empty() else Component.text(" · ")).append(resource)
         }
@@ -129,8 +224,8 @@ internal class MineGuidanceSource(
         MineResourceText.name(locale, resource, player)
 
     private fun targets(player: Player, runtime: MineRuntime): List<WorksiteGuidanceTarget> {
-        if (runtime.state.incident?.let { it.working != null || it.type in ru.ruscrafting.farms.paper.mine.floorwork.MineFloorActivities.TYPES ||
-                ru.ruscrafting.farms.domain.mine.expedition.MineExpeditionEngine.supports(it.type) } == true)
+        if (runtime.state.incident?.let { it.working != null || it.type in MineFloorActivities.TYPES ||
+                MineExpeditionEngine.supports(it.type) } == true)
             return workingTargets(runtime, player)
         if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.MINING) return oreGuidance?.targets(runtime, player).orEmpty()
         val playerId = player.uniqueId
@@ -150,7 +245,7 @@ internal class MineGuidanceSource(
         }
         val route = if (!runtime.settings.miningOnly && runtime.state.phase == MinePhase.EXTRACTION) routeTarget(runtime) else null
         if (route != null) return listOfNotNull(route.guidance("route_next", ObjectiveTargetRole("extraction")))
-        if (runtime.state.phase in setOf(MinePhase.IDLE, MinePhase.COOLDOWN, MinePhase.EXTRACTION)) return emptyList()
+        if (runtime.settings.miningOnly || runtime.state.phase in setOf(MinePhase.IDLE, MinePhase.COOLDOWN, MinePhase.EXTRACTION)) return emptyList()
         val bounds = runtime.region.bounds
         return listOf(
             WorksiteGuidanceTarget(
@@ -162,7 +257,13 @@ internal class MineGuidanceSource(
         )
     }
 
-    private fun runtimeFor(player: Player): MineRuntime? = expeditionRuntime(player) ?: registry.forAudience(player.location)
+    private fun runtimeFor(player: Player): MineRuntime? {
+        if (!player.canReceiveGuidance(access)) return null
+        val runtime = expeditionRuntime(player)
+            ?: registry.snapshot().firstOrNull { it.region.world === player.world && workingVisit(it, player) != null }
+            ?: registry.forAudience(player.location) ?: return null
+        return runtime.takeIf { access?.hasAccess(player, it.settings.permission) != false }
+    }
 
     private fun WorksitePosition.guidance(id: String, role: ObjectiveTargetRole): WorksiteGuidanceTarget? {
         val world = Bukkit.getWorld(world) ?: return null
@@ -175,12 +276,11 @@ internal class MineGuidanceSource(
         )
     }
 
-    private fun actionKey(runtime: MineRuntime): String = if (runtime.state.phase == MinePhase.INCIDENT) {
+    private fun actionKey(runtime: MineRuntime, resources: Set<String>): String = if (runtime.state.phase == MinePhase.INCIDENT) {
         runtime.state.incident?.type?.name?.lowercase() ?: "incident"
     } else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.EXTRACTION) "completion_pending"
-    else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.MINING &&
-        runtime.currentOrder()?.normalizedRequirements?.isNotEmpty() == true) "multi_resource_order"
-    else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.MINING) "resource_order"
+    else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.MINING)
+        if (resources.isNotEmpty()) "resource_order" else "multi_resource_order"
     else runtime.state.phase.name.lowercase()
 
     private fun progress(runtime: MineRuntime): Pair<Int, Int> = when (runtime.state.phase) {
@@ -195,6 +295,8 @@ internal class MineGuidanceSource(
     private fun barProgress(runtime: MineRuntime, done: Int, total: Int): Float =
         if (runtime.state.phase == MinePhase.COOLDOWN) {
             WorksiteCooldownTimer.progress(runtime.state.cooldownEndsAt, clock(), runtime.cooldownMillis)
+        } else if (runtime.settings.miningOnly && runtime.state.phase == MinePhase.EXTRACTION) {
+            1f
         } else {
             done.toFloat() / total.coerceAtLeast(1)
         }
@@ -227,6 +329,8 @@ internal class MineGuidanceSource(
     private fun text(value: Any): Component = locale?.text(value) ?: Component.text(value.toString())
 
     private companion object {
+        val LIFT_COLOR = Color.fromRGB(69, 200, 245)
+        val TALL_TARGETS = setOf("creature", "lost_miner", "working", "expedition")
         val COLORS = mapOf(
             "prospect" to Color.fromRGB(69, 200, 245), "mineable" to Color.fromRGB(255, 200, 87),
             "ore_crate" to Color.fromRGB(255, 173, 66), "support_kit" to Color.fromRGB(85, 217, 139),

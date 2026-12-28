@@ -103,14 +103,25 @@ class MineConfigTest : FunSpec({
                 mapOf("miner_cache" to 50, "redstone_cache" to 30, "gem_cache" to 15, "rich_cache" to 5)
             mine.rewards.items shouldBe emptyList()
             mine.rewards.commands shouldBe emptyList()
+            val pool = mine.orders.flatMap { it.incidentTypes }.toSet()
+            pool shouldBe MineIncidentType.entries.toSet() - setOf(MineIncidentType.LOST_MINER, MineIncidentType.POWER_FAILURE)
+            if (root == project.resolve("src/main/resources")) {
+                mine.orders.all { it.shiftFloor == null && it.incidentTypes.size == 14 } shouldBe true
+            } else {
+                mine.orders.map { it.shiftFloor?.id } shouldBe listOf("top", "middle", "bottom", "middle")
+                val oresByFloor = mapOf("top" to setOf("COAL", "COPPER"), "middle" to setOf("IRON", "GOLD"),
+                    "bottom" to setOf("REDSTONE", "DIAMOND", "QUARTZ"))
+                for (order in mine.orders) {
+                    val floor = requireNotNull(order.shiftFloor)
+                    order.requestedResources shouldBe oresByFloor.getValue(floor.id)
+                    val stations = order.incidentTypes.toSet()
+                    (MineIncidentType.TUNNEL_DRIVE in stations) shouldBe (floor.id == "top")
+                    (MineIncidentType.RAIL_EXTENSION in stations) shouldBe (floor.id == "middle")
+                    (MineIncidentType.DRAINAGE_PUMP in stations) shouldBe (floor.id == "bottom")
+                }
+            }
             mine.orders.forEach { order ->
                 order.miningRequired shouldBe order.normalizedRequirements.values.sum()
-                order.incidentTypes.size shouldBe 14
-                order.incidentTypes.containsAll(listOf(
-                    MineIncidentType.TRACK_DAMAGE, MineIncidentType.LAST_DESCENT,
-                    MineIncidentType.DRILLING_ARK, MineIncidentType.DEAD_FACTORY,
-                    MineIncidentType.CRYSTAL_RESONANCE, MineIncidentType.FREIGHT_WINCH, MineIncidentType.DRAINAGE_PUMP,
-                )) shouldBe true
                 val reward = FarmRewardPlanner.plan(
                     mine.rewards, "mine_${mine.id}", 1,
                     FarmRewardRecipient(UUID(0, 1), "Miner", contribution = 1, rank = 1),

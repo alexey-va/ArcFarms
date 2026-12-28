@@ -2,6 +2,7 @@ package ru.ruscrafting.farms.paper.mine
 
 import org.bukkit.Material
 import ru.ruscrafting.farms.config.MineOrderSettings
+import ru.ruscrafting.farms.config.MineShiftFloor
 import ru.ruscrafting.farms.config.MineZoneSettings
 import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.MinePhase
@@ -54,9 +55,23 @@ internal data class MineRuntime(
         }
     }
 
-    fun currentOrder(): MineOrderSettings? = state.orderId?.let(orders::get)
+    fun currentOrder(): MineOrderSettings? = settings.orders.firstOrNull { it.id == state.orderId }
 
     fun nextOrder(): MineOrderSettings = settings.orders[(state.sequence % settings.orders.size).toInt()]
+
+    private fun shiftOrder(): MineOrderSettings? = when (state.phase) {
+        MinePhase.IDLE, MinePhase.COOLDOWN -> settings.orders.takeIf { it.isNotEmpty() }?.let { nextOrder() }
+        else -> currentOrder()
+    }
+
+    val shiftFloor: MineShiftFloor? get() = shiftOrder()?.shiftFloor
+
+    fun onShiftFloor(y: Int): Boolean = shiftFloor?.contains(y) != false
+
+    fun allowsOrderIncident(type: MineIncidentType): Boolean {
+        val order = shiftOrder() ?: return true
+        return order.shiftFloor == null || type in order.incidentTypes
+    }
 
     fun rules(order: MineOrderSettings = defaultOrder()): MineRules = MineRules(
         miningOnly = settings.miningOnly,
@@ -106,7 +121,7 @@ internal object MineRuntimeFactory {
     /** Startup validation and runtime construction must apply the same compatibility migration. */
     fun migrate(settings: MineZoneSettings, persisted: MineShiftState): MineShiftState = MineStateMigration.migrate(persisted).let { original ->
         val order = settings.orders.firstOrNull { it.id == original.orderId }
-        val normalized = normalizeResourceProgress(order, original)
+        val normalized = normalizeSchedule(order, normalizeResourceProgress(order, original))
         // Inventory cleanup precedes runtime reconfiguration, while its input
         // snapshot can predate that cleanup. Working supplies are reissued on
         // demand; restoring their leases would reserve cargo for absent items.
@@ -137,6 +152,18 @@ internal object MineRuntimeFactory {
         } else saved
     }
 
+    /** Keep finished slots and live scenes intact. Reassign only queued work from a previous floor layout. */
+    private fun normalizeSchedule(order: MineOrderSettings?, state: MineShiftState): MineShiftState {
+        if (order?.shiftFloor == null) return state
+        val firstPending = state.incidentCursor + if (state.incident == null) 0 else 1
+        val reserved = state.incidentSchedule.toMutableSet()
+        val schedule = state.incidentSchedule.mapIndexed { index, type ->
+            if (index < firstPending || type in order.incidentTypes) type
+            else order.incidentTypes.firstOrNull { reserved.add(it) } ?: type
+        }
+        return if (schedule == state.incidentSchedule) state else state.copy(incidentSchedule = schedule)
+    }
+
     /**
      * State files written by the first multi-ore release used exact block
      * names.  Merge ordinary/deepslate variants into the active order's
@@ -148,18 +175,18 @@ internal object MineRuntimeFactory {
         if (requirements.isEmpty()) {
             return if (normalized == state.minedByMaterial) state else state.copy(minedByMaterial = normalized)
         }
-        val progress = if (normalized.isEmpty() && state.mined > 0) {
-            var remaining = state.mined
-            buildMap {
-                requirements.forEach { (resource, quota) ->
-                    val assigned = minOf(remaining, quota)
-                    if (assigned > 0) put(resource, assigned)
-                    remaining -= assigned
-                }
+        val progress = normalized.mapValues { (resource, value) -> minOf(value, requirements[resource] ?: 0) }
+            .filterValues { it > 0 }.toMutableMap()
+        if (normalized.isEmpty() || order?.shiftFloor != null) {
+            // Moving an order to one floor changes its ore mix. Preserve credit for ore already delivered.
+            var remaining = state.mined - progress.values.sum()
+            for ((resource, quota) in requirements) {
+                if (remaining <= 0) break
+                val credited = progress[resource] ?: 0
+                val assigned = minOf(remaining, quota - credited)
+                if (assigned > 0) progress[resource] = credited + assigned
+                remaining -= assigned
             }
-        } else {
-            normalized.mapValues { (resource, value) -> minOf(value, requirements[resource] ?: 0) }
-                .filterValues { it > 0 }
         }
         val total = requirements.entries.sumOf { (resource, quota) -> minOf(progress[resource] ?: 0, quota) }
         return state.copy(mined = total, cart = total, minedByMaterial = progress)

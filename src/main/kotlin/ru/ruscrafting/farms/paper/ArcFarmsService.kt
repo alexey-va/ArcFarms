@@ -193,6 +193,7 @@ class ArcFarmsService internal constructor(
     private val mineModule = MineVersionedModule(
         plugin, initialSettings.serverId, initialSettings.mines, regionGateway, locale, mineJournal, worksitePorts,
         debug, clock, random, worksiteServiceItems, rewardGrants = worksiteRewards, lift = mineLift, points = minePointService,
+        displays = displays,
     )
     private val minePointAdmin = MinePointAdminService(
         locale = locale,

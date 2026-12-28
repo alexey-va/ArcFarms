@@ -5,6 +5,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import ru.ruscrafting.farms.config.CuboidBounds
 import ru.ruscrafting.farms.config.MineOrderSettings
+import ru.ruscrafting.farms.config.MineShiftFloor
 import ru.ruscrafting.farms.config.MineZoneSettings
 import ru.ruscrafting.farms.config.ZoneReference
 import ru.ruscrafting.farms.domain.MineIncidentType
@@ -14,6 +15,43 @@ import ru.ruscrafting.farms.domain.MineShiftState
 import java.util.UUID
 
 class MineMultiOreMigrationTest : FunSpec({
+    test("shift 18 retains all 48 delivered ore and the unfinished railway after switching to a single floor") {
+        val base = mineV2Settings()
+        val order = base.orders.single().copy(id = "crystal_order", miningMaterials = emptySet(),
+            resourceRequirements = linkedMapOf("IRON" to 24, "GOLD" to 24),
+            shiftFloor = MineShiftFloor("middle", 96, 109), miningRequired = 48,
+            incidentTypes = listOf(MineIncidentType.RAIL_EXTENSION, MineIncidentType.FREIGHT_WINCH, MineIncidentType.GAS_LEAK))
+        val settings = base.copy(miningOnly = true, orders = listOf(order), incidentCountMin = 1, incidentCountMax = 1,
+            materialWeights = linkedMapOf("STONE" to 1, "IRON_ORE" to 1, "DEEPSLATE_GOLD_ORE" to 1))
+        val previous = MineShiftState(engineVersion = 2, sequence = 18, phase = MinePhase.EXTRACTION,
+            orderId = order.id, mined = 48, cart = 48,
+            minedByMaterial = mapOf("GOLD" to 16, "DIAMOND" to 8, "QUARTZ" to 24),
+            incidentSchedule = listOf(MineIncidentType.RAIL_EXTENSION), contributors = mapOf(UUID.randomUUID() to 48))
+        val migrated = MineRuntimeFactory.migrate(settings, previous)
+        migrated shouldBe previous.copy(minedByMaterial = mapOf("IRON" to 24, "GOLD" to 24))
+        MineRuntimeFactory.migrate(settings, migrated) shouldBe migrated
+        val partial = previous.copy(phase = MinePhase.MINING, mined = 19, cart = 19,
+            minedByMaterial = mapOf("GOLD" to 5, "QUARTZ" to 14), incidentSchedule = listOf(MineIncidentType.ORE_WORKSHOP))
+        val reassigned = MineRuntimeFactory.migrate(settings, partial)
+        reassigned shouldBe partial.copy(minedByMaterial = mapOf("GOLD" to 5, "IRON" to 14),
+            incidentSchedule = listOf(MineIncidentType.RAIL_EXTENSION))
+        MineRuntimeFactory.migrate(settings, reassigned) shouldBe reassigned
+    }
+
+    test("floor bounds are inclusive and adjacent plates cannot overlap") {
+        val base = mineV2Settings()
+        val lower = base.orders.single().copy(shiftFloor = MineShiftFloor("bottom", 50, 63))
+        val upper = lower.copy(id = "next", shiftFloor = MineShiftFloor("top", 64, 90))
+        val settings = base.copy(miningOnly = true, orders = listOf(lower, upper))
+        requireNotNull(lower.shiftFloor).contains(63) shouldBe true
+        requireNotNull(upper.shiftFloor).contains(63) shouldBe false
+        shouldThrow<IllegalArgumentException> { settings.copy(orders = listOf(lower, upper.copy(shiftFloor = null))) }
+        shouldThrow<IllegalArgumentException> {
+            settings.copy(orders = listOf(lower, upper.copy(shiftFloor = MineShiftFloor("top", 63, 90))))
+        }
+        shouldThrow<IllegalArgumentException> { MineShiftFloor("middle", 96, 95) }
+    }
+
     test("active scalar progress is distributed into the ordered material quotas") {
         val requirements = linkedMapOf("COAL_ORE" to 25, "COPPER_ORE" to 15, "IRON_ORE" to 20)
         val order = MineOrderSettings(

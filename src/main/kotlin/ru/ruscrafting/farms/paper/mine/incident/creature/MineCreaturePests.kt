@@ -8,6 +8,7 @@ import org.bukkit.entity.Mob
 import org.bukkit.entity.Player
 import ru.ruscrafting.farms.domain.worksite.WorksitePosition
 import ru.ruscrafting.farms.paper.mine.MineRuntime
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentPosition
 import ru.ruscrafting.farms.paper.mine.recovery.MineIncidentBlockJournal
 import java.util.UUID
 import kotlin.math.abs
@@ -59,6 +60,7 @@ internal class MineCreaturePests(
     internal fun eligible(runtime: MineRuntime, anchor: WorksitePosition, mob: Mob, player: Player): Boolean =
         player.isValid && !player.isDead && player.gameMode != GameMode.SPECTATOR &&
             player.world === mob.world && runtime.region.contains(player.location) &&
+            runtime.onShiftFloor(player.location.blockY) && runtime.onShiftFloor(mob.location.blockY) &&
             abs(player.location.y - anchor.y) <= 3.25 && abs(mob.location.y - anchor.y) <= 3.25 &&
             player.location.distanceSquared(mob.location) <= 24.0 * 24.0
 
@@ -71,10 +73,11 @@ internal class MineCreaturePests(
             for (dx in -1..1) for (dz in -1..1) for (dy in 0..1) {
                 if (dx == 0 && dz == 0) continue
                 val position = WorksitePosition(mob.world.name, at.blockX + dx, anchor.y + dy, at.blockZ + dz)
-                if (position in damaged || position in session.pending) continue
+                if (!runtime.isLocalIncidentPosition(position) || position in damaged || position in session.pending) continue
                 if (!mob.world.isChunkLoaded(position.x shr 4, position.z shr 4)) continue
                 val block = mob.world.getBlockAt(position.x, position.y, position.z)
-                if (!runtime.region.contains(block.location) || block.type !in runtime.mineableMaterials + STONE) continue
+                if (!runtime.region.contains(block.location) || lift?.excludesEvent(block.location) == true ||
+                    block.type !in runtime.mineableMaterials + STONE) continue
                 if (lift?.floors().orEmpty().any { floor -> floor.exit.world === block.world &&
                     kotlin.math.abs(floor.y - anchor.y) < 3.0 &&
                     (floor.exit.x - block.x) * (floor.exit.x - block.x) + (floor.exit.z - block.z) * (floor.exit.z - block.z) < 49.0 }) continue

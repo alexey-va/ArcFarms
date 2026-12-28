@@ -8,9 +8,13 @@ import io.mockk.verify
 import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
 import org.bukkit.Color
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.World
 import org.bukkit.entity.Player
+import ru.arc.paper.display.PacketBlockDisplay
+import ru.arc.paper.display.PaperPacketDisplays
+import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.domain.worksite.ObjectiveTargetRole
 import java.util.UUID
 
@@ -20,13 +24,13 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
     val player = mockk<Player>()
     every { player.uniqueId } returns playerId
     every { player.isOnline } returns true
+    every { player.gameMode } returns GameMode.SURVIVAL
     every { player.world } returns world
     every { player.location } returns Location(world, 0.0, 64.0, 0.0)
 
     test("a participant receives an immediate title plus a stalled reminder and only nearest loaded target per role") {
         val audience = mockk<WorksiteAudiencePort>(relaxed = true)
-        val access = mockk<WorksiteAccessPort>()
-        every { access.isAdminEditing(player) } returns false
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
         val logRole = ObjectiveTargetRole("log")
         val cartRole = ObjectiveTargetRole("cart")
         val logColor = Color.fromRGB(80, 180, 90)
@@ -72,8 +76,7 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
 
     test("accepted progress produces a fresh title and restarts the reminder timer") {
         val audience = mockk<WorksiteAudiencePort>(relaxed = true)
-        val access = mockk<WorksiteAccessPort>()
-        every { access.isAdminEditing(player) } returns false
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
         var view = basicView(progressVersion = 1L)
         val source = object : WorksiteGuidanceSource {
             override fun participants(): Collection<Player> = listOf(player)
@@ -91,8 +94,7 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
 
     test("a presentation may request a tall high-contrast objective column") {
         val audience = mockk<WorksiteAudiencePort>(relaxed = true)
-        val access = mockk<WorksiteAccessPort>()
-        every { access.isAdminEditing(player) } returns false
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
         val target = WorksiteGuidanceTarget(
             "mine-target", ObjectiveTargetRole("power_switch"), Location(world, 2.0, 64.0, 0.0),
             Color.fromRGB(255, 214, 72), particleSize = 1.65f, columnParticles = 18, columnStep = 0.45,
@@ -111,8 +113,7 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
 
     test("quiet mining updates HUD without repeating progress or idle titles") {
         val audience = mockk<WorksiteAudiencePort>(relaxed = true)
-        val access = mockk<WorksiteAccessPort>()
-        every { access.isAdminEditing(player) } returns false
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
         var view = basicView().copy(quietProgress = true)
         val source = object : WorksiteGuidanceSource {
             override fun participants() = listOf(player)
@@ -133,8 +134,7 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
 
     test("incident announcement is not overwritten by HUD titles on entry progress or reminders") {
         val audience = mockk<WorksiteAudiencePort>(relaxed = true)
-        val access = mockk<WorksiteAccessPort>()
-        every { access.isAdminEditing(player) } returns false
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
         var view = basicView().copy(screenTitles = false)
         val source = object : WorksiteGuidanceSource {
             override fun participants() = listOf(player)
@@ -151,8 +151,7 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
 
     test("resuming a phase after a silent incident view does not overwrite its announcement") {
         val audience = mockk<WorksiteAudiencePort>(relaxed = true)
-        val access = mockk<WorksiteAccessPort>()
-        every { access.isAdminEditing(player) } returns false
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
         var view = basicView().copy(screenTitles = false)
         val source = object : WorksiteGuidanceSource {
             override fun participants() = listOf(player)
@@ -169,8 +168,7 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
 
     test("a new runtime still receives its initial title after a silent view from another runtime") {
         val audience = mockk<WorksiteAudiencePort>(relaxed = true)
-        val access = mockk<WorksiteAccessPort>()
-        every { access.isAdminEditing(player) } returns false
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
         var view = basicView().copy(screenTitles = false)
         val source = object : WorksiteGuidanceSource {
             override fun participants() = listOf(player)
@@ -185,10 +183,103 @@ class WorksiteGuidancePresenterMockBukkitTest : FunSpec({
         verify(exactly = 1) { audience.showScreenTitle(player, view.title, view.subtitle) }
     }
 
+    test("spectators and admins editing or inspecting receive neither HUD nor markers") {
+        val audience = mockk<WorksiteAudiencePort>(relaxed = true)
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
+        val viewer = mockk<Player> {
+            every { uniqueId } returns playerId
+            every { isOnline } returns true
+            every { gameMode } returns GameMode.SPECTATOR
+        }
+        val source = mockk<WorksiteGuidanceSource>()
+        every { source.participants() } returns listOf(viewer)
+        val presenter = WorksiteGuidancePresenter(audience, access, source)
+        fun checkExcluded() {
+            presenter.updateHud(1_000L)
+            presenter.emitParticles()
+            presenter.sessionCount shouldBe 0
+        }
+        checkExcluded()
+        every { viewer.gameMode } returns GameMode.SURVIVAL
+        every { access.isAdminEditing(viewer) } returns true
+        checkExcluded()
+        every { access.isAdminEditing(viewer) } returns false
+        every { access.isAdminInspecting(viewer) } returns true
+        checkExcluded()
+        verify(exactly = 0) { source.view(playerId); source.particleTargets(viewer) }
+        verify(exactly = 0) { audience.updateSidebar(viewer, any(), any(), any()) }
+    }
+
+    test("a personal route announces entry and changes once without repeating moving targets or counters") {
+        val audience = mockk<WorksiteAudiencePort>(relaxed = true)
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
+        var view = basicView().copy(quietProgress = true, announcementKey = "1:lift:middle")
+        var visitors = listOf(player)
+        val source = object : WorksiteGuidanceSource {
+            override fun participants() = visitors
+            override fun view(playerId: UUID) = view
+        }
+        val presenter = WorksiteGuidancePresenter(audience, access, source)
+        presenter.updateHud(1_000L)
+        view = view.copy(subtitle = Component.text("Still travelling"), progressVersion = 2L)
+        presenter.updateHud(20_000L)
+        view = view.copy(announcementKey = "1:winch", subtitle = Component.text("Take the rope"))
+        presenter.updateHud(21_000L)
+        view = view.copy(subtitle = Component.text("Pull 35%"), progressVersion = 3L)
+        presenter.updateHud(22_000L)
+        verify(exactly = 2) { audience.showScreenTitle(player, any<Component>(), any<Component>()) }
+        visitors = emptyList()
+        presenter.updateHud(23_000L)
+        presenter.sessionCount shouldBe 0
+        visitors = listOf(player)
+        every { audience.isScreenTitleActive(player) } returns true
+        presenter.updateHud(24_000L)
+        every { audience.isScreenTitleActive(player) } returns false
+        view = view.copy(subtitle = Component.text("Pull 70%"))
+        presenter.updateHud(25_000L)
+        verify(exactly = 1) { audience.showScreenTitle(player, view.title, Component.text("Pull 70%")) }
+        view = view.copy(screenTitles = false, announcementKey = "1:cooldown")
+        presenter.updateHud(60_000L)
+        verify(exactly = 3) { audience.showScreenTitle(player, any<Component>(), any<Component>()) }
+    }
+
+    test("a shared packet arrow replaces dust and releases only the departing viewer") {
+        MockBukkitTestRuntime.open().use { paper ->
+            val mine = paper.server.addSimpleWorld("shaft")
+            val first = paper.server.addPlayer("Scout")
+            val second = paper.server.addPlayer("Miner")
+            listOf(first, second).forEach { it.teleport(Location(mine, 2.5, 65.0, 3.5)) }
+            val displays = mockk<PaperPacketDisplays>()
+            val parts = mutableListOf<PacketBlockDisplay>()
+            every { displays.spawnBlock(any(), any()) } answers {
+                firstArg<Location>() shouldBe Location(mine, 5.5, 67.4, 8.5)
+                mockk<PacketBlockDisplay>(relaxed = true) { every { isValid } returns true }.also(parts::add)
+            }
+            val audience = mockk<WorksiteAudiencePort>(relaxed = true)
+            val access = mockk<WorksiteAccessPort>(relaxed = true)
+            val target = WorksiteGuidanceTarget("lift", ObjectiveTargetRole("lift_panel"),
+                Location(mine, 5.5, 65.0, 8.5), Color.AQUA, arrowTip = Location(mine, 5.5, 67.4, 8.5, 90f, 20f))
+            val source = object : WorksiteGuidanceSource {
+                override fun participants() = listOf(first, second)
+                override fun view(playerId: UUID) = basicView().copy(targets = listOf(target))
+            }
+            val presenter = WorksiteGuidancePresenter(audience, access, source, displays = displays)
+            repeat(3) { presenter.emitParticles() }
+            parts.size shouldBe 3
+            presenter.releasePlayer(first)
+            parts.forEach { part ->
+                verify(exactly = 1) { part.showTo(first.uniqueId); part.showTo(second.uniqueId); part.hideFrom(first.uniqueId) }
+                verify(exactly = 0) { part.hideFrom(second.uniqueId); part.remove() }
+            }
+            verify(exactly = 0) { audience.spawnGuidanceDust(any(), any(), any(), any()) }
+            presenter.clear()
+            parts.forEach { part -> verify(exactly = 1) { part.remove() } }
+        }
+    }
+
     test("release forgets the session and removes every player worksite bar") {
         val audience = mockk<WorksiteAudiencePort>(relaxed = true)
-        val access = mockk<WorksiteAccessPort>()
-        every { access.isAdminEditing(player) } returns false
+        val access = mockk<WorksiteAccessPort>(relaxed = true)
         val presenter = WorksiteGuidancePresenter(audience, access, guidanceSource(player, basicView()), 12_000L)
 
         presenter.updateHud(1_000L)

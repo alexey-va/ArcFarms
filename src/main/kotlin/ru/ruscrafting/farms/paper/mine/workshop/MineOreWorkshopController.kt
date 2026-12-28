@@ -35,6 +35,7 @@ import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
 import ru.ruscrafting.farms.paper.mine.workshop.MineWorkshopMachines.Animation
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
+import ru.ruscrafting.farms.paper.worksite.canReceiveGuidance
 import ru.ruscrafting.farms.paper.worksite.WorksiteCarryable
 import ru.ruscrafting.farms.paper.worksite.WorksiteGuidanceTarget
 import ru.ruscrafting.farms.paper.worksite.WorksitePlayerReleaseReason
@@ -94,11 +95,11 @@ internal class MineOreWorkshopController(
     )
     private val processes = mutableMapOf<String, Process>()
 
-    fun configured(runtime: MineRuntime): Boolean = points(runtime) != null
+    fun configured(runtime: MineRuntime): Boolean = points(runtime)?.values?.all { runtime.onShiftFloor(it.blockY) } == true
 
     /** Starts ORE_WORKSHOP in the authored stations using a state-only placement dummy. */
     fun start(runtime: MineRuntime, required: Int): Boolean {
-        if (required <= 0 || runtime.state.incident != null) return false
+        if (required <= 0 || runtime.state.incident != null || !configured(runtime)) return false
         val points = points(runtime) ?: return false
         val ore = points[ORE] ?: return false
         val world = ore.world ?: return false
@@ -493,8 +494,8 @@ internal class MineOreWorkshopController(
     }?.working
 
     private fun participant(runtime: MineRuntime, player: Player): Boolean =
-        player.isOnline && !player.isDead && player.gameMode != org.bukkit.GameMode.SPECTATOR && player.world === runtime.region.world &&
-            runtime.region.contains(player.location) && !access.isAdminEditing(player) &&
+        player.canReceiveGuidance(access) && !player.isDead && player.world === runtime.region.world &&
+            runtime.region.contains(player.location) && runtime.onShiftFloor(player.location.blockY) &&
             access.hasAccess(player, runtime.settings.permission)
 
     private fun insideWorkshop(runtime: MineRuntime, player: Player): Boolean = points(runtime)?.values?.any {

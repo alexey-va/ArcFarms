@@ -15,9 +15,11 @@ import org.bukkit.plugin.Plugin
 import org.mockbukkit.mockbukkit.world.WorldMock
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.ruscrafting.farms.config.CuboidBounds
+import ru.ruscrafting.farms.config.MineShiftFloor
 import ru.ruscrafting.farms.domain.EngineResult
 import ru.ruscrafting.farms.domain.MineIncidentState
 import ru.ruscrafting.farms.domain.MineIncidentType
+import ru.ruscrafting.farms.domain.MineLocations
 import ru.ruscrafting.farms.domain.MinePhase
 import ru.ruscrafting.farms.domain.MineShiftState
 import ru.ruscrafting.farms.domain.MineWorkingPlacement
@@ -31,12 +33,15 @@ import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeFactory
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
+import ru.ruscrafting.farms.paper.mine.point.MinePointDefaults
+import ru.ruscrafting.farms.paper.mine.point.MinePointService
 import ru.ruscrafting.farms.paper.mine.mineV2Settings
 import ru.ruscrafting.farms.paper.mine.immediateMinePort
 import ru.ruscrafting.farms.paper.mine.testMineComponentGraph
 import ru.ruscrafting.farms.paper.mine.ImmediateMineJournal
 import ru.ruscrafting.farms.paper.fixtures.MockBukkitFarmBlockDataDecoder
 import ru.ruscrafting.farms.paper.worksite.WorksiteAccessPort
+import ru.ruscrafting.farms.paper.worksite.WorksiteAsyncBlockScanner
 import ru.ruscrafting.farms.paper.worksite.WorksiteExpeditionTravel
 import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import ru.ruscrafting.farms.paper.worksite.WorksiteTaskPort
@@ -200,6 +205,120 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         graph.workings.transitioning(runtime) shouldBe false
     }
 
+    test("recovery keeps compatible v9 to v11 scenes and retires a wrong-floor rail drive without losing credit") {
+        val world = paper.server.addSimpleWorld("world")
+        val type = MineIncidentType.RAIL_EXTENSION
+        val placement = MineWorkingPlacement(WorksitePosition(world.name, 2, 60, 2), 0, "middle")
+        val settings = mineV2Settings().let { base ->
+            base.copy(miningOnly = true, orders = base.orders.map {
+                it.copy(shiftFloor = MineShiftFloor("middle", 58, 71),
+                    incidentTypes = listOf(type, MineIncidentType.TRACK_DAMAGE, MineIncidentType.GAS_LEAK))
+            })
+        }
+        val contributors = mapOf(UUID.randomUUID() to 5)
+        val saved = MineShiftState(
+            engineVersion = 2, phase = MinePhase.INCIDENT, sequence = 18, mined = 2, cart = 2,
+            orderId = "ore_run", contributors = contributors, incidentSchedule = listOf(type),
+            resumePhase = MinePhase.MINING,
+            incident = MineIncidentState(type, required = 9, progress = 1, objectiveNonce = 1,
+                working = MineWorkingState(placement, MineWorkingStage.EXCAVATE)),
+        )
+        val graph = testMineComponentGraph(paper.createSimplePlugin("MineFloorRecoveryTest"), CuboidRegionGateway(),
+            immediateMinePort(), clock = { 2_000L }, journal = ImmediateMineJournal())
+        graph.module.rebuild(listOf(settings), mapOf(settings.id to saved), 5_000L)
+        val runtime = requireNotNull(graph.registry.byId(settings.id))
+        fun place(p: MineWorkingPlacement) {
+            val active = requireNotNull(runtime.state.incident)
+            runtime.state = runtime.state.copy(incident = active.copy(working = requireNotNull(active.working).copy(placement = p)))
+        }
+        for (version in 9..11) {
+            place(placement.copy(geometryVersion = version))
+            graph.workings.incompatible(runtime) shouldBe false
+        }
+        place(placement.copy(floorId = "top"))
+        graph.workings.incompatible(runtime) shouldBe true
+        place(placement.copy(entrance = placement.entrance.copy(y = 64)))
+        graph.workings.incompatible(runtime) shouldBe true
+        place(placement.copy(entrance = placement.entrance.copy(y = 72)))
+        graph.workings.incompatible(runtime) shouldBe true
+        val owner = mockk<WorksitePreparedSceneOwner>()
+        MineWorkingWorld(graph.registry, owner, MockBukkitFarmBlockDataDecoder).scene(runtime) shouldBe null
+        graph.incidentSet.reconcileRecovery()
+        runtime.state.incident shouldBe null
+        runtime.state.phase shouldBe MinePhase.EXTRACTION
+        runtime.state.sequence shouldBe 18L
+        runtime.state.incidentCursor shouldBe 0
+        runtime.state.mined shouldBe 2
+        runtime.state.contributors shouldBe contributors
+    }
+
+    test("a cold floor is retried, a crossing ceiling is rejected and neither verdict survives a new slot") {
+        val world = paper.server.addSimpleWorld("rc_atelier_compact_mine")
+        val runtime = lifecycleRuntime(world)
+        val type = MineIncidentType.RAIL_EXTENSION
+        runtime.region = CuboidActivityRegion(world, runtime.settings.id, CuboidBounds(0, 64, 0, 87, 139, 87))
+        runtime.state = runtime.state.copy(phase = MinePhase.MINING, incident = null)
+        fun configure(floor: MineShiftFloor) {
+            runtime.settings = runtime.settings.copy(
+                miningOnly = true, incidentCountMin = 1, incidentCountMax = 1,
+                orders = runtime.settings.orders.map { it.copy(shiftFloor = floor, incidentTypes = listOf(type)) },
+            )
+        }
+        val points = mockk<MinePointService>()
+        val authored = requireNotNull(MinePointDefaults().zone(runtime.settings.id, world.name)).workings
+        every { points.snapshot() } returns MineLocations()
+        every { points.workingPlacements(runtime) } returns authored
+        val port = immediateMinePort()
+        val service = MineWorkingPlacementService(mockk(), WorksiteAsyncBlockScanner(port), null, port, points, port)
+        configure(MineShiftFloor("middle", 96, 109))
+        service.search(runtime, type, 1000L) { error("Unloaded room") } shouldBe true
+        service.diagnostics(runtime, type).considered shouldBe 1
+        service.diagnostics(runtime, type).rejected shouldBe mapOf("unknown_shell" to 1)
+        service.rejected(runtime, type) shouldBe false
+        service.search(runtime, type, 1001L) { error("Unexpected retry") } shouldBe false
+
+        configure(MineShiftFloor("middle", 96, 99))
+        service.search(runtime, type, 1002L) { error("Ceiling outside floor") } shouldBe true
+        service.diagnostics(runtime, type).rejected shouldBe mapOf("entrance_outside_region" to 1)
+        service.rejected(runtime, type) shouldBe true
+        runtime.state = runtime.state.copy(incidentCursor = runtime.state.incidentCursor + 1)
+        service.rejected(runtime, type) shouldBe false
+        every { points.workingPlacements(runtime) } returns authored.filterKeys { it == "working_1" }
+        service.search(runtime, type, 1003L) { error("Wrong floor") } shouldBe false
+        service.diagnostics(runtime, type).rejected shouldBe mapOf("working_points_missing" to 1)
+        service.rejected(runtime, type) shouldBe true
+        every { points.snapshot() } returns MineLocations()
+        every { points.workingPlacements(runtime) } returns authored
+        service.rejected(runtime, type) shouldBe false
+        service.search(runtime, type, 1004L) { error("Ceiling outside floor") } shouldBe true
+    }
+
+    test("a reserve belongs only to its order, slot and sequence even if the same working is requested again") {
+        val world = paper.server.addSimpleWorld("world")
+        for (x in -1..1) for (z in -1..2) world.getChunkAt(x, z).load()
+        val runtime = lifecycleRuntime(world)
+        val type = MineIncidentType.TUNNEL_DRIVE
+        val placement = requireNotNull(runtime.state.incident?.working).placement
+        runtime.state = runtime.state.copy(phase = MinePhase.MINING, incident = null,
+            incidentSchedule = listOf(type, type))
+        populateGeology(world, MineWorkingLayout.plan(type, placement), placement)
+        val registry = MineRuntimeRegistry().also { it.replace(listOf(runtime)) }
+        val owner = mockk<WorksitePreparedSceneOwner>(relaxed = true)
+        val workings = MineWorkingWorld(registry, owner, MockBukkitFarmBlockDataDecoder, tasks = immediateMinePort())
+        workings.prewarm(runtime, type, placement)
+        runtime.state = runtime.state.copy(mined = 1)
+        workings.reserved(runtime, type) shouldBe placement
+        runtime.state = runtime.state.copy(incidentCursor = 1)
+        workings.reserved(runtime, type) shouldBe null
+        workings.prewarm(runtime, type, placement)
+        runtime.state = runtime.state.copy(orderId = "other_order")
+        workings.reserved(runtime, type) shouldBe null
+        workings.prewarm(runtime, type, placement)
+        runtime.state = runtime.state.copy(sequence = runtime.state.sequence + 1)
+        workings.prepareAsync(runtime, type, placement, 1).join() shouldBe false
+        verify(exactly = 0) { owner.prepareAllAsync(any()) }
+    }
+
     test("reload releases a pending working start and its late receipt cannot remove the replacement scene") {
         val world = paper.server.addSimpleWorld("world")
         for (chunkX in -1..1) for (chunkZ in -1..2) world.getChunkAt(chunkX, chunkZ).load()
@@ -231,6 +350,8 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         repeat(3) { controller.prewarm(runtime, 1_000L) }
         val oldStart = controller.startAsync(runtime, type, 1_000L)
         oldStart.isDone shouldBe false
+        (controller.startAsync(runtime, type, 1_001L) === oldStart) shouldBe true
+        controller.startAsync(runtime, MineIncidentType.RAIL_EXTENSION, 1_002L).join() shouldBe false
         controller.transitioning(runtime) shouldBe true
 
         controller.beforeReload()
@@ -252,6 +373,53 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         newStart.join() shouldBe true
         controller.transitioning(runtime) shouldBe false
         verify(exactly = 1) { incidents.start(runtime, type, any(), 2_000L, any(), any()) }
+    }
+
+    test("a former chamber outside the zone returns a rejoining visitor only when the rock has been restored") {
+        val world = paper.server.addSimpleWorld("rc_atelier_compact_mine")
+        val player = paper.server.addPlayer("ReturningMiner")
+        val runtime = lifecycleRuntime(world)
+        val registry = MineRuntimeRegistry().also { it.replace(listOf(runtime)) }
+        val points = mockk<MinePointService>()
+        every { points.workingPlacements(runtime) } returns
+            requireNotNull(MinePointDefaults().zone("old_shafts", world.name)).workings
+        val placement = MineWorkingPlacementService(mockk(), mockk(), null, mockk(), points)
+        val travel = mockk<WorksiteExpeditionTravel>(relaxed = true)
+        val tasks = mockk<WorksiteTaskPort>()
+        val delayed = mutableListOf<() -> Unit>()
+        every { tasks.runLater(5L, any()) } answers { delayed.add(secondArg()) }
+        val controller = MineWorkingController(registry, placement, mockk(), mockk(), mockk(), mockk(),
+            travel, mockk(relaxed = true), mockk(), tasks, { 0L }, mockk())
+        val chamber = Location(world, 117.5, 97.0, 27.5)
+        val exit = Location(world, 71.5, 97.0, 27.5, -90f, 0f)
+        world.getChunkAt(7, 1).load()
+        world.getChunkAt(4, 1).load()
+        exit.block.getRelative(0, -1, 0).type = Material.STONE
+        player.teleport(chamber)
+        controller.recover(player)
+        verify(exactly = 0) { travel.evacuatePlayer(any(), any()) }
+        chamber.block.type = Material.STONE
+        chamber.block.getRelative(0, 1, 0).type = Material.STONE
+        var denied = true
+        every { travel.evacuatePlayer(player, exit) } answers {
+            if (denied) { denied = false; false } else player.teleport(secondArg<Location>())
+        }
+        controller.recover(player)
+        player.location shouldBe chamber
+        delayed.removeAt(0)()
+        player.location shouldBe exit
+        placement.blockedEntrance(runtime, exit) shouldBe null
+        player.teleport(chamber)
+        exit.block.type = Material.STONE
+        controller.recover(player)
+        player.location shouldBe chamber
+        exit.block.type = Material.AIR
+        val elsewhere = exit.clone().add(-2.0, 0.0, 0.0)
+        player.teleport(elsewhere)
+        delayed.removeAt(0)()
+        player.location shouldBe elsewhere
+        verify(exactly = 2) { travel.evacuatePlayer(player, exit) }
+        delayed.shouldBeEmpty()
     }
 
     test("walking through a ready working entrance is not cancelled and records the destination") {
@@ -294,6 +462,19 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         request.captured.destination.blockY shouldBe to.blockY
         request.captured.destination.blockZ shouldBe to.blockZ
         verify(exactly = 1) { travel.enterOnFoot(any(), any()) }
+
+        val deep = from.clone().add(7.0, 0.0, 0.0)
+        val back = deep.clone().add(-1.0, 0.0, 0.0)
+        every { scene.inside(deep) } returns true
+        every { scene.inside(back) } returns true
+        player.teleport(deep)
+        every { travel.busy(player) } returns true
+        controller.guardMovement(PlayerMoveEvent(player, deep, back)) shouldBe false
+        verify(exactly = 1) { travel.enterOnFoot(any(), any()) }
+        // A failed save must also allow walking back and retrying the receipt.
+        every { travel.busy(player) } returns false
+        controller.guardMovement(PlayerMoveEvent(player, deep, back)) shouldBe false
+        verify(exactly = 2) { travel.enterOnFoot(any(), any()) }
     }
 
     for (driveType in listOf(MineIncidentType.TUNNEL_DRIVE,MineIncidentType.RAIL_EXTENSION)) {
@@ -389,7 +570,8 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         val drive=mockk<MineDriveController>(relaxed=true)
         val entity=world.spawn(at,org.bukkit.entity.Interaction::class.java)
         val target=MineWorkingTarget("return-lift",WorksitePosition(world.name,4,65,4),"return-lift")
-        val lift=Location(world,72.5,97.0,27.5)
+        val lift=Location(world,28.5,111.0,43.5)
+        every { scene.plan.placement.floorId } returns "top"
         every { drive.zone(entity) } returns null
         every { presentation.target(entity) } returns (runtime.settings.id to target)
         every { sceneWorld.scene(runtime) } returns scene
@@ -398,7 +580,8 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         every { access.isAdminEditing(player) } returns false
         every { travel.evacuatePlayer(player,lift) } returns true
         val controller=MineWorkingController(registry,mockk(relaxed=true),sceneWorld,mockk(relaxed=true),mockk(relaxed=true),
-            presentation,travel,access,mockk(relaxed=true),mockk(relaxed=true),{2000L},drive,{lift})
+            presentation,travel,access,mockk(relaxed=true),mockk(relaxed=true),{2000L},drive,
+            { owner, floor -> lift.takeIf { owner === runtime && floor == "top" } })
         val click=org.bukkit.event.player.PlayerInteractEntityEvent(player,entity,org.bukkit.inventory.EquipmentSlot.HAND)
         // A preceding marker owner may cancel the native entity event before the
         // worksite router reaches this owner. Return handling must still be
@@ -407,9 +590,21 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         controller.onInteractEntity(click) shouldBe true
         verify(exactly=1) { travel.evacuatePlayer(player,lift) }
         verify(exactly=1) { travel.reconcile(player,inside=false) }
+        // The order can advance to another floor before the old return marker disappears.
+        val previous = runtime.state.sequence
+        every { sceneWorld.retainedScene(runtime.settings.id, previous) } returns scene
+        MineWorkingController::class.java.getDeclaredMethod(
+            "beginCompletionGrace", MineRuntime::class.java, Long::class.javaPrimitiveType!!,
+        ).also { it.isAccessible = true }.invoke(controller, runtime, previous)
+        runtime.state = runtime.state.copy(sequence = previous + 1, phase = MinePhase.MINING, incident = null)
+        every { sceneWorld.scene(runtime) } returns null
+        every { scene.returnHead() } returns target.position
+        (controller.visit(runtime, player) as WorkingVisit.Exit).viaHead shouldBe true
+        controller.onInteractEntity(click) shouldBe true
+        verify(exactly=2) { travel.evacuatePlayer(player,lift) }
         player.teleport(at.clone().add(15.0,0.0,0.0))
         controller.onInteractEntity(click)
-        verify(exactly=1) { travel.evacuatePlayer(player,lift) }
+        verify(exactly=2) { travel.evacuatePlayer(player,lift) }
     }
 
     test("completed working remains walkable during grace and restores after everyone leaves") {
@@ -453,11 +648,16 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         controller.transitioning(runtime) shouldBe true
         // A subsequent order may advance the runtime sequence while the old
         // prepared scene is still visible; it must not evict that scene early.
-        runtime.state = runtime.state.copy(sequence = runtime.state.sequence + 1)
+        runtime.state = runtime.state.copy(sequence = runtime.state.sequence + 1, phase = MinePhase.INCIDENT,
+            incident = MineIncidentState(type = MineIncidentType.ORE_WORKSHOP, required = 1, objectiveNonce = 12))
         every { sceneWorld.scene(runtime) } returns null
         val from = Location(world, 5.5, 65.0, 5.5)
         val to = Location(world, 6.5, 65.0, 6.5)
         every { scene.inside(to) } returns true
+        every { scene.inside(player.location) } returns true
+        every { scene.returnHead() } returns null
+        controller.visit(runtime, player) shouldBe WorkingVisit.Exit(scene.surface(), viaHead = false)
+        every { scene.inside(player.location) } returns false
         controller.guardMovement(PlayerMoveEvent(player, from, to)) shouldBe false
         controller.tick(runtime, 59_999L)
         controller.transitioning(runtime) shouldBe true
@@ -466,7 +666,7 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         verify(exactly = 1) { sceneWorld.startRestore(scene) }
     }
 
-    test("completion warning is sent fifteen seconds before hard deadline and visitors are evacuated") {
+    test("completion warns visitors and retries a refused evacuation even after the next shift starts") {
         val world = paper.server.addSimpleWorld("world")
         val player = paper.server.addPlayer("VisitorMiner")
         val runtime = lifecycleRuntime(world).also { it.state = it.state.copy(phase = MinePhase.MINING, incident = null) }
@@ -508,8 +708,15 @@ class MineWorkingLifecycleMockBukkitTest : FunSpec({
         verify(exactly = 0) { presentation.feedback(player, "closing-warning", any()) }
         controller.tick(runtime, 4 * 60_000L + 45_000L)
         verify(exactly = 1) { presentation.feedback(player, "closing-warning", any()) }
+        runtime.state = runtime.state.copy(sequence = runtime.state.sequence + 1)
+        every { sceneWorld.scene(runtime) } returns null
+        every { travel.evacuatePlayer(player, surface) } returnsMany listOf(false, true)
         controller.tick(runtime, 5 * 60_000L)
         verify(exactly = 1) { travel.evacuatePlayer(player, surface) }
+        controller.transitioning(runtime) shouldBe true
+        verify(exactly = 0) { sceneWorld.startRestore(scene) }
+        controller.tick(runtime, 5 * 60_000L + 50L)
+        verify(exactly = 2) { travel.evacuatePlayer(player, surface) }
         verify(exactly = 1) { sceneWorld.startRestore(scene) }
     }
 

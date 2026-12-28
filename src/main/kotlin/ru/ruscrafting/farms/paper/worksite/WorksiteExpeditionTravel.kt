@@ -51,7 +51,7 @@ internal class WorksiteExpeditionTravel(
 
     private fun enter(request: EntryRequest, teleport: Boolean, onEntered: () -> Unit, stillValid: () -> Boolean) {
         val player = request.player
-        if (!validEntry(request) || busy(player) || !stillValid()) return
+        if (!validEntry(request, teleport) || busy(player) || !stillValid()) return
         val record = FarmBurrowReturn(
             player.uniqueId, request.zoneId, request.sequence,
             request.surface.world.name, request.surface.x, request.surface.y, request.surface.z,
@@ -68,7 +68,7 @@ internal class WorksiteExpeditionTravel(
                 val entered = tasks.runSync(token) {
                     callbackRan = true
                     val currentAttempt = pending.remove(record.playerId, record)
-                    if (!currentAttempt || !validEntry(request) || !stillValid()) {
+                    if (!currentAttempt || !validEntry(request, teleport) || !stillValid()) {
                         if (currentAttempt) acknowledge(record)
                         return@runSync
                     }
@@ -186,10 +186,12 @@ internal class WorksiteExpeditionTravel(
 
     private fun advance(playerId: UUID): Long = generations.compute(playerId) { _, current -> (current ?: 0L) + 1L }!!
 
-    private fun validEntry(request: EntryRequest): Boolean {
+    private fun validEntry(request: EntryRequest, teleport: Boolean): Boolean {
         val player = request.player
+        // On foot the owning room validates its live footprint in stillValid.
+        // A runner can already be well beyond the door when the write completes.
         return player.isOnline && !player.isDead && !access.isAdminEditing(player) &&
-            player.world === request.surface.world && player.location.distanceSquared(request.surface) <= 25.0 &&
+            player.world === request.surface.world && (!teleport || player.location.distanceSquared(request.surface) <= 25.0) &&
             access.hasAccess(player, request.permission)
     }
 

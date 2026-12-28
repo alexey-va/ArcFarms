@@ -149,7 +149,8 @@ internal class MineVeinController(
             if (now < nextCheck.getOrDefault(runtime, 0L)) return
             val positions = index.loadedTargets(runtime.settings.id, MineAnchorRole.SUPPORT)
                 .filterTo(linkedSetOf()) {
-                    it.world == world.name && runtime.region.contains(Location(world, it.x.toDouble(), it.y.toDouble(), it.z.toDouble()))
+                    it.world == world.name && runtime.onShiftFloor(it.y) &&
+                        runtime.region.contains(Location(world, it.x.toDouble(), it.y.toDouble(), it.z.toDouble()))
                 }
                 .toList()
             val indexedMineables = index.loadedTargets(runtime.settings.id, MineAnchorRole.MINEABLE)
@@ -190,7 +191,8 @@ internal class MineVeinController(
         val pendingRecords = recovery.records(runtime.settings.id).filter {
             // A native-break intent can already be durable while its ore is still visible.
             // That same block must not count as both current and future order supply.
-            it.nextMaterial in materialNames && WorksitePosition(it.world, it.x, it.y, it.z) !in matching
+            runtime.onShiftFloor(it.y) && it.nextMaterial in materialNames &&
+                WorksitePosition(it.world, it.x, it.y, it.z) !in matching
         }
         val pending = pendingRecords.size
         val shortageByResource = if (order.normalizedRequirements.isEmpty()) emptyMap() else generationByResource.mapValues { (resource, generatedVariants) ->
@@ -210,7 +212,7 @@ internal class MineVeinController(
         val missing = if (order.normalizedRequirements.isEmpty()) {
             (runtime.rules().miningQuota - runtime.state.mined - available - pending).coerceAtLeast(0)
         } else shortageByResource.values.sum()
-        val players = world.players.filter { runtime.region.contains(it.location) }.map { it.location }
+        val players = world.players.map { it.location }.filter { runtime.region.contains(it) && runtime.onShiftFloor(it.blockY) }
         val candidates = if (missing == 0) emptySet() else positions.filterTo(linkedSetOf()) { p ->
             val snapshot = snapshots.getValue(p)
             host(snapshot.type) && snapshot.exposed && !recovery.containsPosition("${p.world}:${p.x}:${p.y}:${p.z}")

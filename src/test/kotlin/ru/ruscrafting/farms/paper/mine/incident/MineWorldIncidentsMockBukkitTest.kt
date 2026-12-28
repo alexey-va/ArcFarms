@@ -65,8 +65,8 @@ class MineWorldIncidentsMockBukkitTest : FunSpec({
         for (blocked in listOf(null, centre, edge)) {
             val checks = mutableListOf<WorksitePosition>()
             val index = mockk<MineBlockIndex> {
-                every { incidentTargets(any(), any(), any()) } answers { emptyList<WorksitePosition>().iterator() }
-                every { incidentTargets("old_shafts", MineAnchorRole.NEST, false) } answers { listOf(centre).iterator() }
+                every { incidentTargets(any(), any(), any(), any()) } answers { emptyList<WorksitePosition>().iterator() }
+                every { incidentTargets("old_shafts", MineAnchorRole.NEST, false, null) } answers { listOf(centre).iterator() }
                 every { isLiveTarget("old_shafts", any(), MineAnchorRole.NEST, any()) } answers {
                     val point = secondArg<WorksitePosition>()
                     checks.add(point)

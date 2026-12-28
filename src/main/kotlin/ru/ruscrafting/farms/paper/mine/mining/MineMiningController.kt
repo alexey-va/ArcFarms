@@ -30,6 +30,7 @@ import ru.ruscrafting.farms.paper.mine.recovery.MineBlockMutation
 import java.util.concurrent.CompletableFuture
 import java.util.UUID
 import java.util.random.RandomGenerator
+import ru.ruscrafting.farms.paper.worksite.canReceiveGuidance
 import java.util.logging.Level
 
 internal class MineMiningController(
@@ -89,14 +90,16 @@ internal class MineMiningController(
         prune()
         val miners = registry.snapshot().filter { it.state.phase == MinePhase.MINING }.flatMap { runtime ->
             runtime.region.world.players.filter { player ->
-                registry.forAudience(player.location) === runtime && access.hasAccess(player, runtime.settings.permission) &&
-                    !access.isAdminEditing(player) && MaterialRules.isPickaxe(player.inventory.itemInMainHand)
+                runtime.onShiftFloor(player.location.blockY) && registry.forAudience(player.location) === runtime &&
+                    access.hasAccess(player, runtime.settings.permission) &&
+                    player.canReceiveGuidance(access) && !player.isDead && MaterialRules.isPickaxe(player.inventory.itemInMainHand)
             }.map { runtime to it }
         }
         if (miners.isEmpty()) return
         val (runtime, player) = miners[Math.floorMod(nextMiner++, miners.size)]
         val at = player.location
         val nearby = index.nearbyTargets(runtime.settings.id, MineAnchorRole.MINEABLE, at, PREWARM_RADIUS)
+            .filter { runtime.onShiftFloor(it.y) }
             .sortedBy { point ->
                 (point.x + 0.5 - at.x) * (point.x + 0.5 - at.x) +
                     (point.y + 0.5 - at.y) * (point.y + 0.5 - at.y) +
@@ -189,7 +192,7 @@ internal class MineMiningController(
             transitions.apply(runtime, MineShiftEngine.mineTarget(
                 runtime.state, runtime.rules(), event.player.uniqueId, original.name, order.normalizedRequirements,
             ), event.player)
-            if (requirement != null && before < requirement &&
+            if (runtime.shiftFloor == null && requirement != null && before < requirement &&
                 (runtime.state.minedByMaterial[resource] ?: 0) >= requirement) {
                 audience.showScreenTitle(event.player, MessageKey.MINE_RESOURCE_COMPLETED,
                     values = mapOf("resource" to MineResourceText.name(locale, resource, event.player)),
@@ -233,7 +236,10 @@ internal class MineMiningController(
 
     private fun rejection(runtime: MineRuntime, player: Player, block: Block): Denial? = when {
         !access.hasAccess(player, runtime.settings.permission) -> Denial("missing_permission", MessageKey.ZONE_LOCKED)
+        !player.canReceiveGuidance(access) || player.isDead -> Denial("observer", MessageKey.MINE_ORDER_PAUSED)
         !access.isOperational() -> Denial("runtime_not_operational", MessageKey.MINE_ORDER_PAUSED)
+        !runtime.onShiftFloor(player.location.blockY) || !runtime.onShiftFloor(block.y) ->
+            Denial("wrong_shift_floor", MessageKey.MINE_WRONG_FLOOR)
         runtime.state.phase != MinePhase.MINING -> Denial("phase_not_mining",
             if (runtime.settings.miningOnly) MessageKey.MINE_ORDER_PAUSED else MessageKey.MINE_PROSPECT_REQUIRED)
         !MaterialRules.isPickaxe(player.inventory.itemInMainHand) -> Denial("pickaxe_required", MessageKey.MINE_PICKAXE_REQUIRED)

@@ -2,6 +2,7 @@ package ru.ruscrafting.farms.paper.worksite
 
 import org.bukkit.Location
 import org.bukkit.entity.Player
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.ruscrafting.farms.paper.ActivityBarKey
 import java.util.UUID
 
@@ -10,8 +11,10 @@ internal class WorksiteGuidancePresenter(
     private val access: WorksiteAccessPort,
     private val source: WorksiteGuidanceSource,
     private val stallMillis: Long = 12_000L,
+    displays: PaperPacketDisplays? = null,
 ) {
     private val sessions = mutableMapOf<UUID, Session>()
+    private val arrows = displays?.let(::WorksiteGuidanceArrows)
 
     init {
         require(stallMillis in 1_000L..300_000L) { "Worksite guidance stall interval is invalid" }
@@ -22,8 +25,10 @@ internal class WorksiteGuidancePresenter(
     fun updateHud(now: Long, sharedExpected: MutableSet<ru.ruscrafting.farms.paper.ActivityBarKey>? = null) {
         require(now >= 0) { "Worksite guidance time cannot be negative" }
         val expected = sharedExpected ?: mutableSetOf()
-        source.participants().distinctBy(Player::getUniqueId).forEach { player ->
-            if (!player.isOnline || access.isAdminEditing(player)) {
+        val participants = source.participants().associateBy(Player::getUniqueId)
+        sessions.keys.retainAll(participants.keys)
+        participants.values.forEach { player ->
+            if (!player.canReceiveGuidance(access)) {
                 releasePlayer(player)
                 return@forEach
             }
@@ -49,7 +54,18 @@ internal class WorksiteGuidancePresenter(
                 expected,
             )
             audience.updateSidebar(player, view.runtimeKey, view.title, view.sidebarRows)
-            if (view.screenTitles && changed && !resumedFromSilentView &&
+            if (view.announcementKey != null) {
+                val announced = previous?.takeIf { it.runtimeKey == view.runtimeKey }?.announcedStep
+                val pending = view.screenTitles && announced != view.announcementKey
+                val occupied = pending && audience.isScreenTitleActive(player) &&
+                    (previous?.announcedSubtitle == null || !audience.isScreenTitleActive(player, previous.announcedSubtitle))
+                if (pending && !occupied) {
+                    audience.showScreenTitle(player, view.title, view.subtitle)
+                    session = session.copy(announcedStep = view.announcementKey, announcedSubtitle = view.subtitle)
+                } else {
+                    session = session.copy(announcedStep = announced, announcedSubtitle = previous?.announcedSubtitle)
+                }
+            } else if (view.screenTitles && changed && !resumedFromSilentView &&
                 (!view.quietProgress || previous == null || previous.runtimeKey != view.runtimeKey || previous.subtitle != view.subtitle)) {
                 audience.showScreenTitle(player, view.title, view.subtitle)
             } else if (view.screenTitles && !view.quietProgress && elapsed(now, session.lastProgressAt) >= stallMillis && elapsed(now, session.lastReminderAt) >= stallMillis) {
@@ -62,9 +78,19 @@ internal class WorksiteGuidancePresenter(
     }
 
     fun emitParticles() {
+        val desired = mutableMapOf<WorksiteGuidanceArrows.Anchor, MutableSet<UUID>>()
         source.participants().distinctBy(Player::getUniqueId).forEach { player ->
-            if (!player.isOnline || access.isAdminEditing(player)) return@forEach
-            nearestLoadedTargets(player, source.particleTargets(player)).forEach { target ->
+            if (!player.canReceiveGuidance(access)) return@forEach
+            for (target in nearestLoadedTargets(player, source.particleTargets(player))) {
+                if (target.arrowTip != null) {
+                    val tip = target.arrowTip.clone().apply {
+                        yaw = 0f
+                        pitch = 0f
+                    }
+                    val anchor = WorksiteGuidanceArrows.Anchor(tip, target.color, 2f)
+                    desired.getOrPut(anchor) { mutableSetOf() } += player.uniqueId
+                    continue
+                }
                 repeat(target.columnParticles) { index ->
                     val point = target.position.clone().add(0.0, index * target.columnStep, 0.0)
                     if (target.bright) audience.spawnGuidanceSpark(player, point)
@@ -72,22 +98,31 @@ internal class WorksiteGuidancePresenter(
                 }
             }
         }
+        arrows?.reconcile(desired)
+    }
+
+    fun clear() {
+        arrows?.clear()
+        sessions.clear()
     }
 
     fun recordProgress(playerId: UUID, runtimeKey: String, progressVersion: Long, now: Long) {
         require(runtimeKey.isNotBlank()) { "Worksite guidance runtime key cannot be blank" }
         require(progressVersion >= 0 && now >= 0) { "Worksite guidance progress marker is invalid" }
-        val previous = sessions[playerId]
+        val previous = sessions[playerId]?.takeIf { it.runtimeKey == runtimeKey }
         sessions[playerId] = Session(
             runtimeKey,
             progressVersion,
             now,
             now,
-            screenTitles = previous?.takeIf { it.runtimeKey == runtimeKey }?.screenTitles ?: true,
+            screenTitles = previous?.screenTitles ?: true,
+            announcedStep = previous?.announcedStep,
+            announcedSubtitle = previous?.announcedSubtitle,
         )
     }
 
     fun releasePlayer(player: Player) {
+        arrows?.releasePlayer(player.uniqueId)
         sessions.remove(player.uniqueId)
         audience.removePlayerBars(player)
     }
@@ -128,6 +163,8 @@ internal class WorksiteGuidancePresenter(
         val lastReminderAt: Long,
         val subtitle: net.kyori.adventure.text.Component? = null,
         val screenTitles: Boolean = true,
+        val announcedStep: String? = null,
+        val announcedSubtitle: net.kyori.adventure.text.Component? = null,
     )
 
 }

@@ -57,7 +57,8 @@ internal object PaperMineCreatureNavigation : MineCreatureNavigation {
     }
 
     internal fun safeStep(runtime: MineRuntime, location: Location, floorY: Int): Boolean {
-        if (location.world !== runtime.region.world || (location.y < floorY - 0.25 || location.y > floorY + 3.25) || !runtime.region.contains(location)) return false
+        if (location.world !== runtime.region.world || !runtime.onShiftFloor(location.blockY) ||
+            location.y < floorY - 0.25 || location.y > floorY + 3.25 || !runtime.region.contains(location)) return false
         return listOf(-0.32, 0.32).all { dx -> listOf(-0.32, 0.32).all { dz ->
             val foot = location.clone().add(dx, 0.0, dz)
             val world = runtime.region.world

@@ -17,6 +17,11 @@ import ru.ruscrafting.farms.paper.worksite.scene.WorksitePreparedScene
 import ru.ruscrafting.farms.paper.worksite.scene.WorksitePreparedSceneOwner
 import ru.ruscrafting.farms.paper.worksite.scene.WorksitePreparedSceneRecord
 
+internal sealed interface WorkingVisit {
+    data object Active : WorkingVisit
+    data class Exit(val at: Location, val viaHead: Boolean) : WorkingVisit
+}
+
 internal data class MineWorkingScene(val plan: MineWorkingPlan, val blocks: WorksitePreparedScene,
     private val ceiling: Int = plan.blocks.keys.maxOf(WorksitePosition::y),
     val chunks: Set<Pair<Int, Int>> = plan.blocks.keys.mapTo(linkedSetOf()) { it.x shr 4 to (it.z shr 4) },
@@ -27,6 +32,26 @@ internal data class MineWorkingScene(val plan: MineWorkingPlan, val blocks: Work
         WorksitePosition(location.world.name, location.blockX, floor + 1, location.blockZ) in plan.blocks
 
     fun surface(): Location = blocks.surface.clone()
+
+    fun nearFootprint(at: Location, radius: Int): Boolean {
+        if (at.world !== blocks.world || at.blockY !in floor - radius..ceiling + radius) return false
+        if (inside(at)) return true
+        val xs = ((at.blockX - radius) shr 4)..((at.blockX + radius) shr 4)
+        val zs = ((at.blockZ - radius) shr 4)..((at.blockZ + radius) shr 4)
+        if (chunks.none { (x, z) -> x in xs && z in zs }) return false
+        return plan.footprint.any { p ->
+            val dx = p.x + 0.5 - at.x
+            val dy = p.y - at.y
+            val dz = p.z + 0.5 - at.z
+            dx * dx + dy * dy + dz * dz <= radius * radius
+        }
+    }
+
+    fun returnHead(): WorksitePosition? {
+        val placement = plan.placement
+        if (!MineDriveLayout.machine(plan.type, placement)) return null
+        return MineDriveLayout.returnPoint(placement, MineDriveLayout.rail(plan.type, placement))
+    }
 }
 
 /** Mine-specific stage projection over the same exact-original journal used by farm underground scenes. */
@@ -43,16 +68,18 @@ internal class MineWorkingWorld(
     private val retained = mutableSetOf<String>()
     private val projectedDrive = mutableMapOf<String, ru.ruscrafting.farms.domain.MineDriveProgress>()
 
-    private data class Capture(val runtime: MineRuntime, val sequence: Long, val plan: MineWorkingPlan,
+    private data class Capture(val runtime: MineRuntime, val attempt: MineWorkingAttempt, val plan: MineWorkingPlan,
         val placement: MineWorkingPlacement, val entries: List<Map.Entry<WorksitePosition,String>>,
         val records: MutableList<WorksitePreparedSceneRecord> = mutableListOf(),
-        val types: MutableMap<WorksitePosition,Material> = mutableMapOf(), var cursor: Int = 0)
+        val types: MutableMap<WorksitePosition,Material> = mutableMapOf(), var cursor: Int = 0) {
+        val sequence get() = attempt.sequence
+    }
+    private data class Reserve(val attempt: MineWorkingAttempt, val plan: MineWorkingPlan, val scene: WorksitePreparedScene)
     private val captures = linkedMapOf<Pair<String,MineIncidentType>,Capture>()
-    private val captured = mutableMapOf<Pair<String,MineIncidentType>,Pair<MineWorkingPlacement,WorksitePreparedScene>>()
-    private val capturedPlans = mutableMapOf<Pair<String,MineIncidentType>,MineWorkingPlan>()
+    private val captured = mutableMapOf<Pair<String,MineIncidentType>,Reserve>()
     private val captureData = mutableMapOf<String,String>()
     private var epoch = 0L
-    private val captureRequests = mutableMapOf<Pair<String, MineIncidentType>, Any>()
+    private val captureRequests = mutableMapOf<Pair<String, MineIncidentType>, MineWorkingAttempt>()
     private val recoveryPlans = mutableMapOf<String, MineWorkingPlan>()
     private val planRequests = mutableSetOf<String>()
     private val pendingPreparations = mutableMapOf<String, CompletableFuture<Boolean>>()
@@ -61,19 +88,40 @@ internal class MineWorkingWorld(
     private val projecting = mutableMapOf<String, ProjectionRequest>()
     private val pendingProjection = mutableMapOf<String, ProjectionRequest>()
 
+    fun reserved(runtime: MineRuntime, type: MineIncidentType): MineWorkingPlacement? {
+        val key = runtime.settings.id to type
+        val reserve = captured[key] ?: return null
+        if (reserve.attempt.current(runtime)) return reserve.plan.placement
+        captured.remove(key)
+        return null
+    }
+
+    fun capturing(runtime: MineRuntime, type: MineIncidentType): Boolean {
+        val key = runtime.settings.id to type
+        return (captureRequests[key] ?: captures[key]?.attempt)?.current(runtime) == true
+    }
+
+    fun discard(runtime: MineRuntime, type: MineIncidentType) {
+        val key = runtime.settings.id to type
+        captures.remove(key)
+        captured.remove(key)
+        captureRequests.remove(key)
+    }
+
     fun prewarm(runtime: MineRuntime, type: MineIncidentType, placement: MineWorkingPlacement) {
+        if (!runtime.allowsWorking(type, placement)) return
+        if (capturing(runtime, type) || reserved(runtime, type) == placement) return
+        discard(runtime, type)
         if (tasks != null) { prewarmAsync(runtime, type, placement); return }
         val key=runtime.settings.id to type
-        if(key in captures || captured[key]?.first==placement) return
         val plan=MineWorkingLayout.plan(type,placement)
-        captures[key]=Capture(runtime,runtime.state.sequence,plan,placement,plan.blocks.entries.toList())
+        captures[key]=Capture(runtime,MineWorkingAttempt(runtime),plan,placement,plan.blocks.entries.toList())
     }
 
     private fun prewarmAsync(runtime: MineRuntime, type: MineIncidentType, placement: MineWorkingPlacement) {
         val work = requireNotNull(tasks)
         val key = runtime.settings.id to type
-        if (key in captureRequests || captured[key]?.let { it.first == placement && it.second.sequence == runtime.state.sequence } == true) return
-        val request = Any()
+        val request = MineWorkingAttempt(runtime)
         captureRequests[key] = request
         val token = work.lifecycleToken()
         val source = epoch
@@ -83,7 +131,7 @@ internal class MineWorkingWorld(
         val zoneId = runtime.settings.id
         val minimum = world.minHeight
         val maximum = world.maxHeight
-        fun current() = epoch == source && captureRequests[key] === request && runtime.state.sequence == sequence &&
+        fun current() = epoch == source && captureRequests[key] === request && request.current(runtime) &&
             registry.byId(zoneId) === runtime && org.bukkit.Bukkit.getWorld(worldName) === world
         work.compute {
             val plan = MineWorkingLayout.plan(type, placement)
@@ -116,10 +164,9 @@ internal class MineWorkingWorld(
             } }
         }.thenCompose { it } }.thenCompose { (plan, records) -> work.callSync(token) {
             check(current())
-            captured[key] = placement to WorksitePreparedScene(world, zoneId, sequence, 0,
+            captured[key] = Reserve(request, plan, WorksitePreparedScene(world, zoneId, sequence, 0,
                 placement.position(0, 1, -1).location(world), placement.position(0, 1, 1).location(world),
-                placement.position(0, 1, 3).location(world), records)
-            capturedPlans[key] = plan
+                placement.position(0, 1, 3).location(world), records))
         } }.whenComplete { _, _ -> work.callSync(token) { captureRequests.remove(key, request) } }
     }
 
@@ -129,10 +176,10 @@ internal class MineWorkingWorld(
         pendingPreparations[sceneKey]?.let { return it }
         if (owner.restoring(runtime.settings.id) || sceneKey in retiring || sceneKey in scenes) return CompletableFuture.completedFuture(false)
         val key = runtime.settings.id to type
-        val reserve = captured.remove(key)?.takeIf { it.first == placement && it.second.sequence == runtime.state.sequence }
+        val reserve = captured.remove(key)?.takeIf { it.plan.placement == placement && it.attempt.current(runtime) }
             ?: return CompletableFuture.completedFuture(false)
-        val plan = capturedPlans.remove(key) ?: return CompletableFuture.completedFuture(false)
-        val old = reserve.second
+        val plan = reserve.plan
+        val old = reserve.scene
         val token = work.lifecycleToken()
         val result = CompletableFuture<Boolean>()
         pendingPreparations[sceneKey] = result
@@ -141,10 +188,12 @@ internal class MineWorkingWorld(
             Triple(old.records.map { it.copy(sceneId = sceneId(nonce)) }, plan.blocks.keys.maxOf(WorksitePosition::y),
                 plan.blocks.keys.mapTo(linkedSetOf()) { it.x shr 4 to (it.z shr 4) })
         }.thenCompose { (records, ceiling, chunks) -> work.callSync(token) {
-            check(pendingPreparations[sceneKey] === result && registry.byId(old.zoneId) === runtime &&
-                runtime.state.sequence == old.sequence && sceneKey !in retiring && sceneKey !in scenes)
+            if (pendingPreparations[sceneKey] !== result || registry.byId(old.zoneId) !== runtime ||
+                !reserve.attempt.current(runtime) || sceneKey in retiring || sceneKey in scenes)
+                return@callSync CompletableFuture.completedFuture(false)
             val prepared = WorksitePreparedScene(old.world, old.zoneId, old.sequence, sceneId(nonce), old.surface, old.start, old.end, records)
             val scene = MineWorkingScene(plan, prepared, ceiling, chunks)
+            if (runtime.state.incident == null && occupied(scene)) return@callSync CompletableFuture.completedFuture(false)
             admitted = scene
             scenes[sceneKey] = scene
             owner.prepareAllAsync(listOf(prepared))
@@ -167,7 +216,7 @@ internal class MineWorkingWorld(
         val entry=captures.entries.firstOrNull() ?: return
         val (key,c)=entry
         val world=c.runtime.region.world
-        if(c.runtime.state.sequence!=c.sequence) { captures.remove(key);return }
+        if(!c.attempt.current(c.runtime)) { captures.remove(key);return }
         val deadline=System.nanoTime()+1_000_000L
         repeat(128) {
             if(System.nanoTime()>deadline) return
@@ -175,10 +224,10 @@ internal class MineWorkingWorld(
                 val valid=MineWorkingPlanner.rejection(c.plan) { p -> c.types[p] ?: if(world.isChunkLoaded(p.x shr 4,p.z shr 4)) world.getBlockAt(p.x,p.y,p.z).type else null } == null
                 if(!valid) { captures.remove(key);return }
                 val records=c.records.toList()
-                captured[key]=c.placement to WorksitePreparedScene(world,c.runtime.settings.id,c.sequence,0,
+                captured[key]=Reserve(c.attempt,c.plan,WorksitePreparedScene(world,c.runtime.settings.id,c.sequence,0,
                     c.placement.position(0,1,-1).location(world),c.placement.position(0,1,1).location(world),
-                    c.placement.position(0,1,3).location(world),records)
-                capturedPlans[key]=c.plan;captures.remove(key);return
+                    c.placement.position(0,1,3).location(world),records))
+                captures.remove(key);return
             }
             val (p,data)=next
             if(!world.isChunkLoaded(p.x shr 4,p.z shr 4) || occupiedByRecovery(p) || p.y !in world.minHeight until world.maxHeight) {
@@ -197,17 +246,23 @@ internal class MineWorkingWorld(
     fun prepare(runtime: MineRuntime, type: MineIncidentType, placement: MineWorkingPlacement, nonce: Long): Boolean {
         if (owner.restoring(runtime.settings.id) || retiring.any { it.startsWith("${runtime.settings.id}:") }) return false
         val key=runtime.settings.id to type
-        val reserve=captured.remove(key)?.takeIf { it.first==placement && it.second.sequence==runtime.state.sequence } ?: return false
-        val plan=capturedPlans.remove(key) ?: return false
-        val old=reserve.second
+        val reserve=captured.remove(key)?.takeIf { it.plan.placement == placement && it.attempt.current(runtime) } ?: return false
+        val plan=reserve.plan
+        val old=reserve.scene
         val scene=WorksitePreparedScene(old.world,old.zoneId,old.sequence,sceneId(nonce),old.surface,old.start,old.end,
             old.records.map { it.copy(sceneId=sceneId(nonce)) })
+        val working = MineWorkingScene(plan, scene)
+        if (runtime.state.incident == null && occupied(working)) return false
         if (!owner.prepareIncrementally(scene,128)) return false
-        scenes[key(runtime)] = MineWorkingScene(plan, scene)
+        scenes[key(runtime)] = working
         return true
     }
 
     fun scene(runtime: MineRuntime): MineWorkingScene? {
+        runtime.state.incident?.let { incident ->
+            val saved = incident.working?.placement
+            if (saved != null && !runtime.allowsWorking(incident.type, saved)) return null
+        }
         scenes[key(runtime)]?.let { return it }
         val incident = runtime.state.incident ?: return null
         if (incident.type == MineIncidentType.ORE_WORKSHOP) return null
@@ -215,14 +270,17 @@ internal class MineWorkingWorld(
         val placement = working.placement
         val world = runtime.region.world
         val sceneKey = key(runtime)
-        val plan = if (tasks == null) MineWorkingLayout.plan(incident.type, placement) else recoveryPlans[sceneKey] ?: run {
+        val plan = if (tasks == null) MineWorkingLayout.plan(incident.type, placement) else recoveryPlans[sceneKey]
+            ?.takeIf { it.placement == placement && it.type == incident.type } ?: run {
             if (planRequests.add(sceneKey)) {
                 val work = requireNotNull(tasks)
                 val token = work.lifecycleToken()
                 val source = epoch
                 work.compute { MineWorkingLayout.plan(incident.type, placement) }.thenCompose { value -> work.callSync(token) {
                     if (epoch != source) return@callSync
-                    if (runtime.state.incident?.objectiveNonce == incident.objectiveNonce) recoveryPlans[sceneKey] = value
+                    if (registry.byId(runtime.settings.id) === runtime && key(runtime) == sceneKey &&
+                        runtime.state.incident?.objectiveNonce == incident.objectiveNonce &&
+                        runtime.state.incident?.working?.placement == placement) recoveryPlans[sceneKey] = value
                     planRequests.remove(sceneKey)
                 } }
             }
@@ -237,7 +295,7 @@ internal class MineWorkingWorld(
             start = placement.position(0, 1, 1).location(world), end = placement.position(0, 1, 3).location(world),
         )
         if (tasks != null && stored == null && status == ru.ruscrafting.farms.paper.worksite.scene.WorksitePreparedSceneEnsureResult.UNAVAILABLE &&
-            (runtime.settings.id to incident.type) in captured) {
+            reserved(runtime, incident.type) == placement) {
             prepareAsync(runtime, incident.type, placement, incident.objectiveNonce)
         }
         return stored?.let { MineWorkingScene(plan, it) }?.also { scenes[key(runtime)] = it }
@@ -553,7 +611,6 @@ internal class MineWorkingWorld(
         projectedDrive.clear()
         captures.clear()
         captured.clear()
-        capturedPlans.clear()
         captureData.clear()
         ready.clear()
         owner.clearQueues(keepCompletedScenes)

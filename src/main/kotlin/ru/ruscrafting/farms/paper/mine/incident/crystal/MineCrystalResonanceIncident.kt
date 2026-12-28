@@ -14,6 +14,7 @@ import org.bukkit.event.block.Action
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.inventory.EquipmentSlot
 import ru.ruscrafting.farms.config.ArcFarmsLocale
+import ru.ruscrafting.farms.config.MineShiftFloor
 import ru.ruscrafting.farms.domain.EngineResult
 import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.MinePhase
@@ -36,6 +37,8 @@ import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentPlacementReport
 import ru.ruscrafting.farms.paper.mine.incident.blockType
 import ru.ruscrafting.farms.paper.mine.incident.entity.hasMineObjectiveMarkerSpace
+import ru.ruscrafting.farms.paper.mine.incident.incidentHeights
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentPosition
 import ru.ruscrafting.farms.paper.mine.incident.orderMineIncidentPositions
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
@@ -60,7 +63,7 @@ internal class MineCrystalResonanceIncident(
 ) {
     private val planner = MineCrystalWallPlan(index, recovery)
     private data class Placement(val runtime: MineRuntime, val region: ru.ruscrafting.farms.paper.ActivityRegion,
-        val sequence: Long, val search: MineCrystalWallPlan.Search, val usable: Int, val considered: Int,
+        val sequence: Long, val floor: MineShiftFloor?, val search: MineCrystalWallPlan.Search, val usable: Int, val considered: Int,
         var retryAt: Long = 0, var failure: String? = null)
     private val placements = mutableMapOf<String, Placement>()
     private data class Session(val sequence: Long, val nonce: Long, var lastEmissionAt: Long = Long.MIN_VALUE,
@@ -106,9 +109,14 @@ internal class MineCrystalResonanceIncident(
         val source = candidateStock?.report(runtime, MineIncidentType.CRYSTAL_RESONANCE, 4)
         val reason = placement?.failure ?: placement?.search?.reason
             ?: if (placement?.search?.result == null) "search_pending" else null
+        val rejected = if (reason == null) emptyMap() else buildMap {
+            put(reason, 1)
+            if (placement?.search?.crystals.orEmpty().size < 4) {
+                source?.rejected?.forEach { (key, count) -> put(key, count) }
+            }
+        }
         return MineIncidentPlacementReport(MineIncidentType.CRYSTAL_RESONANCE, 4,
-            placement?.usable ?: source?.usable ?: 0, placement?.considered ?: source?.considered ?: 0,
-            reason?.let { mapOf(it to 1) }.orEmpty())
+            placement?.usable ?: source?.usable ?: 0, placement?.considered ?: source?.considered ?: 0, rejected)
     }
 
     fun invalidate(runtime: MineRuntime) { placements.remove(runtime.settings.id) }
@@ -135,16 +143,16 @@ internal class MineCrystalResonanceIncident(
             (crystals == null || it.search.crystals == crystals) && (it.retryAt == 0L || now < it.retryAt) }
         val placement = cached ?: run {
             val source = crystals ?: candidateStock?.candidates(runtime, MineIncidentType.CRYSTAL_RESONANCE)
-                ?: index.loadedTargets(runtime.settings.id, MineAnchorRole.CRYSTAL).take(32)
+                ?: index.loadedTargets(runtime.settings.id, MineAnchorRole.CRYSTAL, runtime.incidentHeights).take(32)
             val available = source.filter { usable(runtime, it) }
             val ordered = if (crystals != null) available else orderMineIncidentPositions(runtime, available, 4,
                 MineIncidentType.CRYSTAL_RESONANCE.ordinal + 1L)
-            val selected = ordered.firstOrNull()?.let { anchor ->
-                ordered.filter { kotlin.math.abs(it.y - anchor.y) <= 2 }.take(4)
-            }.orEmpty()
+            val selected = if (crystals != null) ordered else ordered.asSequence().map { it.y }.distinct()
+                .map { y -> ordered.filter { it.y in y..y + 2 }.take(4) }
+                .firstOrNull { it.size == 4 }.orEmpty()
             val search = planner.prepare(runtime, selected)
             if (selected.size < 4 && source.any { it.blockType() == null }) search.reason = "chunk_unloaded"
-            Placement(runtime, runtime.region, runtime.state.sequence, search, available.size,
+            Placement(runtime, runtime.region, runtime.state.sequence, runtime.shiftFloor, search, available.size,
                 candidateStock?.report(runtime, MineIncidentType.CRYSTAL_RESONANCE, 4)?.considered ?: source.size)
                 .also { placements[runtime.settings.id] = it }
         }
@@ -156,15 +164,17 @@ internal class MineCrystalResonanceIncident(
     }
 
     private fun current(runtime: MineRuntime, placement: Placement): Boolean = placement.runtime === runtime &&
-        placement.region === runtime.region && placement.sequence == runtime.state.sequence
+        placement.region === runtime.region && placement.sequence == runtime.state.sequence && placement.floor == runtime.shiftFloor
 
     fun hit(runtime: MineRuntime, targetId: String, player: Player, insideForgivingWindow: Boolean): Boolean {
-        if (!active(runtime) || !insideForgivingWindow || !upgradeLegacy(runtime)) return false
+        if (!active(runtime) || !insideForgivingWindow || runtime.shiftFloor != null && !runtime.onShiftFloor(player.location.blockY) ||
+            !upgradeLegacy(runtime)) return false
         val incident = runtime.state.incident ?: return false
         if (incident.crystal?.phase != MineCrystalPhase.CHARGING) return false
         val objective = runtime.state.objective ?: return false
         val target = objective.target(targetId) ?: return false
         if (!usable(runtime, target.position) || player.world !== runtime.region.world || player.isDead ||
+            !runtime.onShiftFloor(player.location.blockY) ||
             player.gameMode == GameMode.SPECTATOR || player.location.distanceSquared(location(runtime, target.position)) > 36.0) return false
         val completed = ObjectiveTargetPool.complete(objective, targetId, player.uniqueId)
         if (!completed.accepted) return false
@@ -203,6 +213,10 @@ internal class MineCrystalResonanceIncident(
 
     fun tick(runtime: MineRuntime, participants: Collection<Player>, now: Long) {
         if (!active(runtime)) { cleanup(runtime); return }
+        if (incidents.hasExcludedTargets(runtime)) {
+            abort(runtime, "footprint_excluded")
+            return
+        }
         if (!upgradeLegacy(runtime)) return
         val incident = runtime.state.incident ?: return
         val crystal = incident.crystal ?: return
@@ -362,7 +376,7 @@ internal class MineCrystalResonanceIncident(
     }
 
     private fun usable(runtime: MineRuntime, position: WorksitePosition): Boolean {
-        if (position.blockType() != Material.AMETHYST_CLUSTER || !hasMineObjectiveMarkerSpace(position) ||
+        if (!runtime.isLocalIncidentPosition(position) || position.blockType() != Material.AMETHYST_CLUSTER || !hasMineObjectiveMarkerSpace(position) ||
             !index.allowsEvent(position)) return false
         val block = runtime.region.world.getBlockAt(position.x, position.y, position.z)
         return runtime.region.contains(block.location) && (block.blockData as? Directional)?.facing == BlockFace.UP
@@ -393,7 +407,7 @@ internal class MineCrystalResonanceIncident(
         runtime.state.incident?.type == MineIncidentType.CRYSTAL_RESONANCE
     private fun viewers(runtime: MineRuntime, players: Collection<Player>): List<Player> {
         val positions = runtime.state.objective?.targets.orEmpty().map { location(runtime, it.position) }
-        return players.filter { it.isOnline && !it.isDead && it.world === runtime.region.world &&
+        return players.filter { it.isOnline && !it.isDead && it.world === runtime.region.world && runtime.onShiftFloor(it.location.blockY) &&
             it.gameMode != GameMode.SPECTATOR && positions.any { p -> p.distanceSquared(it.location) <= 48.0 * 48.0 } }
     }
     private fun location(runtime: MineRuntime, p: WorksitePosition) = Location(runtime.region.world, p.x + .5, p.y + .5, p.z + .5)

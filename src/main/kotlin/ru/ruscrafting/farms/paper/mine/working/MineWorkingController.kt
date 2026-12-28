@@ -39,30 +39,57 @@ internal class MineWorkingController(
     private val tasks: WorksiteTaskPort,
     private val clock: () -> Long,
     private val drive: MineDriveController,
-    private val liftReturn: (MineRuntime) -> Location? = { null },
+    private val liftReturn: (MineRuntime, String) -> Location? = { _, _ -> null },
     private val railService: MineRailDriveService? = null,
 ) {
     private val pendingSaves = mutableSetOf<String>()
-    private val pendingStarts = mutableMapOf<String, CompletableFuture<Boolean>>()
+    private class PendingStart(val type: MineIncidentType, val attempt: MineWorkingAttempt) {
+        val result = CompletableFuture<Boolean>()
+    }
+    private val pendingStarts = mutableMapOf<String, PendingStart>()
     private val retiring = mutableSetOf<String>()
     private val drillOperators = mutableMapOf<String, UUID>()
     private val completionGrace = mutableMapOf<String, CompletionGrace>()
 
-    private val preparedPlacements = mutableMapOf<Pair<String, MineIncidentType>, MineWorkingPlacement>()
-    private var preparationLane = 0
-
     fun prewarm(runtime: MineRuntime, now: Long) {
-        if (runtime.state.incident != null || transitioning(runtime)) return
-        val types = listOf(MineIncidentType.TRACK_DAMAGE, MineIncidentType.TUNNEL_DRIVE, MineIncidentType.RAIL_EXTENSION)
-        val type = types[preparationLane++ % types.size]
-        val key = runtime.settings.id to type
-        preparedPlacements[key]?.let { world.prewarm(runtime,type,it);return }
-        placement.search(runtime, type, now) { preparedPlacements[key] = it; world.prewarm(runtime,type,it) }
+        if (runtime.state.incident != null || transitioning(runtime) ||
+            runtime.state.phase in setOf(MinePhase.IDLE, MinePhase.COOLDOWN)) return
+        // One search at a time per zone. A ready or cooling-down type leaves room for the next one.
+        for (type in WORKING_TYPES) {
+            if (!runtime.allowsOrderIncident(type) || reserved(runtime, type) != null || world.capturing(runtime, type)) continue
+            val attempt = MineWorkingAttempt(runtime)
+            val submitted = placement.search(runtime, type, now) { chosen ->
+                if (registry.byId(runtime.settings.id) === runtime && attempt.current(runtime) &&
+                    attempt.accepts(chosen) && !transitioning(runtime)) world.prewarm(runtime, type, chosen)
+            }
+            if (submitted) return
+        }
+    }
+
+    private fun reserved(runtime: MineRuntime, type: MineIncidentType): MineWorkingPlacement? {
+        val chosen = world.reserved(runtime, type) ?: return null
+        if (!placement.obsolete(runtime, chosen) && MineWorkingAttempt(runtime).accepts(chosen)) return chosen
+        world.discard(runtime, type)
+        return null
+    }
+
+    fun placementRejected(runtime: MineRuntime, type: MineIncidentType): Boolean =
+        type in WORKING_TYPES && !transitioning(runtime) && !placementPending(runtime, type) && placement.rejected(runtime, type)
+
+    fun placementPending(runtime: MineRuntime, type: MineIncidentType): Boolean =
+        placement.searching(runtime, type) || world.capturing(runtime, type)
+
+    fun incompatible(runtime: MineRuntime): Boolean {
+        val incident = runtime.state.incident ?: return false
+        if (incident.type !in WORKING_TYPES) return false
+        val saved = incident.working?.placement ?: return true
+        return saved.geometryVersion !in 9..MineWorkingPlacement.CURRENT_GEOMETRY_VERSION ||
+            !runtime.allowsWorking(incident.type, saved)
     }
 
     fun start(runtime: MineRuntime, type: MineIncidentType, now: Long): Boolean {
         if (transitioning(runtime)) return false
-        val chosen = preparedPlacements[runtime.settings.id to type] ?: return false
+        val chosen = reserved(runtime, type) ?: return false
         val nonce = runtime.state.incidentCursor.toLong() + 1
         if (!world.prepare(runtime, type, chosen, nonce)) return false
         val working = MineWorkingEngine.initial(type, chosen)
@@ -72,33 +99,42 @@ internal class MineWorkingController(
 
     fun startAsync(runtime: MineRuntime, type: MineIncidentType, now: Long): CompletableFuture<Boolean> {
         val zoneId = runtime.settings.id
-        pendingStarts[zoneId]?.let { return it }
+        pendingStarts[zoneId]?.let { pending ->
+            return if (pending.type == type && pending.attempt.current(runtime)) pending.result
+            else CompletableFuture.completedFuture(false)
+        }
         if (transitioning(runtime)) return CompletableFuture.completedFuture(false)
-        val chosen = preparedPlacements[zoneId to type] ?: return CompletableFuture.completedFuture(false)
+        val chosen = reserved(runtime, type) ?: return CompletableFuture.completedFuture(false)
         val sequence = runtime.state.sequence
         val cursor = runtime.state.incidentCursor
         val nonce = cursor.toLong() + 1
         val token = tasks.lifecycleToken()
-        val result = CompletableFuture<Boolean>()
-        pendingStarts[zoneId] = result
+        val pending = PendingStart(type, MineWorkingAttempt(runtime))
+        val result = pending.result
+        pendingStarts[zoneId] = pending
         world.prepareAsync(runtime, type, chosen, nonce).thenCompose { prepared -> tasks.callSync(token) {
-            if (pendingStarts[zoneId] !== result || !prepared) return@callSync false
+            if (pendingStarts[zoneId] !== pending || !prepared) return@callSync false
             val scene = requireNotNull(world.retainedScene(zoneId, sequence))
-            val current = registry.byId(zoneId) === runtime &&
-                runtime.state.sequence == sequence && runtime.state.incidentCursor == cursor && runtime.state.incident == null
+            val current = registry.byId(zoneId) === runtime && pending.attempt.current(runtime) &&
+                runtime.state.incident == null && !placement.obsolete(runtime, chosen) &&
+                scene.plan.placement == chosen && scene.plan.type == type
             val started = runCatching {
                 current && incidents.start(runtime, type, total(type, scene.plan), now, working = MineWorkingEngine.initial(type, chosen))
             }
             if (started.getOrNull() != true) world.startRestore(scene)
             started.getOrThrow()
         } }.whenComplete { started, failure -> tasks.callSync(token) {
-            if (!pendingStarts.remove(zoneId, result)) return@callSync
+            if (!pendingStarts.remove(zoneId, pending)) return@callSync
             if (failure == null) result.complete(started) else result.completeExceptionally(failure)
         }.exceptionally { result.completeExceptionally(it); null } }
         return result
     }
 
-    fun diagnostics(runtime: MineRuntime, type: MineIncidentType): MineIncidentPlacementReport = placement.diagnostics(runtime, type)
+    fun diagnostics(runtime: MineRuntime, type: MineIncidentType): MineIncidentPlacementReport {
+        val report = placement.diagnostics(runtime, type)
+        if (report.usable == 0 || reserved(runtime, type) != null) return report
+        return report.copy(usable = 0, rejected = report.rejected + ("preparation_pending" to 1))
+    }
 
     fun tick(runtime: MineRuntime, now: Long) {
         if (runtime.settings.id in pendingStarts) return
@@ -108,6 +144,8 @@ internal class MineWorkingController(
             return
         }
         val incident = runtime.state.incident
+        // The workshop owns its own stations. Earlier tunnels must still finish their evacuation above.
+        if (incident?.type == MineIncidentType.ORE_WORKSHOP) return
         val working = incident?.working
         if (working == null) {
             if (world.hasScene(runtime)) retire(runtime)
@@ -262,7 +300,7 @@ internal class MineWorkingController(
         if(target.id=="return-lift") {
             if(allowed(runtime,event.player) && scene.inside(event.player.location) && near(event.player,target.position)) {
                 drive.release(event.player)
-                if(travel.evacuatePlayer(event.player,liftReturn(runtime) ?: scene.surface())) {
+                if (travel.evacuatePlayer(event.player, returnDestination(runtime, scene))) {
                     equipment.clear(runtime,event.player.uniqueId)
                     travel.reconcile(event.player,inside=false)
                 }
@@ -426,7 +464,7 @@ internal class MineWorkingController(
         if (travel.record(event.player)?.let { it.zoneId == runtime.settings.id && it.sequence == runtime.state.sequence } == true &&
             runtime.state.incident?.working != null && world.isReady(runtime)) return false
         if (event !is PlayerTeleportEvent && runtime.settings.id !in retiring && world.isReady(runtime) &&
-            event.player.location.distanceSquared(scene.surface()) <= INTERACTION_DISTANCE_SQUARED) {
+            (scene.inside(event.from) || event.player.location.distanceSquared(scene.surface()) <= INTERACTION_DISTANCE_SQUARED)) {
             // A normal walk into the authored entrance is already a valid entry.
             // Register the durable on-foot lease without cancelling the move;
             // cancellation made the entrance feel like an invisible wall.
@@ -444,13 +482,14 @@ internal class MineWorkingController(
         player: Player,
         destination: Location = player.location.clone(),
     ) {
-        if (!allowed(runtime, player) || !world.isReady(runtime) || runtime.settings.id in retiring) return
+        if (!allowed(runtime, player) || !world.isReady(runtime) || runtime.settings.id in retiring || travel.busy(player)) return
         val sequence = runtime.state.sequence
         val nonce = runtime.state.incident?.objectiveNonce ?: return
         travel.enterOnFoot(WorksiteExpeditionTravel.EntryRequest(
             player, runtime.settings.id, sequence, runtime.settings.permission, scene.surface().also { it.yaw = player.location.yaw; it.pitch = player.location.pitch }, destination.clone(),
         )) { runtime.state.sequence == sequence && runtime.state.incident?.objectiveNonce == nonce &&
-            runtime.settings.id !in retiring && world.isReady(runtime) }
+            runtime.settings.id !in retiring && world.isReady(runtime) &&
+            (scene.inside(player.location) || player.location.distanceSquared(scene.surface()) <= INTERACTION_DISTANCE_SQUARED) }
     }
 
     /** Only the driver of an operable machine should be sent to the far diamond chamber. */
@@ -470,6 +509,16 @@ internal class MineWorkingController(
         if (driver != null) return MineDriveCue("drive-occupied")
         val key = if (incident.type == MineIncidentType.RAIL_EXTENSION) "rail-board" else "drive-board"
         return MineDriveCue(key, cart.add(0.0, .7, 0.0))
+    }
+
+    /** A crew member may still be leaving the previous working when the next shift has already started. */
+    fun visit(runtime: MineRuntime, player: Player): WorkingVisit? {
+        val grace = completionGrace[runtime.settings.id]
+        val scene = grace?.scene ?: world.retainedScene(runtime.settings.id, runtime.state.sequence) ?: return null
+        if (!scene.inside(player.location)) return null
+        if (grace == null) return WorkingVisit.Active
+        val head = scene.returnHead()
+        return WorkingVisit.Exit(head?.location(player.world) ?: scene.surface(), head != null)
     }
 
     fun guidanceHint(runtime: MineRuntime, player: Player, now: Long): Component? {
@@ -504,7 +553,27 @@ internal class MineWorkingController(
                 world.scene(runtime)?.inside(destination) == true
         } } == true
     fun protects(location: Location): Boolean = world.protects(location)
-    fun recover(player: Player) = travel.recover(player)
+    fun recover(player: Player) {
+        recoverVisitor(player, player.location, retries = 5)
+        travel.recover(player)
+    }
+
+    private fun recoverVisitor(player: Player, from: Location, retries: Int) {
+        // A driver or a visitor can disconnect without a portal receipt. Their saved
+        // location may now be solid rock, even beyond the mine's original region.
+        if (!player.isOnline || player.isDead || player.gameMode == org.bukkit.GameMode.SPECTATOR ||
+            access.isAdminEditing(player) || travel.retains(player)) return
+        val at = player.location
+        if (at.world !== from.world || at.blockX != from.blockX || at.blockY != from.blockY || at.blockZ != from.blockZ) return
+        for (runtime in registry.snapshot()) {
+            val surface = placement.blockedEntrance(runtime, at) ?: continue
+            val exit = placement.safeReturn(runtime, surface)
+            if (exit != null && travel.evacuatePlayer(player, exit)) return
+            if (retries > 0 && tasks.runLater(5L) { recoverVisitor(player, from, retries - 1) }) return
+            state.log(Level.WARNING, "Mine working visitor still blocked: zone=${runtime.settings.id} player=${player.uniqueId}")
+            return
+        }
+    }
 
     fun releasePlayer(player: Player, reason: WorksitePlayerReleaseReason) {
         drive.release(player)
@@ -526,10 +595,7 @@ internal class MineWorkingController(
         runtime.settings.id in retiring || runtime.settings.id in completionGrace || world.isRestoring(runtime)
 
     /** Used by admin replacement to end a completed scene without waiting for grace. */
-    fun forceCleanup(runtime: MineRuntime) {
-        val grace = completionGrace.remove(runtime.settings.id)
-        if (grace == null) retire(runtime) else retire(runtime, grace.scene)
-    }
+    fun forceCleanup(runtime: MineRuntime) = retire(runtime)
 
     fun blocksOreSupply(runtime: MineRuntime): Boolean = world.hasScene(runtime) || transitioning(runtime)
 
@@ -537,15 +603,12 @@ internal class MineWorkingController(
         val start = pendingStarts.remove(zone)
         registry.byId(zone)?.let(world::cancelPreparation)
         placement.cancel(zone)
-        start?.cancel(false)
+        start?.result?.cancel(false)
     }
     fun retire(runtime: MineRuntime) {
-        val grace = completionGrace.remove(runtime.settings.id)
-        retire(runtime, grace?.scene)
-    }
-
-    private fun retire(runtime: MineRuntime, retained: MineWorkingScene?) {
-        val retainedScene = retained ?: world.scene(runtime)
+        // A cancelled teleport must leave the *old* scene reachable on the next tick.
+        val retainedScene = completionGrace[runtime.settings.id]?.scene ?: if (runtime.shiftFloor != null && incompatible(runtime))
+            world.retainedScene(runtime.settings.id, runtime.state.sequence) else world.scene(runtime)
         placement.cancel(runtime.settings.id)
         retiring += runtime.settings.id
         equipment.clear(runtime)
@@ -558,7 +621,7 @@ internal class MineWorkingController(
         } else {
             var success = travel.evacuate(runtime.settings.id, retainedScene.blocks.sequence)
             retainedScene.blocks.world.players.filter { retainedScene.inside(it.location) }.forEach { player ->
-                if (!travel.evacuatePlayer(player, retainedScene.surface())) success = false
+                if (!travel.evacuatePlayer(player, returnDestination(runtime, retainedScene))) success = false
                 else travel.reconcile(player, inside = false)
             }
             success
@@ -568,6 +631,7 @@ internal class MineWorkingController(
             if (world.occupied(retainedScene)) return
             world.release(retainedScene)
             world.startRestore(retainedScene)
+            completionGrace.remove(runtime.settings.id)
         } else {
             if (!world.hasScene(runtime) || world.occupied(runtime)) {
                 if (!world.hasScene(runtime)) retiring.remove(runtime.settings.id)
@@ -577,6 +641,9 @@ internal class MineWorkingController(
         }
         retiring.remove(runtime.settings.id)
     }
+
+    private fun returnDestination(runtime: MineRuntime, scene: MineWorkingScene): Location =
+        liftReturn(runtime, scene.plan.placement.floorId) ?: scene.surface()
 
     fun process(): Int = world.process()
     fun reconcileLoaded() {
@@ -615,10 +682,9 @@ internal class MineWorkingController(
     private fun resetPendingWork() {
         pendingSaves.clear()
         placement.clear()
-        preparedPlacements.clear()
         val starts = pendingStarts.values.toList()
         pendingStarts.clear()
-        starts.forEach { it.cancel(false) }
+        starts.forEach { it.result.cancel(false) }
     }
 
     private fun isDrive(runtime: MineRuntime): Boolean = runtime.state.incident?.let {
@@ -629,8 +695,8 @@ internal class MineWorkingController(
         (isDrive(runtime) || travel.record(player)?.let { it.zoneId == runtime.settings.id && it.sequence == runtime.state.sequence } == true)
 
     private fun allowed(runtime: MineRuntime, player: Player): Boolean =
-        player.isOnline && !player.isDead && player.gameMode != org.bukkit.GameMode.SPECTATOR && player.world === runtime.region.world &&
-            !access.isAdminEditing(player) && access.hasAccess(player, runtime.settings.permission)
+        player.canReceiveGuidance(access) && !player.isDead && player.world === runtime.region.world &&
+            access.hasAccess(player, runtime.settings.permission)
 
     private fun near(player: Player, position: WorksitePosition): Boolean = player.world.name == position.world &&
         player.location.distanceSquared(position.location(player.world)) <= INTERACTION_DISTANCE_SQUARED
@@ -674,8 +740,9 @@ internal class MineWorkingController(
 
     private fun nearCompletion(scene: MineWorkingScene, player: Player): Boolean {
         if (!player.isOnline || player.world !== scene.blocks.world) return false
-        if (player.location.distanceSquared(scene.surface()) <= COMPLETION_DISTANCE_SQUARED) return true
-        return scene.plan.footprint.any { player.location.distanceSquared(it.location(scene.blocks.world)) <= COMPLETION_DISTANCE_SQUARED }
+        val at = player.location
+        return at.distanceSquared(scene.surface()) <= COMPLETION_DISTANCE_SQUARED ||
+            scene.nearFootprint(at, COMPLETION_DISTANCE)
     }
 
     private fun distanceAlong(placement: MineWorkingPlacement, position: WorksitePosition): Int = when (placement.direction) {
@@ -698,6 +765,7 @@ internal class MineWorkingController(
     }
 
     private companion object {
+        val WORKING_TYPES = listOf(MineIncidentType.TRACK_DAMAGE, MineIncidentType.TUNNEL_DRIVE, MineIncidentType.RAIL_EXTENSION)
         const val INTERACTION_DISTANCE_SQUARED = 25.0
         const val CRUSH_STROKE_MILLIS = 800L
         const val CART_STEP_MILLIS = 700L
@@ -706,7 +774,8 @@ internal class MineWorkingController(
         const val HARD_DEADLINE_MILLIS = 5 * 60_000L
         const val WARNING_MILLIS = 15_000L
         const val WARNING_SECONDS = 15
-        const val COMPLETION_DISTANCE_SQUARED = 64.0
+        const val COMPLETION_DISTANCE = 8
+        const val COMPLETION_DISTANCE_SQUARED = (COMPLETION_DISTANCE * COMPLETION_DISTANCE).toDouble()
     }
 
     private data class CompletionGrace(

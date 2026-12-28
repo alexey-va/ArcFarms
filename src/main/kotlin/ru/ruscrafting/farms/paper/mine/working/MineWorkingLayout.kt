@@ -239,12 +239,18 @@ internal object MineWorkingLayout {
         )
     }
 
+    fun maxHeight(type: MineIncidentType, placement: MineWorkingPlacement): Int = when {
+        MineDriveLayout.extendedRail(type, placement) -> 8
+        MineDriveLayout.machine(type, placement) && placement.geometryVersion >= 6 -> 9
+        else -> MAX_HEIGHT
+    }
+
     fun validate(plan: MineWorkingPlan): List<String> = buildList {
         if (plan.blocks.isEmpty()) add("empty-footprint")
         if (plan.blocks.size > if(MineDriveLayout.machine(plan.type, plan.placement) && plan.placement.geometryVersion>=7) 12_000 else MineWorkingPlanner.MAX_BLOCKS) add("footprint-too-large:${plan.blocks.size}")
         if (plan.footprint != plan.blocks.keys) add("footprint-map-mismatch")
         if (plan.blocks.keys.any { it.world != plan.entrance.world }) add("mixed-world")
-        val maxHeight = if (MineDriveLayout.machine(plan.type, plan.placement) && plan.placement.geometryVersion >= 6) 9 else MAX_HEIGHT
+        val maxHeight = maxHeight(plan.type, plan.placement)
         if (plan.blocks.keys.any { it.y !in plan.entrance.y..(plan.entrance.y + maxHeight) }) add("height-out-of-range")
         if (plan.shell.any { it !in plan.blocks }) add("shell-outside-footprint")
         if (plan.walkable.any { it !in plan.blocks }) add("walkable-outside-footprint")

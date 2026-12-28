@@ -18,6 +18,8 @@ import ru.ruscrafting.farms.paper.worksite.WorksiteStatePort
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.MineIncidentCoordinator
+import ru.ruscrafting.farms.paper.mine.incident.incidentHeights
+import ru.ruscrafting.farms.paper.mine.incident.isLocalIncidentPosition
 import ru.ruscrafting.farms.paper.mine.incident.orderMineIncidentPositions
 import ru.ruscrafting.farms.paper.mine.index.MineAnchorRole
 import ru.ruscrafting.farms.paper.mine.index.MineBlockIndex
@@ -70,6 +72,8 @@ internal abstract class MineConstructionIncident(
 
     fun complete(runtime: MineRuntime, targetId: String, player: Player): Boolean {
         val incident = runtime.state.incident ?: return false
+        val target = runtime.state.objective?.target(targetId) ?: return false
+        if (!runtime.isLocalIncidentPosition(target.position) || !index.allowsEvent(target.position)) return false
         val lease = incident.serviceLeases.entries.firstOrNull { it.value == player.uniqueId } ?: return false
         val identity = identity(runtime, lease.key)
         if (items?.consume(player, identity) != true) return false
@@ -92,10 +96,10 @@ internal abstract class MineConstructionIncident(
 
     fun reconcile(runtime: MineRuntime): Int {
         if (!active(runtime)) return 0
-        val invalid = runtime.state.objective?.targets.orEmpty().filter { target ->
-            !index.isLiveTarget(runtime.settings.id, target.position, anchorRole, runtime.railMaterials)
-        }
-        invalid.forEach { incidents.invalidate(runtime, it.id) }
+        fun live(position: WorksitePosition): Boolean = runtime.isLocalIncidentPosition(position) &&
+            index.isLiveTarget(runtime.settings.id, position, anchorRole, runtime.railMaterials)
+        val invalid = runtime.state.objective?.targets.orEmpty().filterNot { live(it.position) }
+        invalid.forEach { incidents.invalidate(runtime, it.id, ::live) }
         return invalid.size
     }
 
@@ -143,7 +147,7 @@ internal abstract class MineConstructionIncident(
     private fun candidates(runtime: MineRuntime, required: Int): List<ObjectiveTargetCandidate> =
         orderMineIncidentPositions(
             runtime,
-            index.loadedTargets(runtime.settings.id, anchorRole)
+            index.loadedTargets(runtime.settings.id, anchorRole, runtime.incidentHeights)
                 .filter { index.isLiveTarget(runtime.settings.id, it, anchorRole, runtime.railMaterials) },
             required * runtime.rules().targetMultiplier * 2,
             type.ordinal.toLong() + 0xC011L,

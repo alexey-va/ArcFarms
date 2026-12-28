@@ -44,8 +44,10 @@ internal object MineDriveLayout {
     fun bedrock(side: Int, forward: Int, version: Int = MineWorkingPlacement.CURRENT_GEOMETRY_VERSION): Boolean =
         if (version >= CENTRAL_MASS_GEOMETRY_VERSION) currentBedrock(side, forward)
         else legacyBedrock(side, forward)
-    /** The rail machine gets a wider entry and cutter pocket for sleeper service clearances. */
+    /** Version 11 keeps the three-wide mine doorway and opens out beyond the furnished crosscut. */
     fun radius(forward: Int, version: Int = MineWorkingPlacement.CURRENT_GEOMETRY_VERSION, rail: Boolean = false) = when {
+        rail && version >= 11 && forward <= 1 -> 1
+        rail && version >= 11 -> minOf(width(version) - 1, forward * 2)
         rail && version >= 10 && forward <= 1 -> 2
         rail && version >= 10 && forward == 2 -> 4
         forward <= 1 -> 1
@@ -62,7 +64,10 @@ internal object MineDriveLayout {
         return forward >= center - 4.0 &&
             (side*side/(if(version>=7) 100.0 else 30.25)+(forward-center)*(forward-center)/25.0)<=1.0
     }
-    fun returnPoint(placement: MineWorkingPlacement)=placement.position(0,1,41)
+    /** The old return at 41 can be in solid rock on the lip of the extended rail chamber. */
+    fun returnPoint(placement: MineWorkingPlacement, rail: Boolean = false) =
+        if (rail && placement.geometryVersion >= 11) placement.position(2, 1, RAIL_LENGTH - 5)
+        else placement.position(0, 1, 41)
     fun local(placement: MineWorkingPlacement, x: Double, z: Double): Pair<Double, Double> {
         val dx = x - placement.entrance.x - .5
         val dz = z - placement.entrance.z - .5
@@ -112,19 +117,12 @@ internal object MineDriveLayout {
         val routeLength=length(rail, placement.geometryVersion)
         val blocks = linkedMapOf<WorksitePosition, String>()
         val walkable = linkedSetOf<WorksitePosition>()
-        val halfWidth=width(placement.geometryVersion)
         // Keep the rail shell under the existing 12k preparation cap while
         // the chamber itself still reaches the validated machine height.
         val extended = rail && placement.geometryVersion >= 10
         val maxUp=if (extended) 5 else 6
         for (f in 0..routeLength) {
-            val width = when {
-                extended && f <= 1 -> 3
-                extended && f == 2 -> 5
-                f <= 1 -> 2
-                f == 2 -> 4
-                else -> halfWidth
-            }
+            val width = radius(f, placement.geometryVersion, rail) + 1
             for (s in -width..width) for (up in 0..maxUp) {
                 val p = placement.position(s, up, f)
                 val interior = kotlin.math.abs(s) < width && f < routeLength && up in 1..(if (f <= 1) 3 else 4)

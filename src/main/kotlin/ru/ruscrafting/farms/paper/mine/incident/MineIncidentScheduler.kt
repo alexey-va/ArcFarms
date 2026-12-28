@@ -41,6 +41,7 @@ internal class MineIncidentScheduler(
         var retryAt = 0L
         var pending = false
         var nextAlternative = 0
+        var failedStarts = 0
         var firstReserveFailureAt: Long? = null
     }
 
@@ -67,8 +68,7 @@ internal class MineIncidentScheduler(
         if (attempt.pending || now < attempt.retryAt) return false
         val token = tasks?.lifecycleToken()
         attempt.retryAt = now + RETRY_MILLIS
-        val selected = if (runtime.settings.miningOnly && current.phase == MinePhase.EXTRACTION &&
-            (missingRequiredLocation(runtime, type) || reserveStillFailed(type, attempt, now))) {
+        val selected = if (needsAlternative(runtime, type, attempt, now)) {
             val alternatives = runtime.currentOrder()?.incidentTypes.orEmpty().filter { candidate ->
                 candidate in SUPPORTED_TYPES && candidate !in current.incidentSchedule && !missingRequiredLocation(runtime, candidate) &&
                     (!MineExpeditionEngine.supports(candidate) || expeditions?.available(candidate) == true)
@@ -85,6 +85,8 @@ internal class MineIncidentScheduler(
             val finish = {
                 if (attempts[zone] === attempt) {
                     attempt.pending = false
+                    if (started == true) attempt.failedStarts = 0
+                    else if (selected == type) attempt.failedStarts++
                     if (failure != null) {
                         state.log(Level.WARNING, "Mine incident preparation failed zone=$zone type=$selected", failure)
                     } else if (started == true && selected != type) {
@@ -96,6 +98,19 @@ internal class MineIncidentScheduler(
             if (token != null) tasks?.runSync(token, finish) else finish()
         }
         return runtime.state.incident?.type == selected
+    }
+
+    /** A slot still needs real work. A rejected site may change the job, never the floor or earned credit. */
+    private fun needsAlternative(runtime: MineRuntime, type: MineIncidentType, attempt: ScheduledAttempt, now: Long): Boolean {
+        if (!runtime.settings.miningOnly) return false
+        val full = runtime.state.phase == MinePhase.EXTRACTION
+        if (!full && runtime.shiftFloor == null) return false
+        if (missingRequiredLocation(runtime, type)) return true
+        if (MineExpeditionEngine.supports(type)) return full && reserveStillFailed(type, attempt, now)
+        // A temporary shortage can resolve during mining. Once the cart is full, bound retries
+        // even for procedures which never find enough valid targets on this floor.
+        return full && runtime.shiftFloor != null && attempt.failedStarts >= MAX_FAILED_STARTS &&
+            !workings.transitioning(runtime) && (type !in TRACK_WORK || !workings.placementPending(runtime, type))
     }
 
     /** Give a failed reserve its normal retry window. A cold, busy or rebuilding scene is never a failure. */
@@ -113,8 +128,10 @@ internal class MineIncidentScheduler(
 
     /** Missing authored stations are definitive. Searching for terrain or preparing a reserve is retryable. */
     private fun missingRequiredLocation(runtime: MineRuntime, type: MineIncidentType): Boolean = when {
+        !runtime.allowsOrderIncident(type) -> true
         MineExpeditionEngine.supports(type) -> expeditions?.configured(runtime) != true
         type == MineIncidentType.ORE_WORKSHOP -> !workshop.configured(runtime)
+        type in TRACK_WORK -> workings.placementRejected(runtime, type)
         else -> false
     }
 
@@ -149,7 +166,7 @@ internal class MineIncidentScheduler(
     }
 
     fun forceAsync(runtime: MineRuntime, type: MineIncidentType, now: Long): CompletableFuture<Boolean> {
-        if (type !in setOf(MineIncidentType.TRACK_DAMAGE, MineIncidentType.TUNNEL_DRIVE, MineIncidentType.RAIL_EXTENSION)) {
+        if (type !in TRACK_WORK) {
             return CompletableFuture.completedFuture(force(runtime, type, now))
         }
         if (stateBlocker(runtime, type) != null) return CompletableFuture.completedFuture(false)
@@ -164,6 +181,9 @@ internal class MineIncidentScheduler(
     fun diagnostics(runtime: MineRuntime): List<MineIncidentPlacementReport> = SUPPORTED_TYPES.map { type -> diagnostics(runtime, type) }
 
     fun diagnostics(runtime: MineRuntime, type: MineIncidentType): MineIncidentPlacementReport {
+        if (!runtime.allowsOrderIncident(type)) {
+            return MineIncidentPlacementReport(type, required(type), 0, 0, mapOf("incident_not_on_shift_floor" to 1))
+        }
         if (type == MineIncidentType.CRYSTAL_RESONANCE) {
             val placement = crystal.diagnostics(runtime)
             if (crystal.hasPreparation(runtime) && placement.rejected.isNotEmpty() || stateBlocker(runtime, type) == null) return placement
@@ -206,8 +226,8 @@ internal class MineIncidentScheduler(
             "Mine incident start rejected zone=${runtime.settings.id} sequence=${runtime.state.sequence} " +
                 "type=$type phase=${runtime.state.phase} " +
                 (placement?.technical() ?: blocker?.let { "required=$required usable=0 considered=0 rejected={$it=1}" }
-                    ?: caveIn.placementFailure(runtime.settings.id).takeIf { type == MineIncidentType.CAVE_IN }
-                    ?: if (ru.ruscrafting.farms.domain.MineWorkingEngine.supports(type)) workings.diagnostics(runtime, type).toString()
+                    ?: if (type == MineIncidentType.CAVE_IN) caveIn.placementFailure(runtime) ?: diagnostics(runtime, type).technical()
+                    else if (ru.ruscrafting.farms.domain.MineWorkingEngine.supports(type)) workings.diagnostics(runtime, type).toString()
                     else diagnostics(runtime, type).technical()),
         )
     }
@@ -224,6 +244,7 @@ internal class MineIncidentScheduler(
     }
 
     private fun stateBlocker(runtime: MineRuntime, type: MineIncidentType, current: MineShiftState = runtime.state): String? {
+        if (!runtime.allowsOrderIncident(type)) return "incident_not_on_shift_floor"
         if (current.phase == MinePhase.INCIDENT || current.incident != null) return "incident_already_active"
         if (ru.ruscrafting.farms.domain.MineWorkingEngine.supports(type) && type != MineIncidentType.ORE_WORKSHOP && workings.transitioning(runtime)) return "working_cleanup_pending"
         if (type == MineIncidentType.LOST_MINER && lostMiner.transitioning(runtime)) return "rescue_cleanup_pending"
@@ -263,6 +284,8 @@ internal class MineIncidentScheduler(
         }
 
         private const val RETRY_MILLIS = 5_000L
+        private const val MAX_FAILED_STARTS = 3
+        private val TRACK_WORK = setOf(MineIncidentType.TRACK_DAMAGE, MineIncidentType.TUNNEL_DRIVE, MineIncidentType.RAIL_EXTENSION)
         private val PHASE_RANK = mapOf(
             MinePhase.PROSPECTING to 0, MinePhase.MINING to 1, MinePhase.LOADING to 2, MinePhase.EXTRACTION to 3,
         )

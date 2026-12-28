@@ -9,6 +9,7 @@ import org.bukkit.event.entity.EntityDamageEvent
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.player.PlayerInteractEvent
+import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.MineRuntimeRegistry
 import ru.ruscrafting.farms.paper.mine.incident.cavein.MineCaveInIncident
@@ -52,7 +53,7 @@ internal class MineIncidentSet(
 ) {
     /** Farm-style admin switch: retire the current scene before forcing the requested incident. */
     fun forceAdmin(runtime: MineRuntime, type: ru.ruscrafting.farms.domain.MineIncidentType, now: Long): Boolean {
-        if (type !in MineIncidentScheduler.SUPPORTED_TYPES) return false
+        if (type !in MineIncidentScheduler.SUPPORTED_TYPES || !runtime.allowsOrderIncident(type)) return false
         if (type == ru.ruscrafting.farms.domain.MineIncidentType.CRYSTAL_RESONANCE &&
             !crystalResonance.canStart(runtime, now, scheduler.replacementBlocker(runtime, type))) {
             scheduler.reportPreparationFailure(runtime, type)
@@ -75,7 +76,9 @@ internal class MineIncidentSet(
     }
 
     fun forceAdminAsync(runtime: MineRuntime, type: ru.ruscrafting.farms.domain.MineIncidentType, now: Long): java.util.concurrent.CompletableFuture<Boolean> {
-        if (type !in MineIncidentScheduler.SUPPORTED_TYPES) return java.util.concurrent.CompletableFuture.completedFuture(false)
+        if (type !in MineIncidentScheduler.SUPPORTED_TYPES || !runtime.allowsOrderIncident(type)) {
+            return java.util.concurrent.CompletableFuture.completedFuture(false)
+        }
         if (type == ru.ruscrafting.farms.domain.MineIncidentType.CRYSTAL_RESONANCE &&
             !crystalResonance.canStart(runtime, now, scheduler.replacementBlocker(runtime, type))) {
             scheduler.reportPreparationFailure(runtime, type)
@@ -98,9 +101,9 @@ internal class MineIncidentSet(
     }
 
     fun tick(runtime: MineRuntime, now: Long, participants: Collection<Player>) {
-        scheduler.tick(runtime, now, participants.size)
         if (abortIncompatibleObjective(runtime)) return
-        if (runtime.state.incident?.type != ru.ruscrafting.farms.domain.MineIncidentType.ORE_WORKSHOP) workings.tick(runtime, now)
+        scheduler.tick(runtime, now, participants.size)
+        workings.tick(runtime, now)
         lostMiner.tick(runtime, now)
         workshop.tick(runtime, participants, now)
         expeditions?.tick(runtime, now)
@@ -130,13 +133,12 @@ internal class MineIncidentSet(
         val current = System.currentTimeMillis()
         if (current - lastPreparationAt < 50L) return 0
         lastPreparationAt = current
-        registry.snapshot().forEach {
-            val now = System.currentTimeMillis()
-            candidateStock?.prewarm(it, now)
-            crystalResonance.prewarm(it, now)
-            caveIn.prewarm(it, now)
-            workings.prewarm(it, now)
-            lostMiner.prewarm(it, now)
+        registry.snapshot().forEach { runtime ->
+            candidateStock?.prewarm(runtime, current)
+            if (runtime.allowsOrderIncident(MineIncidentType.CRYSTAL_RESONANCE)) crystalResonance.prewarm(runtime, current)
+            if (runtime.allowsOrderIncident(MineIncidentType.CAVE_IN)) caveIn.prewarm(runtime, current)
+            workings.prewarm(runtime, current)
+            lostMiner.prewarm(runtime, current)
         }
         return lostMiner.process() + workings.process() + (expeditions?.process() ?: 0)
     }
@@ -249,6 +251,7 @@ internal class MineIncidentSet(
 
     fun reconcileChunk(runtime: MineRuntime, chunk: Chunk) {
         crystalResonance.invalidate(runtime)
+        if (abortIncompatibleObjective(runtime, inspectJournal = true)) return
         caveIn.reconcile(runtime)
         flooding.reconcile(runtime)
         powerFailure.reconcile(runtime)
@@ -263,7 +266,7 @@ internal class MineIncidentSet(
     fun reconcileRecovery(chunk: Chunk? = null): Int {
         if (chunk == null) {
             floorActivities?.cleanupAll()
-            registry.snapshot().forEach(::abortIncompatibleObjective)
+            registry.snapshot().forEach { abortIncompatibleObjective(it, inspectJournal = true) }
             lostMiner.activateLoadedState()
             workings.reconcileLoaded()
             expeditions?.reconcileLoaded()
@@ -350,21 +353,20 @@ internal class MineIncidentSet(
         return true
     }
 
-    /** Retire persisted pre-0.40.36 objectives whose world contract changed. */
-    private fun abortIncompatibleObjective(runtime: MineRuntime): Boolean {
+    /** Retire persisted objectives whose geometry or placement no longer matches the mine. */
+    private fun abortIncompatibleObjective(runtime: MineRuntime, inspectJournal: Boolean = false): Boolean {
         val incident = runtime.state.incident ?: return false
         val objective = runtime.state.objective
-        val incompatible = coordinator.hasExcludedTargets(runtime) || when (incident.type) {
+        val footprint = if (inspectJournal && runtime.shiftFloor != null && incident.scenarioPlacement == null &&
+            incident.type in LOCAL_BLOCK_INCIDENTS) journal.positions(runtime, incident.type.name.lowercase()) else emptyList()
+        val incompatible = !runtime.allowsOrderIncident(incident.type) || coordinator.hasExcludedTargets(runtime, footprint) || when (incident.type) {
             ru.ruscrafting.farms.domain.MineIncidentType.POWER_FAILURE -> true
             ru.ruscrafting.farms.domain.MineIncidentType.ORE_WORKSHOP ->
                 incident.working?.placement?.floorId?.startsWith("authored-") != true
             ru.ruscrafting.farms.domain.MineIncidentType.TUNNEL_DRIVE,
             ru.ruscrafting.farms.domain.MineIncidentType.RAIL_EXTENSION,
             ru.ruscrafting.farms.domain.MineIncidentType.TRACK_DAMAGE ->
-                incident.working?.placement?.geometryVersion !in setOf(
-                    9,
-                    ru.ruscrafting.farms.domain.MineWorkingPlacement.CURRENT_GEOMETRY_VERSION,
-                )
+                workings.incompatible(runtime)
             ru.ruscrafting.farms.domain.MineIncidentType.FLOODING ->
                 incident.required != 1 || objective?.targets?.size != 1
             ru.ruscrafting.farms.domain.MineIncidentType.CRYSTAL_RESONANCE ->
@@ -377,7 +379,16 @@ internal class MineIncidentSet(
         }
         if (!incompatible) return false
         clearActive(runtime)
-        coordinator.abort(runtime)
+        coordinator.retireIncompatible(runtime)
         return true
+    }
+
+    private companion object {
+        val LOCAL_BLOCK_INCIDENTS = setOf(
+            ru.ruscrafting.farms.domain.MineIncidentType.CAVE_IN,
+            ru.ruscrafting.farms.domain.MineIncidentType.FLOODING,
+            ru.ruscrafting.farms.domain.MineIncidentType.CRYSTAL_RESONANCE,
+            ru.ruscrafting.farms.domain.MineIncidentType.CREATURE_NEST,
+        )
     }
 }

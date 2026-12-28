@@ -4,7 +4,9 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import ru.ruscrafting.farms.config.MineShiftFloor
 import ru.ruscrafting.farms.domain.MineIncidentType
 import ru.ruscrafting.farms.domain.MinePhase
 import ru.ruscrafting.farms.domain.MineShiftEngine
@@ -15,13 +17,65 @@ import ru.ruscrafting.farms.paper.mine.MineRuntime
 import ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionController
 import ru.ruscrafting.farms.paper.mine.expedition.MineExpeditionStockStatus
 import ru.ruscrafting.farms.paper.mine.incident.creature.MineCreatureNestIncident
+import ru.ruscrafting.farms.paper.mine.floorwork.MineFloorActivities
+import ru.ruscrafting.farms.paper.mine.working.MineWorkingController
 import ru.ruscrafting.farms.paper.mine.mineV2Settings
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 
 class MineExpeditionScheduleTest : FunSpec({
     lateinit var paper: MockBukkitTestRuntime
     beforeEach { paper = MockBukkitTestRuntime.open() }
     afterEach { paper.close() }
+
+    test("a rejected railway on shift 18 opens a real local job without advancing the slot or losing the cart") {
+        val scenario = RailScenario()
+        val saved = scenario.runtime.state
+        scenario.rejected = true
+        scenario.tick(1_000L, participants = 0) shouldBe false
+        scenario.runtime.state shouldBe saved
+        scenario.tick(2_000L) shouldBe true
+        val active = scenario.runtime.state
+        active.incident?.type shouldBe MineIncidentType.FREIGHT_WINCH
+        active.incidentCursor shouldBe 0
+        active.incidentSchedule shouldBe saved.incidentSchedule
+        active.contributors shouldBe saved.contributors
+        active.mined shouldBe 48
+        active.resumePhase shouldBe MinePhase.EXTRACTION
+        MineShiftEngine.resolveIncident(active).accepted shouldBe false
+        val worked = MineShiftEngine.workIncident(active, UUID.randomUUID(), 3)
+        val resolved = MineShiftEngine.resolveIncident(worked.state)
+        resolved.state.incidentCursor shouldBe 1
+        MineShiftEngine.extract(resolved.state, scenario.runtime.rules(), null, 3_000L).accepted shouldBe true
+        verify(exactly = 0) { scenario.workings.startAsync(any(), any(), any()) }
+    }
+
+    test("neither an in-flight start nor a running floor scan times out into a different job") {
+        val scenario = RailScenario()
+        val before = scenario.runtime.state
+        scenario.scanning = true
+        for (now in listOf(1_000L, 6_000L, 11_000L, 16_000L)) scenario.tick(now) shouldBe false
+        val receipt = CompletableFuture<Boolean>()
+        scenario.scanning = false
+        // A fresh sequence must not inherit the previous slot's failed start count.
+        scenario.runtime.state = before.copy(sequence = 22L)
+        every { scenario.workings.startAsync(any(), any(), any()) } returns receipt
+        scenario.tick(21_000L) shouldBe false
+        scenario.tick(121_000L) shouldBe false
+        verify(exactly = 0) { scenario.machines.start(any(), any(), any()) }
+        receipt.complete(false)
+        scenario.rejected = true
+        scenario.tick(126_000L) shouldBe true
+        scenario.runtime.state.incident?.type shouldBe MineIncidentType.FREIGHT_WINCH
+    }
+
+    test("an exhausted placement retry eventually rotates to the next job, never to an unrelated floor") {
+        val scenario = RailScenario()
+        for (now in listOf(1_000L, 1_001L, 6_000L, 11_000L)) scenario.tick(now) shouldBe false
+        scenario.tick(16_000L) shouldBe true
+        scenario.runtime.state.incident?.type shouldBe MineIncidentType.FREIGHT_WINCH
+        verify(exactly = 3) { scenario.workings.startAsync(any(), any(), any()) }
+    }
 
     test("a failed expedition cannot block extraction forever or award a free incident") {
         val scenario = ReserveScenario()
@@ -63,6 +117,43 @@ class MineExpeditionScheduleTest : FunSpec({
         scenario.runtime.state.incident?.type shouldBe MineIncidentType.DEAD_FACTORY
     }
 })
+
+private class RailScenario {
+    val workings = mockk<MineWorkingController>(relaxed = true)
+    val machines = mockk<MineFloorActivities>()
+    var rejected = false
+    var scanning = false
+    private val rail = MineIncidentType.RAIL_EXTENSION
+    private val winch = MineIncidentType.FREIGHT_WINCH
+    private val settings = mineV2Settings().let { base ->
+        base.copy(miningOnly = true, incidentCountMin = 1, incidentCountMax = 1, orders = base.orders.map {
+            it.copy(id = "crystal_order", incidentTypes = listOf(rail, winch), miningRequired = 48,
+                shiftFloor = MineShiftFloor("middle", 96, 109))
+        })
+    }
+    val runtime = MineRuntime(settings, mockk(), 60_000L, MineShiftState(
+        engineVersion = 2, phase = MinePhase.EXTRACTION, sequence = 18L, orderId = "crystal_order",
+        mined = 48, cart = 48, incidentSchedule = listOf(rail), contributors = mapOf(UUID.randomUUID() to 48),
+    ))
+    private val scheduler = MineIncidentScheduler(
+        caveIn = mockk(), gasLeak = mockk(), flooding = mockk(), trackDamage = mockk(),
+        crystal = mockk(), creatures = mockk(), power = mockk(), lostMiner = mockk(), workings = workings,
+        diagnostics = mockk(), state = mockk(relaxed = true), workshop = mockk(), floorActivities = machines,
+    )
+
+    init {
+        every { workings.placementRejected(runtime, rail) } answers { rejected }
+        every { workings.placementPending(runtime, rail) } answers { scanning }
+        every { workings.startAsync(runtime, rail, any()) } returns CompletableFuture.completedFuture(false)
+        every { machines.start(runtime, winch, any()) } answers {
+            val started = MineShiftEngine.startIncident(runtime.state, winch, 3, thirdArg())
+            runtime.state = started.state
+            started.accepted
+        }
+    }
+
+    fun tick(now: Long, participants: Int = 1) = scheduler.tick(runtime, now, participants)
+}
 
 private class ReserveScenario {
     var stock = MineExpeditionStockStatus(MineExpeditionKind.DEAD_FACTORY, ready = 0, building = 0, failed = 1, retiring = 0)
