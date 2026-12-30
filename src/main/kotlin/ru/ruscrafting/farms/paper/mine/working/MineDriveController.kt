@@ -34,8 +34,16 @@ internal class MineDriveController(
     private val durable = mutableMapOf<String, Set<Int>>()
     private val saved = mutableMapOf<String, MineDriveProgress>()
     private val saveAt = mutableMapOf<String, Long>()
+    private val preparations = mutableMapOf<String, Preparation>()
     private val failed = mutableSetOf<String>()
     private val servicing = mutableSetOf<String>()
+
+    private class Preparation(
+        val working: MineWorkingState,
+        val scene: MineWorkingScene,
+        val progressToSave: MineDriveProgress?,
+        val needsBuffer: Boolean,
+    )
 
     fun zone(entity: Entity) = rigs.zone(entity)
     fun mount(runtime: MineRuntime, player: Player): Boolean {
@@ -49,9 +57,12 @@ internal class MineDriveController(
     fun release(player: Player) = rigs.release(player)
     fun cleanup(zone: String) {
         saving.remove(zone); durable.remove(zone); saved.remove(zone); saveAt.remove(zone)
-        failed.remove(zone); servicing.remove(zone); rigs.cleanup(zone)
+        preparations.remove(zone); failed.remove(zone); servicing.remove(zone); rigs.cleanup(zone)
     }
-    fun cleanup() { saving.clear(); durable.clear(); saved.clear(); saveAt.clear(); failed.clear(); servicing.clear(); rigs.cleanup() }
+    fun cleanup() {
+        saving.clear(); durable.clear(); saved.clear(); saveAt.clear()
+        preparations.clear(); failed.clear(); servicing.clear(); rigs.cleanup()
+    }
     fun reconcileLoaded() { cleanup(); rigs.reconcileLoaded() }
     fun busy(zone: String) = zone in saving
 
@@ -225,11 +236,21 @@ internal class MineDriveController(
         val zone = runtime.settings.id
         if (busy(zone) || zone in failed) return
         val working = runtime.state.incident?.working ?: return
-        val old = working.drive ?: MineDriveProgress(checkpoint=MineDriveLayout.id(0,2,working.placement.geometryVersion),heading = working.placement.direction * 90f)
-        val prepared = old.prepared + old.carved + MineDriveMotion.excavationCells(working.placement,MineDriveLayout.rail(scene.plan.type,working.placement))
-        val next = old.copy(prepared = prepared)
-        val needsBuffer = !durable.getValue(zone).containsAll(prepared)
-        if (!needsBuffer && (saved[zone] == next || now < (saveAt[zone] ?: 0))) return
+        // Progress changes replace the working snapshot. Compare its identity before touching the cell sets.
+        val preparation = preparations[zone]?.takeIf { it.working === working && it.scene === scene } ?: run {
+            val placement = working.placement
+            val old = working.drive ?: MineDriveProgress(
+                checkpoint = MineDriveLayout.id(0, 2, placement.geometryVersion), heading = placement.direction * 90f,
+            )
+            val cells = MineDriveMotion.excavationCells(placement, MineDriveLayout.rail(scene.plan.type, placement))
+            val prepared = old.prepared + old.carved + cells
+            val next = old.copy(prepared = prepared)
+            val needsBuffer = !durable.getValue(zone).containsAll(prepared)
+            val progressToSave = next.takeIf { needsBuffer || saved[zone] != it }
+            Preparation(working, scene, progressToSave, needsBuffer).also { preparations[zone] = it }
+        }
+        val next = preparation.progressToSave ?: return
+        if (!preparation.needsBuffer && now < (saveAt[zone] ?: 0)) return
         saveAt[zone] = now + 500
         save(runtime, scene, working.copy(drive = next))
     }
@@ -268,6 +289,7 @@ internal class MineDriveController(
         val incident = previous.incident ?: return
         val zone = runtime.settings.id
         val operation = Any()
+        preparations.remove(zone)
         saving[zone] = operation
         update(runtime, next)
         val token = tasks.lifecycleToken()

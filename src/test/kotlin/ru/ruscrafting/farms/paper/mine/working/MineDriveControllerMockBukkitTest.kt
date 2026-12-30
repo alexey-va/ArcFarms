@@ -49,9 +49,58 @@ class MineDriveControllerMockBukkitTest : FunSpec({
                 } else {
                     f.runtime.state.incident!!.working!!.drive!!.carved.isEmpty() shouldBe true
                     f.cart.velocity shouldBe Vector()
+                    if (outcome == "failed") {
+                        f.saves.size shouldBe 1
+                        f.controller.cleanup(f.runtime.settings.id)
+                        f.tick()
+                    }
+                    f.saves.size shouldBe 2
+                    f.saves.last().complete(Unit)
+                    f.tick()
+                    f.runtime.state.incident!!.working!!.drive!!.carved.isNotEmpty() shouldBe true
+                    (f.cart.velocity.length() > 0) shouldBe true
                 }
             } finally { paper.close() }
         }
+    }
+    test("an unmounted drive reuses preparation until progress changes and saves at the checkpoint deadline") {
+        val paper = MockBukkitTestRuntime.open()
+        try {
+            val f = driveFixture(paper)
+            every { f.cart.passengers } returns emptyList()
+            f.tick()
+            f.saves.single().complete(Unit)
+
+            val initial = f.runtime.state.incident!!.working!!.drive!!
+            initial.prepared shouldBe MineDriveMotion.excavationCells(f.scene.plan.placement)
+            val observedCells = TraversalCountingCells(initial.prepared)
+            val idle = initial.copy(prepared = observedCells)
+            f.replaceDrive(idle)
+            f.tick()
+            val idleTraversals = observedCells.traversals
+            repeat(3) { f.tick() }
+            observedCells.traversals shouldBe idleTraversals
+            f.saves.size shouldBe 1
+
+            f.replaceDrive(idle.copy(heading = 90f))
+            f.tick()
+            val pendingTraversals = observedCells.traversals
+            repeat(4) { f.tick() }
+            observedCells.traversals shouldBe pendingTraversals
+            f.saves.size shouldBe 1
+
+            f.tick()
+            f.saves.size shouldBe 2
+            f.runtime.state.incident!!.working!!.drive!!.heading shouldBe 90f
+            f.saves.last().complete(Unit)
+            f.tick()
+            f.saves.size shouldBe 2
+
+            f.controller.cleanup(f.runtime.settings.id)
+            f.tick()
+            f.saves.size shouldBe 3
+            verify(exactly = 0) { f.world.project(any(), any(), any()) }
+        } finally { paper.close() }
     }
     for(outcome in listOf("saved","failed","stale")) {
         test("cassette consumption waits for its durable service fence - $outcome") {
@@ -315,6 +364,23 @@ private class DriveFixture(val controller: MineDriveController, val runtime: Min
     val at: Location, val input: Input, val rig: MineDriveRig.Rig) {
     private var now = 1000L
     fun tick() { now+=50; controller.tick(runtime,scene,now,{true}) { _,_ -> error("goal not reached") } }
+
+    fun replaceDrive(progress: MineDriveProgress) {
+        val incident = requireNotNull(runtime.state.incident)
+        val working = requireNotNull(incident.working)
+        runtime.state = runtime.state.copy(incident = incident.copy(working = working.copy(drive = progress)))
+    }
+}
+
+private class TraversalCountingCells(private val cells: Set<Int>) : AbstractSet<Int>() {
+    var traversals = 0
+        private set
+    override val size get() = cells.size
+
+    override fun iterator(): Iterator<Int> {
+        traversals++
+        return cells.iterator()
+    }
 }
 
 private fun driveFixture(paper: MockBukkitTestRuntime, startForward: Int = 2,
