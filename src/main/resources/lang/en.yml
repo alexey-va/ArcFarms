@@ -693,7 +693,7 @@ status:
   workday-loading: '<dark_gray>◆</dark_gray> <gray>Network seals are syncing; shift progress will not reset.</gray>'
 top:
   board:
-    title: '<#FFD477><bold>Top Farmers</bold></#FFD477>'
+    title: '<#FFD477>Top Farmers</#FFD477>'
     week: '<#CDE3A5>Weekly contribution</#CDE3A5>'
     all: '<#CDE3A5>All-time contribution</#CDE3A5>'
     empty: '<#EEE2C8>No contributions yet</#EEE2C8>'
