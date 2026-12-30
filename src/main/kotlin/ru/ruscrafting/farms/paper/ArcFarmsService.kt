@@ -177,7 +177,7 @@ class ArcFarmsService internal constructor(
         taskSupervisor = lifecycleTaskSupervisor,
         clock = clock,
         random = random,
-        weeklyContribution = { playerId -> stats.weeklyContribution(playerId, ActivityKind.FARM) },
+        stats = stats,
         currentWeekStart = { farmWeekStartEpochDay(clock()) },
         persistAsync = ::persistAsync,
         enterprise = enterprise.farm,

@@ -128,6 +128,7 @@ private fun FarmIncidentScenarioFixture.nightRecoveryModule(
         greenhouse = mockk(relaxed = true),
         delivery = mockk(relaxed = true),
         scene = mockk(relaxed = true),
+        boards = mockk(relaxed = true),
         supplies = mockk(relaxed = true),
         points = mockk(relaxed = true),
         pointService = mockk(relaxed = true),

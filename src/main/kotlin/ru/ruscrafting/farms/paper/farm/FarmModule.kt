@@ -58,6 +58,7 @@ import ru.ruscrafting.farms.paper.farm.incident.fire.FarmBarnFireIncident
 import ru.ruscrafting.farms.paper.farm.incident.tornado.FarmTornadoIncident
 import ru.ruscrafting.farms.paper.farm.incident.frost.FarmFrostIncident
 import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
+import ru.ruscrafting.farms.paper.farm.leaderboard.FarmBoards
 import ru.ruscrafting.farms.paper.farm.placement.FarmPlacementService
 import ru.ruscrafting.farms.paper.farm.point.FarmPointService
 import ru.ruscrafting.farms.paper.farm.perk.FarmPerkController
@@ -110,6 +111,7 @@ internal class FarmModule(
     private val greenhouse: FarmHellGreenhouseIncident,
     private val delivery: FarmDeliveryController,
     private val scene: FarmContractSceneController,
+    private val boards: FarmBoards,
     private val supplies: FarmSupplyController,
     private val points: FarmPointProvider,
     private val pointService: FarmPointService,
@@ -149,6 +151,7 @@ internal class FarmModule(
         registry.snapshot().forEach(processing::ensure)
         registry.snapshot().forEach(barnFire::ensure)
         registry.snapshot().forEach(frost::ensure)
+        boards.activate(registry.snapshot())
     }
 
     override fun beforeChunkUnload(chunk: Chunk) {
@@ -184,6 +187,7 @@ internal class FarmModule(
     }
 
     override fun beforeReload(reason: String) {
+        boards.close()
         fixedCrops.clearPreviews()
         special.clearFireflies()
         guidance.clearCompass()
@@ -485,6 +489,7 @@ internal class FarmModule(
     }
 
     override fun cleanup(reason: String) {
+        boards.close()
         registry.snapshot().forEach { it.pendingReplants.clear() }
         guidance.clearCompass()
         shiftStart.clearPending()

@@ -692,6 +692,11 @@ status:
   workday: '<dark_gray>◆</dark_gray> <gold>Network workday #<cycle>:</gold> <yellow><done>/<total></yellow> <dark_gray>•</dark_gray> <gray>next goal:</gray> <activity>'
   workday-loading: '<dark_gray>◆</dark_gray> <gray>Network seals are syncing; shift progress will not reset.</gray>'
 top:
+  board:
+    title: '<#FFD477><bold>Top Farmers</bold></#FFD477>'
+    week: '<#CDE3A5>Weekly contribution</#CDE3A5>'
+    all: '<#CDE3A5>All-time contribution</#CDE3A5>'
+    empty: '<#EEE2C8>No contributions yet</#EEE2C8>'
   header: '<prefix> <gold>Top contribution: <activity></gold>'
   entry: '<gray><place>.</gray> <white><player></white> <dark_gray>—</dark_gray> <gold><amount></gold>'
   empty: '<prefix> <gray>This activity has no recorded contribution yet.</gray>'

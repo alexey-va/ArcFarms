@@ -5,6 +5,8 @@ import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.particle.PaperViewerParticles
 import ru.ruscrafting.farms.config.ArcFarmsConfig
 import ru.ruscrafting.farms.config.ArcFarmsLocale
+import ru.ruscrafting.farms.domain.ActivityKind
+import ru.ruscrafting.farms.domain.ActivityStatsIndex
 import ru.ruscrafting.farms.domain.FarmPointKind
 import ru.ruscrafting.farms.paper.ArcFarmsDebug
 import ru.ruscrafting.farms.paper.ArcFarmsMenuPlatform
@@ -42,6 +44,7 @@ import ru.ruscrafting.farms.paper.farm.incident.frost.FarmCarriedFirewood
 import ru.ruscrafting.farms.paper.farm.incident.frost.FarmFrostIncident
 import ru.ruscrafting.farms.paper.farm.incident.frost.PaperFarmCarrierHeading
 import ru.ruscrafting.farms.paper.farm.incident.action.FarmActionIncidentController
+import ru.ruscrafting.farms.paper.farm.leaderboard.FarmBoards
 import ru.ruscrafting.farms.paper.farm.placement.FarmPlacementService
 import ru.ruscrafting.farms.paper.farm.point.FarmPointService
 import ru.ruscrafting.farms.paper.farm.perk.FarmPerkController
@@ -68,7 +71,6 @@ import ru.ruscrafting.farms.persistence.FarmLocationRepository
 import ru.ruscrafting.farms.persistence.FarmRouteRepository
 import ru.ruscrafting.farms.persistence.FixedFarmCropJournal
 import java.util.random.RandomGenerator
-import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -92,7 +94,7 @@ internal class FarmComponentGraph(
     taskSupervisor: ru.ruscrafting.farms.paper.RuntimeTaskSupervisor,
     clock: () -> Long,
     random: RandomGenerator,
-    weeklyContribution: (UUID) -> Long,
+    stats: ActivityStatsIndex,
     currentWeekStart: () -> Long,
     persistAsync: () -> CompletableFuture<Unit>,
     enterprise: FarmEnterprisePort,
@@ -296,7 +298,7 @@ internal class FarmComponentGraph(
         tasks = ports.tasks,
         points = points,
         runtimes = runtimes::snapshot,
-        weeklyContribution = weeklyContribution,
+        weeklyContribution = { playerId -> stats.weeklyContribution(playerId, ActivityKind.FARM) },
         currentWeekStart = currentWeekStart,
         clock = clock,
         persistAsync = persistAsync,
@@ -619,6 +621,7 @@ internal class FarmComponentGraph(
         clock = clock,
     )
     val module = FarmModule(
+        boards = FarmBoards(displays, stats, locale, blockDataDecoder, clock),
         settings = settings,
         debug = debug,
         access = ports.access,

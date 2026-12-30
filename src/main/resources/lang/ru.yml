@@ -692,6 +692,11 @@ status:
   workday: '<dark_gray>◆</dark_gray> <gold>Общий наряд #<cycle>:</gold> <yellow><done>/<total></yellow> <dark_gray>•</dark_gray> <gray>следующая цель:</gray> <activity>'
   workday-loading: '<dark_gray>◆</dark_gray> <gray>Сетевые печати временно сверяются; прогресс смен от этого не сбрасывается.</gray>'
 top:
+  board:
+    title: '<#FFD477><bold>Лучшие фермеры</bold></#FFD477>'
+    week: '<#CDE3A5>Вклад за неделю</#CDE3A5>'
+    all: '<#CDE3A5>Вклад за всё время</#CDE3A5>'
+    empty: '<#EEE2C8>Список пока пуст</#EEE2C8>'
   header: '<prefix> <gold>Лучший вклад: <activity></gold>'
   entry: '<gray><place>.</gray> <white><player></white> <dark_gray>—</dark_gray> <gold><amount></gold>'
   empty: '<prefix> <gray>Для этой активности ещё нет вклада.</gray>'

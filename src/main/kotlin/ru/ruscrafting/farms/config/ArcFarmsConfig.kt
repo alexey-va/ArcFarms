@@ -123,6 +123,12 @@ data class FarmCropLayoutSettings(
     }
 }
 
+data class FarmLeaderboardSettings(
+    val x: Double,
+    val y: Double,
+    val z: Double,
+)
+
 data class FarmZoneSettings(
     val id: String,
     val reference: ZoneReference,
@@ -248,6 +254,7 @@ data class FarmZoneSettings(
     val boarBreakout: FarmBoarBreakoutSettings = FarmBoarBreakoutSettings(),
     val rivalRaid: FarmRivalRaidSettings = FarmRivalRaidSettings(),
     val seederStart: FarmPointPosition? = null,
+    val leaderboard: FarmLeaderboardSettings? = null,
 ) {
     init {
         require(careTargetsPerPlayer <= careTargetsMax) {
@@ -1295,7 +1302,8 @@ class ArcFarmsConfig private constructor(
             val defaultLocale = config.string("locale.default", "ru").lowercase()
             require(defaultLocale in setOf("ru", "en")) { "locale.default must be ru or en" }
             val farms = config.keys("farm-zones").sorted().mapNotNull { id ->
-                val section = config.section("farm-zones.$id")
+                val zonePath = "farm-zones.$id"
+                val section = config.section(zonePath)
                 if (!section.boolean("enabled", true)) return@mapNotNull null
                 validateId(id, "farm zone")
                 val crops = section.stringList("crops").map(::materialName).toSet()
@@ -2532,6 +2540,9 @@ class ArcFarmsConfig private constructor(
                         "scarecrow-carried-forward-offset", 0.7, 0.0, 2.0,
                     ),
                     scarecrowPickupRadius = section.finiteDouble("scarecrow-pickup-radius", 1.75, 0.5, 4.0),
+                    leaderboard = if ("leaderboard" in config.keys(zonePath)) {
+                        parseFarmLeaderboard(section.section("leaderboard"), "$zonePath.leaderboard", reference.bounds)
+                    } else null,
                 ).also { farm ->
                     require(farm.applePlacementCount >= farm.appleTargetCount) {
                         "farm-zones.$id apple-placement-count must be at least apple-targets"
@@ -2788,6 +2799,28 @@ class ArcFarmsConfig private constructor(
                 val b = max.map { it.toIntOrNull() ?: error("$label has a non-integer bound") }
                 CuboidBounds(a[0], a[1], a[2], b[0], b[1], b[2])
             } else null
+        }
+
+        private fun parseFarmLeaderboard(
+            section: ConfigSection,
+            path: String,
+            bounds: CuboidBounds?,
+        ): FarmLeaderboardSettings {
+            fun coordinate(axis: String): Double {
+                val value = section.doubleOrNull(axis)
+                require(value != null && value.isFinite()) { "$path.$axis must be a finite number" }
+                return value
+            }
+
+            val point = FarmLeaderboardSettings(coordinate("x"), coordinate("y"), coordinate("z"))
+            if (bounds != null) {
+                require(
+                    floor(point.x) in bounds.minX.toDouble()..bounds.maxX.toDouble() &&
+                        floor(point.y) in bounds.minY.toDouble()..bounds.maxY.toDouble() &&
+                        floor(point.z) in bounds.minZ.toDouble()..bounds.maxZ.toDouble(),
+                ) { "$path is outside the farm zone bounds" }
+            }
+            return point
         }
 
         private fun ru.arc.config.ConfigSection.finiteFloat(
